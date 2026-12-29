@@ -1,0 +1,21 @@
+{
+  "CoreCount": 16,
+  "ReferenceOffset": 0,
+  "FloorOffset": -30,
+  "CoarseStep": 5,
+  "FineStrategy": "TowardZeroFromFailure",
+  "SafetyMargin": 3,
+  "BaselineMinutes": 60,
+  "PerCoreMinutes": 15,
+  "ComboMinutes": 60,
+  "FinalValidationMinutes": 120,
+  "MaxTrials": 600,
+  "MaxRuntimeHours": 400,
+  "MaxFailuresPerCore": 8,
+  "MaxSystemCrashes": 12,
+  "MaxToolErrorRetries": 2,
+  "MaxInconclusiveRetriesPerCore": 2,
+  "WheaApicMappingVerified": false,
+  "ApicToCore": {},
+  "CoreOrder": []
+}

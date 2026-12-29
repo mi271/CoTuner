@@ -1,0 +1,4 @@
+Nachgebildete Testdaten für die Logauswertung. Aufbau und Wortlaut entsprechen Protokollen von y-cruncher 0.8.7
+Build 9547 (Stresstest und Berechnung von Pi). Zeitstempel, Laufzeiten, Geschwindigkeiten, Auslastung, Speicherangaben
+und die Reihenfolge der Speicherzuteilung sind frei gesetzt und stammen von keinem bestimmten Rechner.
+berechnung-abgeschnitten.txt bricht absichtlich mitten im Protokoll ab (995 Byte).

@@ -1,0 +1,194 @@
+# CoTuner: Architektur
+
+Stand: Version 0.21.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Es enthält bewusst keine Messprotokolle einzelner Rechner.
+
+## 1. Zweck und Grenzen
+
+CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig die tiefsten Curve-Optimizer-Werte (CO) je Kern, die
+seine Tests bestehen, verfeinert danach den Curve Shaper und hebt zuletzt die Taktgrenze (Boost Override) an,
+soweit das stabil bleibt und messbar Takt bringt. Ziel ist mehr Leistung bei stabilem System.
+
+- Das Programm ändert nichts im UEFI. Es setzt Werte zur Laufzeit über die SMU, stellt sie am Ende zurück und
+  gibt ein Blatt aus, dessen Werte der Benutzer selbst ins UEFI einträgt.
+- Ein bestandener Lauf beweist keine dauerhafte Stabilität. Er zeigt, dass diese Tests in dieser Zeit fehlerfrei
+  liefen. Deshalb gibt es einen zweiten Wertesatz mit Reserve und einen reinen Stabilitätstest.
+- Ein Einfrieren des Rechners während der Suche ist möglich und wird als Befund behandelt, nicht als Fehler des
+  Programms. Einen automatischen Neustart oder Autostart gibt es nicht; fortgesetzt wird von Hand.
+- Nicht verändert werden: PBO-Scalar, PPT/TDC/EDC, Kernabschaltung, Energieschema, Treiber, Schutzfunktionen von
+  Windows.
+
+**Späteres Ziel, noch nicht umgesetzt:** alle Desktop-Prozessoren der Zen-5-Generation (Ryzen 9000, Granite
+Ridge). Bis dahin lehnt das Programm andere Prozessoren vor dem Start ab (Abschnitt 6). Neue feste Annahmen über
+Kernzahl, CCDs oder Modell sollen nicht hinzukommen; die vorhandenen stehen in Abschnitt 9.
+
+## 2. Technik
+
+- C# auf .NET (`net10.0`, Roll-Forward auf neuere Hauptversionen), Konsole. Warnungen sind Fehler.
+- Gebaut und getestet wird unter Linux mit dem .NET SDK 10; die Testsuite (xUnit) arbeitet gegen eine
+  nachgebildete CPU und nachgebildete Hilfsprogramme. Zugriffe auf echte Hardware gibt es nur unter Windows.
+
+| Projekt | Inhalt |
+|---|---|
+| `CoTuner.Core` | Suchlogik, Zustände, Checkpoints, Protokollauswertung, Lastprofile, Sensorabbildung, Berichte, Übertragungsblatt, Systemprüfung. Keine Hardwarezugriffe, keine Prozessstarts. |
+| `CoTuner.Preflight` | Alles, was Prozesse startet: ryzen-smu-cli, y-cruncher, Abfrage des Windows-Ereignisprotokolls; Suchlauf, Stabilitätstest, Probeläufe. |
+| `CoTuner.Sensors` | Temperatur, Takt, Leistung, Auslastung über LibreHardwareMonitorLib und den Treiber PawnIO. Nur lesend. |
+| `CoTuner.Zen` | Curve Shaper und Taktgrenze über ZenStates-Core (`PawnIo.RyzenSmu`, `SendRsmuCommand`). |
+| `CoTuner.Simulation` | Nachgebildete CPU für `dry-run`, `compare`, `phase-sim` und die Tests. |
+| `CoTuner.Cli` | Befehle, Menü, Farbausgabe, Mitschrift, Fenster. |
+
+Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-manifest.json` geprüft):
+
+- **ryzen-smu-cli 0.1.5.0-sp00n** liest und setzt CO. Verwendet werden nur `--version`, `--get-offsets-terse`
+  und `--offset {Kern}:{Wert}`.
+- **y-cruncher 0.8.7 Build 9547** erzeugt die Last und meldet Rechenfehler. Gestartet wird die Binary direkt
+  (`24-ZN5 ~ Komari` für schwere Last, `05-A64 ~ Kasumi` mit dem skalaren Test BKT für leichte Last), gesteuert
+  über eine erzeugte Konfigurationsdatei. Deren Aufbau ist dem Skript des Projekts CoreCycler nachgebildet,
+  weil y-cruncher das Format nicht dokumentiert.
+
+## 3. Suchverfahren
+
+### Phase 1: Curve Optimizer (Abstiegssuche)
+
+1. Vorprüfung, nur lesend: CO steht auf allen Kernen auf 0, Ereignisprotokoll lesbar, Sensoren lesbar,
+   Temperatur plausibel. Sonst kein Schreibzugriff.
+2. Kernzuordnung: Für jeden Kern wird geprüft, ob eine Absenkung über die SMU tatsächlich diesen Kern trifft
+   (Vergleich des effektiven Takts ohne, mit und wieder ohne Absenkung). Ohne Bestätigung keine Suche.
+3. Messstreuung: drei Wiederholungen bei CO 0 bestimmen, wie stark die Taktmessung von Lauf zu Lauf schwankt.
+   Daraus entsteht die Schwelle, ab der ein Taktgewinn als echt gilt (mindestens 5 MHz). Ist die Streuung
+   grösser als 30 MHz, wird das Kriterium "kein Gewinn mehr" abgeschaltet, statt etwas zu behaupten.
+4. Start mit dem vom Benutzer genannten Wert je CCD. Nach jeder bestandenen Runde sinken alle noch offenen Kerne
+   um einen Punkt.
+5. Besteht eine Runde nicht, wird der Auslöser gesucht: Ist der Fehler einer Kerngruppe zuzuordnen, geht nur
+   diese zurück; sonst wird die Gruppe halbiert. Der betroffene Kern geht einen Punkt Richtung 0 und gilt als
+   gefunden, die anderen sinken weiter.
+6. Ein Kern gilt auch als gefunden, wenn sein Takt unter Last über drei Runden nicht mehr messbar steigt.
+7. Eine feste Untergrenze gibt es nicht; die Schranke ist der Wertebereich des Curve Optimizer (bis -50).
+
+### Phase 2: Curve Shaper
+
+Je Taktbereich (fünf Bereiche, ein Wert für alle drei Temperaturstufen) schrittweise tiefer, solange die Tests
+bestehen und der Takt messbar steigt. Friert der Rechner im Leerlauf ein, hebt das Programm die beiden untersten
+Taktbereiche an (bis höchstens +15), danach notfalls alle CO-Werte um einen Punkt.
+
+### Phase 3: Taktgrenze
+
+In Schritten von 25 MHz höher, höchstens 200 MHz über dem Ausgangswert. Ein Schritt bleibt nur, wenn der Test
+besteht und der Takt unter leichter Last je CCD messbar steigt. Ein zuordenbarer Fehler nimmt den CO-Wert des
+Kerns um einen Punkt zurück. Bei X3D-Prozessoren kann das CCD mit V-Cache deutlich unter der Grenze bleiben;
+der Bericht nennt deshalb je CCD den Takt vor und nach dieser Phase.
+
+### Schlussprüfung und Ergebnis
+
+60 Minuten mit dem Gesamtergebnis. Besteht sie nicht, geht erst die Taktgrenze, dann der Curve Shaper zurück.
+Am Ende entstehen `ergebnis.json` und `uebertragung-uefi.txt` mit Satz A (Suchergebnis) und Satz B (A mit
+2 Punkten Reserve) sowie eine Fehlerübersicht mit Testteil und Ursache jedes nicht bestandenen Tests.
+
+## 4. Ein Test
+
+Ein Test dauert in der Voreinstellung 12 Minuten und besteht aus:
+
+- **Volllast** auf allen Kernen (y-cruncher-Stresstest, 512 MiB je Thread).
+- **Lastwechsel**: Kernpaare nacheinander unter schwerer Last, dann unter leichter, höher taktender Last (je
+  12 s; daraus stammt die Taktmessung), danach Stufenfolgen (1, 2, 4, 8, 16 Kerne und zurück), Sprünge
+  zwischen Leerlauf, Teillast und Volllast.
+- **Leerlauf** (ab Phase 2 und in der Schlussprüfung): kurze leichte Last auf einem Kern, dann Pause.
+
+Bestanden ist ein Test nur ohne Rechenfehler, ohne Absturz oder Hänger des Lastprogramms, ohne neues
+WHEA-Ereignis und mit vollständig auswertbarem Protokoll. Alles Unklare gilt als nicht bestanden und führt zu
+keiner Korrektur.
+
+**Taktmessung.** Der Sensor "Core #n (Effective)" ist ein Mittel über beide Threads und das ganze
+Messintervall. Gewertet werden deshalb nur Intervalle, die ganz in einem Lastfenster liegen (nach 3 s
+Anlaufzeit), in denen keine andere Lastart läuft und der Kern zu mindestens 90 % rechnet; der Wert wird auf die
+rechnende Zeit umgerechnet. Mindestens drei Messpunkte, sonst gibt es keinen Wert.
+
+**Protokollauswertung.** Dateien werden mit Wiederholungen gelesen; eine gesperrte oder abgeschnittene Datei
+ist ein eigener Befund ("unvollständig"), nie "bestanden" und nie "Rechenfehler". Welche Zeilen ein
+y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCruncherLogs.cs`.
+
+## 5. Zustand, Fortsetzen, Ablage
+
+- Vor jedem Schreibzugriff wird ein Checkpoint gespeichert (welcher Test, welche Werte). Nach einem Einfrieren
+  erkennt das Programm den unterbrochenen Test, wertet ihn als nicht bestanden und setzt fort
+  (`tune --resume letzter`, im Menü Punkt 3).
+- Beim Fortsetzen werden zuerst CO, Taktgrenze und Curve Shaper gelesen. Passen sie weder zum Ausgangszustand
+  noch zum letzten bestätigten Stand noch zum unterbrochenen Test, endet das Programm ohne Schreibzugriff.
+- Temperaturgrenze (95 °C) und Strg+C unterbrechen ohne Stabilitätsergebnis: kein Fehler des Kandidaten, der
+  Test wird später wiederholt.
+- Ende, Fehler und Abbruch stellen CO auf 0 und Taktgrenze und Curve Shaper auf die beim Start gelesenen Werte
+  und lesen das nach.
+- Jeder Lauf hat einen Ordner unter `runs\` mit Plan, Checkpoints, y-cruncher-Protokollen, Sensordaten, Bericht
+  und Übertragungsblatt. Das Menü schreibt zusätzlich alles, was ein Menüpunkt am Bildschirm ausgibt, nach
+  `runs\menue-ausgaben\` (zeilenweise, ohne Zwischenpuffer), weil das Fenster bei der Rückkehr ins Menü geleert
+  wird.
+
+## 6. Schutzregeln und ihr Nachweis
+
+| Regel | Umsetzung | Nachweis |
+|---|---|---|
+| Ein einziger Schreibweg für CO | `SmuSingleCoreWriter`: je Aufruf ein Kern, Kern 0 bis 15, Wert -50 bis 0 | Quelltext-Test prüft den Wortlaut der Schranke und dass kein anderer Code Prozesse startet |
+| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
+| Jeder gesetzte Wert wird zurückgelesen | Runner und Ports | Tests mit nachgebildeter SMU, die falsch antwortet |
+| Start nur nach ausdrücklicher Eingabe | Befehle zeigen ohne `--start ja` nur den Plan; das Menü fragt nach "ja" | Tests je Befehl |
+| Kein Start auf unpassendem Rechner | `SystemRequirements`: AMD, Familie 26, 32 logische Prozessoren, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
+| Kein Start ohne Überwachung | Sensoren und Ereignisprotokoll müssen lesbar sein | Tests |
+| Hilfsprogramme unverändert | SHA-256 jeder Datei gegen das Manifest, vor dem Suchlauf und mit Menüpunkt 8 | Test gegen das Paket |
+| Keine Systemänderungen | Kein Dienst, kein Autostart, keine Registry, keine Schutzeinstellung, keine Skriptdatei | Quelltext-Test über verbotene Aufrufe |
+| Aufrufe der Windows-API | Nur `Screen.cs`: drei Konsolenfunktionen aus kernel32 für das Leeren des Fensters | Quelltext-Test |
+
+Ohne PawnIO endet jeder Lauf mit der Meldung, dass die Sensoren nicht verfügbar sind. Auf einer anderen
+Prozessorgeneration als Granite Ridge werden für Curve Shaper und Taktgrenze keine Befehle gesendet. Steht die
+Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 und 3 nicht.
+
+## 7. Bedienung
+
+- `CoTuner.exe` (Startprogramm von .NET mit Manifest für Administratorrechte) zeigt ohne Parameter das Menü:
+  Startseite mit Kurzeinführung, darunter 1 Erklärung, 2 Suchlauf, 3 Fortsetzen, 4 Stabilitätstest, 5 aktive
+  Werte, 6 Übertragungsblatt, 7 Probelauf, 8 Programme prüfen.
+- Bei jeder Rückkehr ins Menü wird das Fenster samt Verlauf geleert (`Console.Clear` und die Steuerfolge
+  "Verlauf löschen"). Vorher wartet das Programm auf die Eingabetaste und nennt die Datei mit der Mitschrift.
+- Farben tragen Bedeutung (Gelb schreibt oder Hinweis, Grün ändert nichts oder bestanden, Rot Fehler, Cyan
+  Überschrift, Magenta nötige Einstellungen, Blau nötige Software) und sind immer nur Zusatz zum Text.
+- Alle Befehle gibt es auch einzeln: `cotuner.cmd help`.
+
+## 8. Quellen
+
+- ryzen-smu-cli: github.com/sp00n/ryzen-smu-cli (GPL-3.0), Ursprung github.com/rawhide-kobayashi/ryzen-smu-cli.
+- ZenStates-Core: github.com/irusanov/ZenStates-Core (GPL-3.0). Daraus die SMU-Befehle für Granite Ridge:
+  Taktgrenze lesen 0x6E und setzen 0x70, Curve Shaper lesen 0x84 und setzen 0xA6.
+- LibreHardwareMonitorLib 0.9.6 (MPL-2.0): Sensornamen und Berechnung des effektiven Takts.
+- CoreCycler (github.com/sp00n/CoreCycler): Aufbau der y-cruncher-Konfiguration, Fehlerbilder im Protokoll,
+  Hinweis auf wenig Wärme bei alten Binaries. Kein Code übernommen.
+- y-cruncher: numberworld.org/y-cruncher.
+
+## 9. Annahmen und offene Punkte
+
+Feste Annahmen im Quelltext (für das spätere Ziel "alle Zen-5-Desktopmodelle" zu verallgemeinern):
+
+- 16 Kerne, SMT an, zwei CCDs mit je 8 Kernen; Kern k hat die logischen Prozessoren 2k und 2k+1.
+- Taktgrenze im Ausgangszustand 5750 MHz, Schreibbereich 5750 bis 5950 MHz.
+- Wertebereich des Curve Optimizer -50 bis 0, des Curve Shaper -50 bis 0 (unten bis +15).
+- y-cruncher-Binary für Zen 5; 512 MiB je Thread.
+
+Auf Hardware nur an einem einzelnen Ryzen 9 9950X3D erprobt und dort nicht vollständig:
+
+- Erprobt: Lesen und Setzen von CO, Lesen und ein Schreibtest für Curve Shaper und Taktgrenze, Sensoren,
+  schwere und leichte Last, ein kurzer Suchlauf über zwei Kerne.
+- Nicht erprobt: ein vollständiger Suchlauf über alle Phasen, das Fortsetzen nach einem echten Einfrieren, die
+  Messstreuung und die daraus abgeleiteten Schwellen, die Wirkung des Curve Shaper im Leerlauf, positive
+  Curve-Shaper-Werte, die Wirkung der Taktgrenze auf das CCD mit V-Cache.
+- Nicht geprüft: ob die Kernnummern im UEFI den Nummern des Programms entsprechen; wie ein echtes
+  WHEA-Ereignis oder ein echtes Fehlerprotokoll von y-cruncher aussieht (beides nur nach Beschreibung umgesetzt).
+- Unter Windows nicht geprüft: Farben, Leeren des Verlaufs in Windows Terminal, Fenstervergrösserung, Bau des
+  Programms.
+
+Für eine spätere Version notiert: Laut CoreCycler-Anleitung zeigen die y-cruncher-Binaries `04-P4P` und
+`19-ZN2 ~ Kagari` auf Ryzen Fehler am schnellsten; die leichte Last verwendet bisher `05-A64 ~ Kasumi`.
+
+## 10. Bauen und Paket
+
+Im Ordner `Quelltext`: `dotnet test tests/CoTuner.Tests -c Release`, dann `sh paket-bauen.sh <version>`. Das
+Skript baut `app\` (portabel) und `CoTuner.exe` (Startprogramm für Windows x64, eingetragener Pfad auf
+`app\cotuner.dll` angepasst) in den Hauptordner und packt den ganzen Hauptordner als ZIP. Die Testdaten unter
+`tests/CoTuner.Tests/fixtures` sind nachgebildet und so gekennzeichnet.

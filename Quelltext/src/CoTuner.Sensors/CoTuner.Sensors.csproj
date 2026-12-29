@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\CoTuner.Core\CoTuner.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Einzige Fremdbibliothek im Projekt, auf genau diese Version festgelegt. 0.9.6 greift über den
+         separat installierten Treiber PawnIO zu (nicht über WinRing0). Lizenz MPL-2.0. -->
+    <PackageReference Include="LibreHardwareMonitorLib" Version="[0.9.6]" />
+  </ItemGroup>
+</Project>

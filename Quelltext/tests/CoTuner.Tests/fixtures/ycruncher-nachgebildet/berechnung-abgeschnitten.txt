@@ -1,0 +1,48 @@
+
+Checking processor/OS features...
+
+Required Features:
+    x64, ABM, BMI1, BMI2, ADX,
+    SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2,
+    AVX, FMA3, AVX2,
+    AVX512-(F/CD/VL/BW/DQ/IFMA/VBMI/VBMI2/GFNI)
+
+
+
+Reading Hardware Topology...
+
+Logical Cores:
+    0-31
+
+Physical Cores:
+    even{0-30}
+
+NUMA Node 0:
+    0-31
+
+Scheduling Group 0:
+    0-31
+
+
+
+Constant:   Pi
+Algorithm:  Chudnovsky (1988)
+
+Decimal Digits:       100,000,000
+Hexadecimal Digits:   83,048,203 (Disabled)
+
+Computation Mode:     Ram Only
+Multi-Threading:      Push Pool  ->  2 / ? / 32  (all cores)
+
+Start Time: Mon Jan 10 12:00:00 2000
+
+Working Memory...   444 MiB  (locked, 2.00 MiB pages, spread: 100%/1)
+Twiddle Tables...  12.0 MiB  (locked, 2.00 MiB pages, spread: 100%/1)
+
+Begin Computation:
+
+Series CommonP2B3...  7,051,378 terms  (Expansion Factor = 2.488)
+Time:    1.847 seconds  ( 0.031 minutes )
+Large Division...
+Time:    0.167 seconds  ( 0.003 minutes )
+InvSqrt(10005)...

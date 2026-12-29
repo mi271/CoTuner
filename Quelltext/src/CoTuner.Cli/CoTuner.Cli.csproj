@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>cotuner</AssemblyName>
+    <!-- Startprogramm CoTuner.exe: Das Manifest verlangt Administratorrechte über die normale Windows-Abfrage.
+         Es wirkt nur auf die exe; "dotnet cotuner.dll" (cotuner.cmd) bleibt davon unberührt. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>cotuner.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CoTuner.Core\CoTuner.Core.csproj" />
+    <ProjectReference Include="..\CoTuner.Simulation\CoTuner.Simulation.csproj" />
+    <ProjectReference Include="..\CoTuner.Preflight\CoTuner.Preflight.csproj" />
+    <ProjectReference Include="..\CoTuner.Sensors\CoTuner.Sensors.csproj" />
+    <ProjectReference Include="..\CoTuner.Zen\CoTuner.Zen.csproj" />
+  </ItemGroup>
+</Project>

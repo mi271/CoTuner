@@ -1,0 +1,3 @@
+Nachgebildete Testdaten. Die Konfigurationen (.cfg) sind genau das, was CoTuner für drei Schritte erzeugt (alle
+Kerne, Kern 0, Kern 8). Die Protokolle (.log) haben Aufbau und Wortlaut von y-cruncher 0.8.7 Build 9547; Laufzeiten
+und Geschwindigkeiten sind frei gesetzt und stammen von keinem bestimmten Rechner. Alle drei Schritte fehlerfrei.

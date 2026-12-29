@@ -1,0 +1,3 @@
+Nachgebildete Testdaten. Sensornamen und Zeilenform ("Art; Name; Wert") entsprechen der Ausgabe von
+LibreHardwareMonitorLib 0.9.6 für einen Prozessor mit 16 Kernen und zwei CCDs im Leerlauf. Die Werte sind frei
+gesetzt und stammen von keinem bestimmten Rechner.

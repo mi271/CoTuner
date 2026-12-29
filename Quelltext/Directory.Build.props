@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Läuft auch mit neueren Hauptversionen der .NET Runtime: Roll-Forward wird hier pro Anwendung festgelegt,
+         nicht systemweit und ohne Umgebungsvariable. -->
+    <RollForward>Major</RollForward>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Deterministic>true</Deterministic>
+    <Version>0.21.0</Version>
+    <Authors>mi271</Authors>
+    <Company>mi271</Company>
+    <Product>CoTuner</Product>
+    <Copyright>Copyright (C) 2026 mi271. Lizenz: GPL-3.0-or-later</Copyright>
+  </PropertyGroup>
+</Project>

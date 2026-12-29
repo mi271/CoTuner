@@ -1,0 +1,798 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace CoTuner.Core;
+
+/// <summary>Taktgrenze (MHz, global) und Curve Shaper (ein Wert je Bereich, global, negativ = weniger Spannung).</summary>
+public sealed record PlatformSettings(int BoostLimitMHz, int[] Shaper)
+{
+    public bool SameAs(PlatformSettings other) => BoostLimitMHz == other.BoostLimitMHz && Shaper.SequenceEqual(other.Shaper);
+}
+
+/// <summary>
+/// Einziger Weg zu Taktgrenze und Curve Shaper. Es gibt ausschliesslich die nachgebildete Implementierung
+/// in CoTuner.Simulation. Der Schreibweg zur echten CPU liegt getrennt in CoTuner.Zen (ZenPlatformPort).
+/// </summary>
+public interface IPlatformPort
+{
+    PlatformSettings Read();
+    void Write(PlatformSettings settings);
+}
+
+public interface IStateStore<T> where T : class
+{
+    T? Load();
+    void Save(T state);
+}
+
+public sealed class InMemoryStateStore<T> : IStateStore<T> where T : class
+{
+    private string? _json;
+    public T? Load() => _json is null ? null : JsonSerializer.Deserialize<T>(_json, Json.Options);
+    public void Save(T state) => _json = JsonSerializer.Serialize(state, Json.Options);
+}
+
+/// <summary>Zustand als JSON-Datei, atomar ersetzt und bis auf den Datenträger geschrieben (wie <see cref="FileCheckpointStore"/>).</summary>
+public sealed class FileStateStore<T>(string path) : IStateStore<T> where T : class
+{
+    public T? Load()
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json.Options) ?? throw new JsonException("leer");
+        }
+        catch (JsonException ex)
+        {
+            throw new TunerStartException($"Checkpoint '{path}' ist nicht lesbar ({ex.Message}). Manuelle Prüfung nötig.");
+        }
+    }
+
+    public void Save(T state)
+    {
+        var tmp = path + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(JsonSerializer.SerializeToUtf8Bytes(state, Json.Options));
+            fs.Flush(flushToDisk: true);
+        }
+        File.Move(tmp, path, overwrite: true);
+    }
+}
+
+/// <summary>Einstellungen der Phasen 2 (Curve Shaper) und 3 (Taktgrenze mit CO-Nachtest).</summary>
+public sealed record PlatformConfig
+{
+    /// <summary>Ergebnis der Phase 1: bestätigter CO-Wert je Kern.</summary>
+    public int[] StartCo { get; init; } = [];
+    public int CoReference { get; init; } = 0;
+    /// <summary>Schrittweite im Curve Shaper (Punkte ins Negative).</summary>
+    public int ShaperStep { get; init; } = 1;
+    /// <summary>Tiefster zulässiger Wert je Bereich. ZenStates-Core begrenzt Curve-Shaper-Werte auf -50 bis +30.</summary>
+    public int ShaperFloor { get; init; } = -50;
+    public int BoostStepMHz { get; init; } = 25;
+    /// <summary>Höchste Anhebung über den beim Start gelesenen Wert. Das UEFI bietet höchstens +200 MHz an.</summary>
+    public int MaxBoostRaiseMHz { get; init; } = 200;
+    public double Minutes { get; init; } = 10;
+    public double FinalMinutes { get; init; } = 60;
+    /// <summary>Mindestgewinn in MHz; darunter gilt ein Schritt als nutzlos. 0 schaltet die Regel ab.</summary>
+    public double MinGainMHz { get; init; } = 5;
+    /// <summary>Gewinnschwelle der Phase 3 (Takt unter leichter Last, Mittel je CCD); null = wie <see cref="MinGainMHz"/>, 0 = Gewinn wird nicht bewertet.</summary>
+    public double? BoostMinGainMHz { get; init; }
+    public int GainWindow { get; init; } = 3;
+    /// <summary>Wie viele CO-Punkte ein Kern je Taktschritt zurückgenommen werden darf, bevor der Schritt verworfen wird.</summary>
+    public int MaxCoRelaxPerCore { get; init; } = 2;
+    public int MaxSystemCrashes { get; init; } = 6;
+    public int MaxFinalRelaxations { get; init; } = 5;
+    /// <summary>Wie oft ein Test ohne Stabilitätsergebnis (Fehler des Testwerkzeugs) unverändert wiederholt wird.</summary>
+    public int MaxToolErrorRetries { get; init; } = 2;
+    /// <summary>Nummer des ersten Tests; im Suchlauf schliesst sie an Phase 1 an, damit Protokolldateien eindeutig bleiben.</summary>
+    public int FirstTrialId { get; init; } = 1;
+    /// <summary>Leerlaufanteil je Test und in der Schlussprüfung (Leerlauf mit kurzem Aufwecken).</summary>
+    public double IdleMinutes { get; init; } = 2;
+    public double FinalIdleMinutes { get; init; } = 15;
+    /// <summary>Anhebung der beiden unteren Taktbereiche nach einem Einfrieren im Leerlauf, in Punkten.</summary>
+    public int IdleShaperStep { get; init; } = 3;
+    /// <summary>Höchster positiver Curve-Shaper-Wert der beiden unteren Taktbereiche.</summary>
+    public int IdleShaperCeiling { get; init; } = HardIdleShaperCeiling;
+    /// <summary>
+    /// Obergrenze für positive Curve-Shaper-Werte. Die Bibliothek liesse bis +30 zu. Hier bewusst die Hälfte: Positive Werte
+    /// dienen nur dazu, einen Teil der CO-Absenkung im Leerlauf zurückzunehmen, nie dazu, über die Werksspannung zu gehen.
+    /// </summary>
+    public const int HardIdleShaperCeiling = 15;
+    /// <summary>Taktbereiche, die als Leerlaufbereiche behandelt werden (Minimum und Niedrig). ANNAHME, siehe Dokumentation.</summary>
+    public const int IdleRegions = 2;
+    /// <summary>Wie oft nach einem Einfrieren im Leerlauf alle CO-Werte um einen Punkt zurückgenommen werden, wenn der Curve Shaper nichts mehr hergibt.</summary>
+    public int MaxIdleCoReliefs { get; init; } = 3;
+
+    /// <summary>
+    /// Höchster Wert, auf den die unteren Taktbereiche angehoben werden dürfen: Curve Shaper plus CO bleibt für jeden Kern
+    /// höchstens 0, auch wenn Phase 3 den CO eines Kerns noch zurücknimmt. Kein Kern erhält dadurch mehr Spannung als ab Werk
+    /// (unter der Annahme, dass sich CO und Curve Shaper addieren).
+    /// </summary>
+    public int IdleCap => StartCo.Length == 0 ? 0 : Math.Max(0, Math.Min(Math.Min(IdleShaperCeiling, HardIdleShaperCeiling), CoReference - StartCo.Max() - MaxCoRelaxPerCore));
+
+    public const int HardCoFloor = -50;
+    public const int HardShaperFloor = -50;
+    public const int HardMaxBoostRaiseMHz = 200;
+
+    public IReadOnlyList<string> Validate()
+    {
+        var e = new List<string>();
+        if (StartCo.Length == 0) e.Add("StartCo fehlt.");
+        if (StartCo.Any(v => v < HardCoFloor || v > CoReference)) e.Add($"StartCo ausserhalb [{HardCoFloor}, {CoReference}].");
+        if (ShaperStep is < 1 or > 5) e.Add("ShaperStep ausserhalb 1..5.");
+        if (ShaperFloor < HardShaperFloor || ShaperFloor > 0) e.Add($"ShaperFloor ausserhalb [{HardShaperFloor}, 0].");
+        if (BoostStepMHz is < 0 or > 100) e.Add("BoostStepMHz ausserhalb 0..100.");
+        if (MaxBoostRaiseMHz is < 0 or > HardMaxBoostRaiseMHz) e.Add($"MaxBoostRaiseMHz ausserhalb 0..{HardMaxBoostRaiseMHz}.");
+        if (Minutes <= 0 || FinalMinutes <= 0) e.Add("Testdauer muss positiv sein.");
+        if (MinGainMHz < 0 || GainWindow < 1) e.Add("Ungültige Gewinnregel.");
+        if (MaxCoRelaxPerCore is < 0 or > 5) e.Add("MaxCoRelaxPerCore ausserhalb 0..5.");
+        if (IdleMinutes < 0 || IdleMinutes > Minutes / 2 || FinalIdleMinutes < 0 || FinalIdleMinutes > FinalMinutes / 2) e.Add("Leerlaufanteil höchstens die Hälfte der Testdauer.");
+        if (IdleShaperStep is < 1 or > 5) e.Add("IdleShaperStep ausserhalb 1..5.");
+        if (IdleShaperCeiling is < 0 or > HardIdleShaperCeiling) e.Add($"IdleShaperCeiling ausserhalb 0..{HardIdleShaperCeiling}.");
+        return e;
+    }
+
+    public string Hash() =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(this, Json.Compact)))).ToLowerInvariant();
+}
+
+public enum PlatformPhase { Baseline, Shaper, Boost, Final, Done, Halted }
+
+public enum PlatformTrialKind { Baseline, Shaper, Boost, Final }
+
+public sealed record PlatformTrial
+{
+    public int Id { get; init; }
+    public PlatformTrialKind Kind { get; init; }
+    public int[] Co { get; init; } = [];
+    public int[] Shaper { get; init; } = [];
+    public int BoostLimitMHz { get; init; }
+    /// <summary>Nur Phase 2: der veränderte Bereich.</summary>
+    public int? Region { get; init; }
+    public double Minutes { get; init; }
+    public double StartedAtMinutes { get; init; }
+    public PlatformSettings Settings => new(BoostLimitMHz, Shaper);
+}
+
+public sealed record PlatformHistoryEntry(int Trial, PlatformTrialKind Kind, int? Region, int[] Shaper, int BoostLimitMHz, int[] Co,
+    OutcomeKind Outcome, double? FullLoadMHz, double? LightLoadMHz, string Decision)
+{
+    /// <summary>Kerne, an die der fehlgeschlagene Lastprozess gebunden war; null = unbekannt.</summary>
+    public int[]? SuspectCores { get; init; }
+    public string? Detail { get; init; }
+    /// <summary>Mittlerer Takt unter leichter Last je CCD; null = nicht gemessen.</summary>
+    public double?[]? TopMHzPerCcd { get; init; }
+}
+
+public sealed class PlatformState
+{
+    public int SchemaVersion { get; set; } = 1;
+    public string ConfigHash { get; set; } = "";
+    public PlatformPhase Phase { get; set; } = PlatformPhase.Baseline;
+    public string? HaltDetail { get; set; }
+    /// <summary>Gesetzt, wenn der Lauf ohne Stabilitätsergebnis unterbrochen wurde (Temperaturgrenze, Abbruch durch den Benutzer). Fortsetzbar.</summary>
+    public string? PausedDetail { get; set; }
+    /// <summary>Wie oft die unteren Taktbereiche des Curve Shapers nach einem Einfrieren im Leerlauf angehoben wurden.</summary>
+    public int IdleReliefs { get; set; }
+    /// <summary>Wie oft nach einem Einfrieren im Leerlauf alle CO-Werte um einen Punkt zurückgenommen wurden (wenn der Curve Shaper ausgeschöpft war).</summary>
+    public int IdleCoReliefs { get; set; }
+    /// <summary>Takt unter leichter Last je CCD beim letzten bestandenen Test; Messgrösse für die Taktgrenze.</summary>
+    public double?[]? LastTopMHz { get; set; }
+    /// <summary>Takt unter leichter Last je CCD vor dem ersten Schritt der Phase 3.</summary>
+    public double?[]? BoostBaseTopMHz { get; set; }
+    /// <summary>Bestätigter Stand. Nur diese Werte stehen zwischen zwei Tests auf der CPU.</summary>
+    public int[] Co { get; set; } = [];
+    public int[] Shaper { get; set; } = [];
+    public int BoostLimitMHz { get; set; }
+    /// <summary>Beim Start gelesene Werte; dorthin kehrt jeder Lauf am Ende zurück.</summary>
+    public int[] ShaperStart { get; set; } = [];
+    public int BoostStartMHz { get; set; }
+    public int Region { get; set; }
+    public string?[] RegionResult { get; set; } = [];
+    /// <summary>Leistungswert je bestandenem Schritt des aktuellen Bereichs, beginnend mit dem Wert davor.</summary>
+    public List<double> RegionScores { get; set; } = [];
+    public List<int> RegionValues { get; set; } = [];
+    /// <summary>Phase 3: CO-Vektor mit zurückgenommenen Kernen, der mit dem nächsten Taktschritt geprüft wird.</summary>
+    public int[]? CoTrial { get; set; }
+    public int[] RelaxUsed { get; set; } = [];
+    public string? BoostResult { get; set; }
+    public double? LastFullMHz { get; set; }
+    public double? LastLightMHz { get; set; }
+    public PlatformTrial? InFlight { get; set; }
+    public int NextTrialId { get; set; } = 1;
+    public int TrialsRun { get; set; }
+    public int SystemCrashes { get; set; }
+    public int FinalRelaxations { get; set; }
+    public int ToolErrorRetries { get; set; }
+    public double ElapsedMinutes { get; set; }
+    public List<PlatformHistoryEntry> History { get; set; } = [];
+    /// <summary>Was beim Fortsetzen tatsächlich auf der CPU vorgefunden wurde, je Fortsetzen ein Eintrag.</summary>
+    public List<string> ResumeNotes { get; set; } = [];
+
+    public PlatformSettings Validated => new(BoostLimitMHz, (int[])Shaper.Clone());
+    public PlatformSettings Initial => new(BoostStartMHz, (int[])ShaperStart.Clone());
+}
+
+/// <summary>Letzte Prüfung vor jedem Schreibzugriff der Phasen 2 und 3, unabhängig von der Entscheidungslogik.</summary>
+public static class PlatformGuard
+{
+    public static void Check(int[] co, PlatformSettings s, PlatformState state, PlatformConfig cfg)
+    {
+        if (co.Length != cfg.StartCo.Length) throw new GuardViolationException("CO-Vektor hat die falsche Länge.");
+        for (var i = 0; i < co.Length; i++)
+            // In diesen Phasen wird CO nie tiefer gesetzt als das Ergebnis der Phase 1.
+            if (co[i] < cfg.StartCo[i] || co[i] > cfg.CoReference)
+                throw new GuardViolationException($"Kern {i}: CO {co[i]} liegt ausserhalb [{cfg.StartCo[i]}, {cfg.CoReference}].");
+        if (s.Shaper.Length != state.ShaperStart.Length) throw new GuardViolationException("Curve Shaper hat die falsche Anzahl Bereiche.");
+        for (var r = 0; r < s.Shaper.Length; r++)
+        {
+            var low = Math.Min(state.ShaperStart[r], Math.Max(cfg.ShaperFloor, PlatformConfig.HardShaperFloor));
+            // Nur die unteren Taktbereiche dürfen über den Startwert steigen, und nur bis zur Leerlauf-Obergrenze.
+            var high = r < PlatformConfig.IdleRegions ? Math.Max(state.ShaperStart[r], cfg.IdleCap) : state.ShaperStart[r];
+            if (s.Shaper[r] < low || s.Shaper[r] > high)
+                throw new GuardViolationException($"Curve Shaper Bereich {r}: Wert {s.Shaper[r]} liegt ausserhalb [{low}, {high}].");
+        }
+        var maxBoost = state.BoostStartMHz + Math.Min(cfg.MaxBoostRaiseMHz, PlatformConfig.HardMaxBoostRaiseMHz);
+        if (s.BoostLimitMHz < state.BoostStartMHz || s.BoostLimitMHz > maxBoost)
+            throw new GuardViolationException($"Taktgrenze {s.BoostLimitMHz} MHz liegt ausserhalb [{state.BoostStartMHz}, {maxBoost}].");
+    }
+}
+
+/// <summary>
+/// Entscheidungslogik der Phasen 2 und 3. Ausgangspunkt ist das Ergebnis der Phase 1 (CO je Kern).
+///
+/// Phase 2, Curve Shaper: Bereich für Bereich wird der Wert schrittweise abgesenkt, bis ein Test fehlschlägt
+/// oder kein Leistungsgewinn mehr messbar ist. CO je Kern bleibt dabei unverändert. Unter der Annahme, dass
+/// sich CO und Curve Shaper addieren, deckt das auch den umgekehrten Weg ab: "einen Bereich anheben und dafür
+/// CO tiefer" ist dasselbe wie "alle anderen Bereiche absenken".
+///
+/// Phase 3, Taktgrenze: Die Grenze wird schrittweise angehoben. Ein Schritt wird nur übernommen, wenn der Test
+/// besteht UND der Takt bei geringer Last messbar steigt. Schlägt der Test an einem zuordenbaren Kern fehl,
+/// wird dessen CO um einen Punkt zurückgenommen und derselbe Schritt erneut geprüft (CO-Nachtest).
+///
+/// Am Ende steht eine lange Schlussprüfung des Gesamtergebnisses; schlägt sie fehl, wird das Ergebnis
+/// schrittweise zurückgenommen und erneut geprüft.
+/// </summary>
+public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
+{
+    public PlatformTrial? Next(PlatformState s)
+    {
+        while (true)
+        {
+            switch (s.Phase)
+            {
+                case PlatformPhase.Baseline:
+                    return Trial(s, PlatformTrialKind.Baseline, s.Co, s.Shaper, s.BoostLimitMHz, null, cfg.Minutes);
+                case PlatformPhase.Shaper:
+                    if (s.Region >= s.Shaper.Length)
+                    {
+                        s.Phase = cfg.BoostStepMHz > 0 && cfg.MaxBoostRaiseMHz >= cfg.BoostStepMHz ? PlatformPhase.Boost : PlatformPhase.Final;
+                        log.Write("platform_phase", new { phase = s.Phase, shaper = s.Shaper });
+                        continue;
+                    }
+                    if (s.RegionResult[s.Region] is not null) { NextRegion(s); continue; }
+                    var candidate = s.Shaper[s.Region] - cfg.ShaperStep;
+                    if (candidate < cfg.ShaperFloor)
+                    {
+                        CloseRegion(s, "Wertebereich ausgeschöpft");
+                        continue;
+                    }
+                    if (s.RegionScores.Count == 0 && Score(s.LastFullMHz, s.LastLightMHz) is { } before)
+                    {
+                        s.RegionScores.Add(before);
+                        s.RegionValues.Add(s.Shaper[s.Region]);
+                    }
+                    var shaper = (int[])s.Shaper.Clone();
+                    shaper[s.Region] = candidate;
+                    return Trial(s, PlatformTrialKind.Shaper, s.Co, shaper, s.BoostLimitMHz, s.Region, cfg.Minutes);
+                case PlatformPhase.Boost:
+                    var limit = s.BoostLimitMHz + cfg.BoostStepMHz;
+                    if (limit > s.BoostStartMHz + cfg.MaxBoostRaiseMHz)
+                    {
+                        EndBoost(s, "höchste zulässige Anhebung erreicht");
+                        continue;
+                    }
+                    return Trial(s, PlatformTrialKind.Boost, s.CoTrial ?? s.Co, s.Shaper, limit, null, cfg.Minutes);
+                case PlatformPhase.Final:
+                    return Trial(s, PlatformTrialKind.Final, s.Co, s.Shaper, s.BoostLimitMHz, null, cfg.FinalMinutes);
+                default:
+                    return null;
+            }
+        }
+    }
+
+    public void Apply(PlatformState s, PlatformTrial t, Observation o)
+    {
+        s.TrialsRun++;
+        s.ElapsedMinutes += o.ElapsedMinutes;
+        var light = MeanLight(o);
+        string decision;
+        if (o.Kind == OutcomeKind.ToolError && ++s.ToolErrorRetries <= cfg.MaxToolErrorRetries)
+        {
+            // Kein Stabilitätsergebnis: Der Stand bleibt, derselbe Test wird neu angesetzt.
+            decision = $"kein Stabilitätsergebnis ({o.Detail}), Test wird wiederholt";
+        }
+        else if (o.IsInfrastructure)
+        {
+            decision = "kein Stabilitätsergebnis, Lauf angehalten";
+            Halt(s, $"Test {t.Id}: {o.Kind} ({o.Detail}). Kein Stabilitätsergebnis.");
+        }
+        else if (o.Kind == OutcomeKind.SystemCrash && ++s.SystemCrashes > cfg.MaxSystemCrashes)
+        {
+            decision = "Absturzgrenze erreicht, Lauf angehalten";
+            Halt(s, $"Mehr als {cfg.MaxSystemCrashes} Systemabstürze.");
+        }
+        else if (o.Kind == OutcomeKind.SystemCrash && o.Part == "Leerlauf" && !(t.Kind == PlatformTrialKind.Shaper && t.Region < PlatformConfig.IdleRegions) && (IdleRelief(s) ?? IdleCoRelief(s)) is { } relief)
+        {
+            // Einfrieren im Leerlauf sagt nichts über den gerade geprüften Schritt unter Last: erst den Leerlauf entschärfen, dann denselben Test erneut.
+            decision = relief;
+        }
+        else
+        {
+            decision = t.Kind switch
+            {
+                PlatformTrialKind.Baseline => ApplyBaseline(s, o, light),
+                PlatformTrialKind.Shaper => ApplyShaper(s, t, o, light),
+                PlatformTrialKind.Boost => ApplyBoost(s, t, o, light),
+                _ => ApplyFinal(s, o, light),
+            };
+        }
+        if (o.Kind != OutcomeKind.ToolError) s.ToolErrorRetries = 0;
+        s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, o.Kind, o.PerformanceMHz, light, decision) { SuspectCores = o.SuspectCores, Detail = o.Detail, TopMHzPerCcd = TopPerCcd(o) });
+        log.Write("platform_trial_finished", new { trial = t.Id, kind = t.Kind, outcome = o.Kind, fullLoadMHz = o.PerformanceMHz, lightLoadMHz = light, decision });
+    }
+
+    /// <summary>
+    /// Hebt die beiden unteren Taktbereiche des Curve Shapers um einen Schritt an (mehr Spannung bei niedrigem Takt).
+    /// Liefert null, wenn die Obergrenze schon erreicht ist; dann greift die gewöhnliche Fehlerbehandlung des Tests.
+    /// </summary>
+    private string? IdleRelief(PlatformState s)
+    {
+        var changed = false;
+        for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, s.Shaper.Length); r++)
+        {
+            var value = Math.Min(Math.Max(s.ShaperStart[r], cfg.IdleCap), s.Shaper[r] + cfg.IdleShaperStep);
+            if (value <= s.Shaper[r]) continue;
+            s.Shaper[r] = value;
+            s.RegionResult[r] = $"nach Einfrieren im Leerlauf auf {value} angehoben";
+            changed = true;
+        }
+        if (!changed) return null;
+        s.IdleReliefs++;
+        log.Write("idle_relief", new { shaper = s.Shaper, count = s.IdleReliefs });
+        return $"Einfrieren im Leerlauf: untere Taktbereiche des Curve Shapers angehoben auf [{string.Join(" ", s.Shaper.Take(PlatformConfig.IdleRegions))}], gleicher Test wird wiederholt";
+    }
+
+    /// <summary>
+    /// Zweite Stufe nach einem Einfrieren im Leerlauf, wenn der Curve Shaper ausgeschöpft ist: Der Auslöser ist keinem Kern
+    /// zuzuordnen, deshalb gehen alle Kerne unterhalb des Rückfallwerts einen CO-Punkt zurück. Begrenzt auf wenige Male.
+    /// </summary>
+    private string? IdleCoRelief(PlatformState s)
+    {
+        if (s.IdleCoReliefs >= cfg.MaxIdleCoReliefs || s.Co.All(v => v >= cfg.CoReference)) return null;
+        s.Co = s.Co.Select(v => Math.Min(cfg.CoReference, v + 1)).ToArray();
+        s.CoTrial = null;
+        s.IdleCoReliefs++;
+        log.Write("idle_co_relief", new { co = s.Co, count = s.IdleCoReliefs });
+        return $"Einfrieren im Leerlauf, Curve Shaper ausgeschöpft: CO aller Kerne um einen Punkt zurückgenommen auf [{string.Join(" ", s.Co)}], gleicher Test wird wiederholt";
+    }
+
+    private string ApplyBaseline(PlatformState s, Observation o, double? light)
+    {
+        if (!o.IsPass && o.Part == "Leerlauf")
+        {
+            Halt(s, $"Einfrieren im Leerlauf, das sich weder mit dem Curve Shaper im zulässigen Rahmen (höchstens {cfg.IdleCap:+0;-0;0} in den unteren Taktbereichen) noch mit {cfg.MaxIdleCoReliefs} CO-Punkten Rücknahme auffangen liess. Suche mit höheren (weniger negativen) CO-Startwerten wiederholen.");
+            return "Leerlauf nicht stabil, Lauf angehalten";
+        }
+        if (!o.IsPass)
+        {
+            Halt(s, "Das Ergebnis der Phase 1 besteht den Eingangstest nicht. Phase 1 wiederholen.");
+            return "Eingangstest nicht bestanden, Lauf angehalten";
+        }
+        Remember(s, o, light);
+        s.Phase = PlatformPhase.Shaper;
+        return "Ausgangspunkt bestätigt";
+    }
+
+    private string ApplyShaper(PlatformState s, PlatformTrial t, Observation o, double? light)
+    {
+        var region = t.Region!.Value;
+        if (!o.IsPass)
+        {
+            CloseRegion(s, $"Fehler bei {t.Shaper[region]} ({o.Kind})");
+            return $"Bereich {region} bleibt bei {s.Shaper[region]}";
+        }
+        s.Shaper = (int[])t.Shaper.Clone();
+        Remember(s, o, light);
+        if (Score(o.PerformanceMHz, light) is not { } score) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+        s.RegionScores.Add(score);
+        s.RegionValues.Add(s.Shaper[region]);
+        if (cfg.MinGainMHz <= 0 || s.RegionScores.Count <= cfg.GainWindow) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+        var split = s.RegionScores.Count - cfg.GainWindow;
+        var bestBefore = s.RegionScores.Take(split).Max();
+        if (s.RegionScores.Skip(split).Max() - bestBefore >= cfg.MinGainMHz) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+        // Schritte ohne messbaren Gewinn werden zurückgenommen: weniger Spannung ohne Nutzen ist nur Risiko.
+        var keep = s.RegionValues[s.RegionScores.Take(split).ToList().IndexOf(bestBefore)];
+        s.Shaper[region] = keep;
+        CloseRegion(s, $"kein Leistungsgewinn mehr, zurück auf {keep}");
+        return $"Bereich {region} ohne Gewinn, zurück auf {keep}";
+    }
+
+    private string ApplyBoost(PlatformState s, PlatformTrial t, Observation o, double? light)
+    {
+        if (o.IsPass)
+        {
+            // Messgrösse ist der Takt unter leichter Last je CCD; es zählt das CCD mit dem grösseren Gewinn, weil die CCDs
+            // eigene Obergrenzen haben können (3D-V-Cache). Fehlt die Messung, zählt der Takt unter schwerer Last auf 2 Kernen.
+            var top = TopPerCcd(o);
+            s.BoostBaseTopMHz ??= s.LastTopMHz;
+            var perCcd = top is not null && s.LastTopMHz is { } old && old.Length == top.Length
+                ? Enumerable.Range(0, top.Length).Select(i => top[i] is not null && old[i] is not null ? (double?)(top[i]!.Value - old[i]!.Value) : null).ToArray()
+                : null;
+            double? gain = perCcd?.Where(v => v is not null).DefaultIfEmpty(null).Max();
+            var perCcdText = perCcd is null ? "" : "; je CCD " + string.Join("/", perCcd.Select(v => v is { } x ? x.ToString("+0;-0", CultureInfo.InvariantCulture) : "-")) + " MHz";
+            gain ??= light is { } now && s.LastLightMHz is { } before ? now - before : null;
+            var minGain = cfg.BoostMinGainMHz ?? cfg.MinGainMHz;
+            if (minGain > 0 && gain is { } g && g < minGain)
+            {
+                EndBoost(s, string.Create(CultureInfo.InvariantCulture, $"{t.BoostLimitMHz} MHz bestanden, aber kein Taktgewinn über der Messschwelle von {minGain:0} MHz ({g:+0.0;-0.0} MHz{perCcdText}); nicht übernommen"));
+                return "kein Taktgewinn, Schritt verworfen";
+            }
+            s.BoostLimitMHz = t.BoostLimitMHz;
+            s.Co = (int[])t.Co.Clone();
+            s.CoTrial = null;
+            Array.Clear(s.RelaxUsed);
+            Remember(s, o, light);
+            return $"Taktgrenze {t.BoostLimitMHz} MHz übernommen";
+        }
+        if (o.Kind == OutcomeKind.ComputeError && o.SuspectCores is [var core] && core >= 0 && core < t.Co.Length
+            && t.Co[core] < cfg.CoReference && s.RelaxUsed[core] < cfg.MaxCoRelaxPerCore)
+        {
+            var co = (int[])t.Co.Clone();
+            co[core]++;
+            s.CoTrial = co;
+            s.RelaxUsed[core]++;
+            return $"Fehler an Kern {core}: CO auf {co[core]} zurückgenommen, gleicher Taktschritt wird erneut geprüft";
+        }
+        EndBoost(s, $"Fehler bei {t.BoostLimitMHz} MHz ({o.Kind}); nicht übernommen");
+        return "Schritt verworfen";
+    }
+
+    private string ApplyFinal(PlatformState s, Observation o, double? light)
+    {
+        if (o.IsPass)
+        {
+            Remember(s, o, light);
+            s.Phase = PlatformPhase.Done;
+            return "Schlussprüfung bestanden";
+        }
+        if (++s.FinalRelaxations > cfg.MaxFinalRelaxations)
+        {
+            Halt(s, "Schlussprüfung mehrfach nicht bestanden.");
+            return "Schlussprüfung nicht bestanden, Lauf angehalten";
+        }
+        if (s.BoostLimitMHz > s.BoostStartMHz)
+        {
+            s.BoostLimitMHz = Math.Max(s.BoostStartMHz, s.BoostLimitMHz - cfg.BoostStepMHz);
+            return $"Schlussprüfung nicht bestanden: Taktgrenze zurück auf {s.BoostLimitMHz} MHz";
+        }
+        var lowered = Enumerable.Range(0, s.Shaper.Length).Where(r => s.Shaper[r] < s.ShaperStart[r]).ToArray();
+        if (lowered.Length > 0)
+        {
+            foreach (var r in lowered) s.Shaper[r] = Math.Min(s.ShaperStart[r], s.Shaper[r] + cfg.ShaperStep);
+            return "Schlussprüfung nicht bestanden: abgesenkte Curve-Shaper-Bereiche um einen Schritt zurück";
+        }
+        Halt(s, "Das Ergebnis der Phase 1 besteht die Schlussprüfung nicht. Phase 1 wiederholen.");
+        return "Schlussprüfung nicht bestanden, Lauf angehalten";
+    }
+
+    private PlatformTrial Trial(PlatformState s, PlatformTrialKind kind, int[] co, int[] shaper, int limit, int? region, double minutes) => new()
+    {
+        Id = s.NextTrialId, Kind = kind, Co = (int[])co.Clone(), Shaper = (int[])shaper.Clone(), BoostLimitMHz = limit, Region = region, Minutes = minutes,
+    };
+
+    private void CloseRegion(PlatformState s, string reason)
+    {
+        s.RegionResult[s.Region] = reason;
+        log.Write("shaper_region_closed", new { region = s.Region, value = s.Shaper[s.Region], reason });
+        NextRegion(s);
+    }
+
+    private static void NextRegion(PlatformState s)
+    {
+        s.Region++;
+        s.RegionScores.Clear();
+        s.RegionValues.Clear();
+    }
+
+    private void EndBoost(PlatformState s, string reason)
+    {
+        s.BoostResult = reason;
+        s.CoTrial = null;
+        s.Phase = PlatformPhase.Final;
+        log.Write("boost_closed", new { limit = s.BoostLimitMHz, reason });
+    }
+
+    private void Halt(PlatformState s, string detail)
+    {
+        s.Phase = PlatformPhase.Halted;
+        s.HaltDetail = detail;
+        s.CoTrial = null;
+        log.Write("platform_halted", new { detail });
+    }
+
+    private static void Remember(PlatformState s, Observation o, double? light)
+    {
+        s.LastFullMHz = o.PerformanceMHz;
+        s.LastLightMHz = light;
+        s.LastTopMHz = TopPerCcd(o);
+    }
+
+    private static double?[]? TopPerCcd(Observation o)
+    {
+        if (o.CoreTopMHz is not { Length: > 1 } top) return null;
+        var half = top.Length / 2;
+        double? Mean(IEnumerable<double?> v) { var x = v.Where(a => a is not null).Select(a => a!.Value).ToArray(); return x.Length > 0 ? x.Average() : null; }
+        double?[] result = [Mean(top.Take(half)), Mean(top.Skip(half))];
+        return result.All(v => v is null) ? null : result;
+    }
+
+    private static double? MeanLight(Observation o)
+    {
+        var values = o.CoreLightMHz?.Where(v => v is not null).Select(v => v!.Value).ToArray();
+        return values is { Length: > 0 } ? values.Average() : null;
+    }
+
+    /// <summary>Leistungswert eines Tests: Volllasttakt plus mittlerer Takt bei geringer Last; null = nichts gemessen.</summary>
+    private static double? Score(double? full, double? light) => light ?? full;
+}
+
+/// <summary>
+/// Ablaufsteuerung der Phasen 2 und 3, nach demselben Muster wie <see cref="TunerRunner"/>: Test im Checkpoint
+/// vermerken, erst danach schreiben, zurücklesen, testen, bestätigten Stand wiederherstellen. Am Ende stehen
+/// wieder CO-Rückfallwert und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
+/// </summary>
+public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPort platform, IStressPort stress,
+    IStateStore<PlatformState> store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null)
+{
+    private readonly PlatformOptimizer _optimizer = new(cfg, log);
+
+    public PlatformState Run(bool resume)
+    {
+        var errors = cfg.Validate();
+        if (errors.Count > 0) throw new TunerStartException("Ungültige Konfiguration: " + string.Join(" ", errors));
+        var state = store.Load();
+        var restore = true;
+        if (state is null)
+        {
+            if (resume) throw new TunerStartException("Resume angefordert, aber kein Checkpoint vorhanden.");
+            state = Start(out restore);
+        }
+        else
+        {
+            if (!resume) throw new TunerStartException("Checkpoint vorhanden. Fortsetzen nur mit ausdrücklichem Resume.");
+            if (state.ConfigHash != cfg.Hash()) throw new TunerStartException("Konfiguration weicht vom Checkpoint ab; Resume abgelehnt.");
+            state.PausedDetail = null;
+            // Erst lesen, was nach der Unterbrechung tatsächlich auf der CPU steht, dann bewerten, dann weiter.
+            var foundCo = smu.ReadOffsets();
+            var foundSettings = platform.Read();
+            var found = ClassifyResume(state, foundCo, foundSettings, cfg.CoReference);
+            state.ResumeNotes.Add(found.Note);
+            log.Write("platform_resumed", new { phase = state.Phase, inFlight = state.InFlight?.Id, co = foundCo, settings = foundSettings, expected = found.Expected, note = found.Note });
+            if (!found.Expected)
+            {
+                // Ein Zustand, den dieser Lauf nie gesetzt hat: nichts überschreiben, anhalten.
+                state.InFlight = null;
+                state.Phase = PlatformPhase.Halted;
+                state.HaltDetail = found.Note;
+                restore = false;
+                store.Save(state);
+            }
+            else if (state.InFlight is { } open)
+            {
+                var part = interruptedPart?.Invoke(open.Id);
+                _optimizer.Apply(state, open, new Observation(OutcomeKind.SystemCrash, Math.Max(0, clock.NowMinutes - open.StartedAtMinutes),
+                    Detail: (part is null ? "" : $"Testteil {part}: ") + "Test war beim Start noch als laufend vermerkt") { Part = part });
+                state.InFlight = null;
+                store.Save(state);
+            }
+        }
+
+        while (state.Phase is not (PlatformPhase.Done or PlatformPhase.Halted))
+        {
+            var trial = _optimizer.Next(state);
+            if (trial is null) break;
+            trial = trial with { StartedAtMinutes = clock.NowMinutes };
+            state.InFlight = trial;
+            state.NextTrialId = trial.Id + 1;
+            store.Save(state);
+            log.Write("platform_trial_started", new { trial = trial.Id, kind = trial.Kind, region = trial.Region, co = trial.Co, shaper = trial.Shaper, boostLimitMHz = trial.BoostLimitMHz, minutes = trial.Minutes });
+            if (!WriteAndVerify(state, trial.Co, trial.Settings, "trial")) break;
+
+            Observation observation;
+            try
+            {
+                observation = stress.Run(new TrialSpec
+                {
+                    Id = trial.Id, Kind = trial.Kind == PlatformTrialKind.Final ? TrialKind.FinalValidation : TrialKind.Combo,
+                    Vector = trial.Co, Minutes = trial.Minutes, StartedAtMinutes = trial.StartedAtMinutes,
+                    IdleMinutes = trial.Kind == PlatformTrialKind.Final ? cfg.FinalIdleMinutes : cfg.IdleMinutes,
+                });
+            }
+            catch (Exception ex) when (ex is not ProcessDeathSimulation)
+            {
+                state.InFlight = null;
+                state.Phase = PlatformPhase.Halted;
+                state.HaltDetail = $"{ex.GetType().Name}: {ex.Message}";
+                log.Write("platform_halted", new { detail = state.HaltDetail, trial = trial.Id });
+                store.Save(state);
+                break;
+            }
+
+            if (observation.Kind == OutcomeKind.ThermalAbort)
+            {
+                // Kein Stabilitätsergebnis und kein Fehler der Einstellungen: Stand unverändert lassen, Lauf ist fortsetzbar.
+                state.InFlight = null;
+                state.PausedDetail = $"Test {trial.Id}: {observation.Detail}";
+                log.Write("platform_paused", new { trial = trial.Id, detail = observation.Detail });
+                store.Save(state);
+                break;
+            }
+            _optimizer.Apply(state, trial, observation);
+            state.InFlight = null;
+            if (state.Phase is not PlatformPhase.Halted && !WriteAndVerify(state, state.Co, state.Validated, "confirmed")) break;
+            store.Save(state);
+        }
+
+        if (restore) Finish(state);
+        store.Save(state);
+        log.Write("platform_finished", new { phase = state.Phase, detail = state.HaltDetail, trials = state.TrialsRun, crashes = state.SystemCrashes });
+        return state;
+    }
+
+    /// <summary>
+    /// Bewertet den nach einer Unterbrechung gelesenen Zustand. Erwartet ist für jede der drei Einstellungen entweder der
+    /// Ausgangswert (nach dem Ausschalten verfallen) oder ein Wert, den dieser Lauf zuletzt gesetzt hat (bestätigter Stand
+    /// oder der unterbrochene Test). Alles andere hat der Lauf nicht gesetzt.
+    /// </summary>
+    public static (bool Expected, string Note) ClassifyResume(PlatformState state, int[] co, PlatformSettings settings, int coReference)
+    {
+        var open = state.InFlight;
+        string Co() => co.All(v => v == coReference) ? "Ausgangswert" : co.SequenceEqual(state.Co) ? "bestätigter Stand" : open is not null && co.SequenceEqual(open.Co) ? "Wert des unterbrochenen Tests" : "UNERWARTET";
+        string Shaper() => settings.Shaper.SequenceEqual(state.ShaperStart) ? "Ausgangswert" : settings.Shaper.SequenceEqual(state.Shaper) ? "bestätigter Stand" : open is not null && settings.Shaper.SequenceEqual(open.Shaper) ? "Wert des unterbrochenen Tests" : "UNERWARTET";
+        string Boost() => settings.BoostLimitMHz == state.BoostStartMHz ? "Ausgangswert" : settings.BoostLimitMHz == state.BoostLimitMHz ? "bestätigter Stand" : open is not null && settings.BoostLimitMHz == open.BoostLimitMHz ? "Wert des unterbrochenen Tests" : "UNERWARTET";
+        var (c, s, b) = (Co(), Shaper(), Boost());
+        var note = $"Beim Fortsetzen gelesen: CO [{string.Join(" ", co)}] = {c}; Curve Shaper [{string.Join(" ", settings.Shaper)}] = {s}; Taktgrenze {settings.BoostLimitMHz} MHz = {b}.";
+        var ok = c != "UNERWARTET" && s != "UNERWARTET" && b != "UNERWARTET";
+        return (ok, ok ? note : note + " Mindestens ein Wert stammt nicht aus diesem Lauf; es wird nichts geschrieben.");
+    }
+
+    private PlatformState Start(out bool restore)
+    {
+        restore = true;
+        var initial = platform.Read();
+        var state = new PlatformState
+        {
+            ConfigHash = cfg.Hash(), Co = (int[])cfg.StartCo.Clone(), Shaper = (int[])initial.Shaper.Clone(), ShaperStart = (int[])initial.Shaper.Clone(),
+            BoostLimitMHz = initial.BoostLimitMHz, BoostStartMHz = initial.BoostLimitMHz,
+            RegionResult = new string?[initial.Shaper.Length], RelaxUsed = new int[cfg.StartCo.Length], NextTrialId = cfg.FirstTrialId,
+        };
+        var actual = smu.ReadOffsets();
+        log.Write("platform_started", new { config = cfg, co = actual, settings = initial });
+        if (!actual.SequenceEqual(Enumerable.Repeat(cfg.CoReference, cfg.StartCo.Length)))
+        {
+            // Nur lesender Preflight: ein unerwarteter Ist-Zustand wird nicht "korrigiert" und auch am Ende nicht überschrieben.
+            state.Phase = PlatformPhase.Halted;
+            state.HaltDetail = "Aktive CO-Werte entsprechen nicht dem Rückfallwert; der Lauf beginnt nur von dort.";
+            restore = false;
+            log.Write("platform_halted", new { detail = state.HaltDetail });
+        }
+        store.Save(state);
+        return state;
+    }
+
+    private bool WriteAndVerify(PlatformState state, int[] co, PlatformSettings settings, string purpose)
+    {
+        PlatformGuard.Check(co, settings, state, cfg);
+        smu.WriteOffsets(co);
+        var coBack = smu.ReadOffsets();
+        platform.Write(settings);
+        var back = platform.Read();
+        var ok = coBack.SequenceEqual(co) && back.SameAs(settings);
+        log.Write("platform_write", new { purpose, co, coReadback = coBack, settings, readback = back, ok });
+        if (ok) return true;
+        state.InFlight = null;
+        state.Phase = PlatformPhase.Halted;
+        state.HaltDetail = $"Zurückgelesene Werte weichen ab ({purpose}).";
+        log.Write("platform_halted", new { detail = state.HaltDetail });
+        store.Save(state);
+        return false;
+    }
+
+    private void Finish(PlatformState state)
+    {
+        var reference = Enumerable.Repeat(cfg.CoReference, cfg.StartCo.Length).ToArray();
+        smu.WriteOffsets(reference);
+        platform.Write(state.Initial);
+        var ok = smu.ReadOffsets().SequenceEqual(reference) && platform.Read().SameAs(state.Initial);
+        log.Write("platform_restore", new { co = reference, settings = state.Initial, ok });
+        if (!ok) log.Write("manual_recovery_required", new { hint = "Ausgangswerte konnten nicht bestätigt wiederhergestellt werden." });
+    }
+}
+
+public static class PlatformReport
+{
+    /// <summary>Ab diesem Abstand zwischen gemessenem Takt und Taktgrenze gilt: Die Grenze ist nicht das, was den Takt dieses CCD begrenzt.</summary>
+    public const double FarBelowLimitMHz = 100;
+
+    /// <summary>
+    /// Wirkung der Phase 3 je CCD. Hintergrund: Bei einem Ryzen 9 9950X3D bleibt das CCD mit 3D-V-Cache deutlich
+    /// unter der Taktgrenze, das andere knapp darunter. Ob das Anheben der Grenze ein CCD überhaupt erreicht, zeigt nur die Messung.
+    /// </summary>
+    public static IReadOnlyList<string> BoostPerCcd(PlatformState s, PlatformConfig cfg)
+    {
+        var lines = new List<string>();
+        if (s.BoostBaseTopMHz is not { } baseTop) return lines;
+        var inv = CultureInfo.InvariantCulture;
+        var minGain = cfg.BoostMinGainMHz ?? cfg.MinGainMHz;
+        lines.Add("  Takt unter leichter Last, Mittel der Kerne je CCD, vor Phase 3 -> mit dem Ergebnis:");
+        for (var i = 0; i < baseTop.Length; i++)
+        {
+            if (baseTop[i] is not { } b) { lines.Add($"    CCD{i}: nicht gemessen"); continue; }
+            var end = s.LastTopMHz is { } last && i < last.Length ? last[i] : null;
+            var gap = s.BoostStartMHz - b;
+            var note = gap > FarBelowLimitMHz
+                ? string.Create(inv, $"lag schon vorher {gap:0} MHz unter der Taktgrenze; die Grenze begrenzt dieses CCD in dieser Last nicht, ein Anheben kann hier nichts bewirken")
+                : string.Create(inv, $"Abstand zur Taktgrenze vorher {gap:0} MHz");
+            var gain = end is { } e ? e - b : (double?)null;
+            var effect = s.BoostLimitMHz == s.BoostStartMHz ? ""
+                : gain is not { } g ? ""
+                : minGain > 0 && g < minGain ? string.Create(inv, $"; kein Gewinn über der Messschwelle von {minGain:0} MHz")
+                : minGain > 0 ? string.Create(inv, $"; Gewinn {g:+0;-0} MHz")
+                : string.Create(inv, $"; Änderung {g:+0;-0} MHz, wegen zu grosser Messstreuung nicht bewertet");
+            lines.Add(string.Create(inv, $"    CCD{i}: {b:0} -> {(end is { } x ? x.ToString("0", inv) : "-")} MHz; {note}{effect}"));
+        }
+        if (minGain <= 0) lines.Add("  Hinweis: Die Messstreuung war für eine Gewinnaussage zu gross. Bestandene Schritte wurden übernommen; ob sie Takt bringen, ist nicht belegt.");
+        return lines;
+    }
+
+    public static string Render(PlatformState s, PlatformConfig cfg, IReadOnlyList<string>? regionNames = null)
+    {
+        var sb = new StringBuilder();
+        string Name(int r) => regionNames is not null && r < regionNames.Count ? regionNames[r] : $"Bereich {r}";
+        sb.AppendLine("Phasen 2 und 3: Curve Shaper und Taktgrenze");
+        sb.AppendLine(s.Phase == PlatformPhase.Done ? "Stand: abgeschlossen, Schlussprüfung bestanden"
+            : s.PausedDetail is not null ? $"Stand: unterbrochen ohne Stabilitätsergebnis, fortsetzbar - {s.PausedDetail}"
+            : $"Stand: {s.Phase}{(s.HaltDetail is null ? "" : " - " + s.HaltDetail)}");
+        if (s.IdleCoReliefs > 0) sb.AppendLine($"Einfrieren im Leerlauf: {s.IdleCoReliefs} mal alle CO-Werte um einen Punkt zurückgenommen (Curve Shaper war ausgeschöpft).");
+        if (s.IdleReliefs > 0) sb.AppendLine($"Einfrieren im Leerlauf: {s.IdleReliefs} mal die unteren Taktbereiche des Curve Shapers angehoben.");
+        sb.AppendLine($"Tests: {s.TrialsRun}, Systemabstürze: {s.SystemCrashes}, Dauer: {s.ElapsedMinutes:0} min");
+        sb.AppendLine();
+        sb.AppendLine("Curve Shaper (Start -> Ergebnis):");
+        for (var r = 0; r < s.Shaper.Length; r++)
+            sb.AppendLine($"  {Name(r),-10} {s.ShaperStart[r],4} -> {s.Shaper[r],4}   {s.RegionResult[r] ?? "nicht abgeschlossen"}");
+        sb.AppendLine();
+        sb.AppendLine($"Taktgrenze: {s.BoostStartMHz} MHz -> {s.BoostLimitMHz} MHz   {s.BoostResult ?? (s.Phase == PlatformPhase.Done ? "" : "nicht abgeschlossen")}");
+        foreach (var line in BoostPerCcd(s, cfg)) sb.AppendLine(line);
+        sb.AppendLine();
+        sb.AppendLine("CO je Kern (Phase 1 -> Ergebnis):");
+        for (var i = 0; i < s.Co.Length; i++)
+            sb.AppendLine($"  Kern {i,2}: {cfg.StartCo[i],4} -> {s.Co[i],4}{(s.Co[i] != cfg.StartCo[i] ? "   zurückgenommen (höhere Taktgrenze oder Leerlauf)" : "")}");
+        sb.AppendLine();
+        if (s.ResumeNotes.Count > 0)
+        {
+            sb.AppendLine("Fortsetzen nach Unterbrechung:");
+            foreach (var n in s.ResumeNotes) sb.AppendLine("  " + n);
+            sb.AppendLine();
+        }
+        sb.AppendLine("Verlauf:");
+        foreach (var h in s.History)
+            sb.AppendLine($"  Test {h.Trial,3} {h.Kind,-8} Shaper [{string.Join(" ", h.Shaper)}] Grenze {h.BoostLimitMHz} MHz: {h.Outcome}" +
+                          $"{(h.FullLoadMHz is { } f ? $", Volllast {f:0} MHz" : "")}{(h.LightLoadMHz is { } l ? $", schwere Last auf 2 Kernen {l:0} MHz" : "")}{(h.TopMHzPerCcd is { } tc ? $", leichte Last je CCD {string.Join("/", tc.Select(v => v is { } x ? x.ToString("0") : "-"))} MHz" : "")}. {h.Decision}");
+        return sb.ToString();
+    }
+}

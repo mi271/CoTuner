@@ -1,0 +1,36 @@
+*** DRY-RUN: simulierte CPU, synthetische Ergebnisse. Kein Hardwarezugriff, keine Messwerte. ***
+
+Status:            Done
+Startwert:         0 (sicherer Rückfallwert 0)
+Feinsuche:         TowardZeroFromFailure
+Tests:             146
+Testzeit:          106.3 h
+Systemabstürze:    10
+Budget erschöpft:  nein
+
+Kern  Status        Suchergebnis  Endwert  Fehlgeschlagen
+   0  Converged              -22      -19  -25 -24 -23
+   1  Converged              -17      -14  -20 -19 -18
+   2  Converged              -25      -22  -30 -29 -28 -27 -26
+   3  Converged              -28      -25  -30 -29
+   4  Converged              -19      -16  -20
+   5  Converged              -24      -21  -25
+   6  Converged              -28      -25  -30 -29
+   7  Converged              -20      -17  -25 -24 -23 -22 -21
+   8  FloorReached           -30      -27  -   [Untergrenze ohne Fehler erreicht]
+   9  Converged              -25      -22  -30 -29 -28 -27 -26
+  10  Converged              -14      -11  -15
+  11  Converged              -29      -26  -30
+  12  Converged              -19      -16  -20
+  13  FloorReached           -30      -27  -   [Untergrenze ohne Fehler erreicht]
+  14  Converged              -25      -22  -30 -29 -28 -27 -26
+  15  Converged              -20      -17  -25 -24 -23 -22 -21
+
+Endvektor (inklusive Reserve), Kern 0 bis 15:
+-19,-14,-22,-25,-16,-21,-25,-17,-27,-22,-11,-26,-16,-27,-22,-17
+Vorläufiges Screening-Ergebnis. Kein Stabilitätsnachweis.
+
+Szenario:          beispiel-16-kerne
+Seed:              1
+Konfigurations-Hash: 5dbc5c3b0e5519bb4ef56d356353148809088f89ece741361e151383957d1be6
+Protokoll-Hash:      a22691c9f950b6dc245aa58398d1e502a1213cd5e3478001e4809d14d1b52f1e

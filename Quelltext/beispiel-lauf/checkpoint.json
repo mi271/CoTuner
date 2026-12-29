@@ -1,0 +1,387 @@
+{
+  "SchemaVersion": 1,
+  "ConfigHash": "5dbc5c3b0e5519bb4ef56d356353148809088f89ece741361e151383957d1be6",
+  "Phase": "Done",
+  "HaltReason": "None",
+  "HaltDetail": null,
+  "Cores": [
+    {
+      "Core": 0,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -22,
+      "Passed": [
+        -22,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -25,
+        -24,
+        -23
+      ],
+      "Failures": 3,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 1,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -17,
+      "Passed": [
+        -17,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -20,
+        -19,
+        -18
+      ],
+      "Failures": 3,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 2,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -25,
+      "Passed": [
+        -26,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -30,
+        -29,
+        -28,
+        -27,
+        -26
+      ],
+      "Failures": 5,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 3,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -28,
+      "Passed": [
+        -30,
+        -29,
+        -28,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -30,
+        -29
+      ],
+      "Failures": 2,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 4,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -19,
+      "Passed": [
+        -19,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -20
+      ],
+      "Failures": 1,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 5,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -24,
+      "Passed": [
+        -24,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -25
+      ],
+      "Failures": 1,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 6,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -28,
+      "Passed": [
+        -28,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -30,
+        -29
+      ],
+      "Failures": 2,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 7,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -20,
+      "Passed": [
+        -21,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -25,
+        -24,
+        -23,
+        -22,
+        -21
+      ],
+      "Failures": 5,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 8,
+      "Status": "FloorReached",
+      "StatusReason": "Untergrenze ohne Fehler erreicht",
+      "Current": -30,
+      "Passed": [
+        -30,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [],
+      "Failures": 0,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 9,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -25,
+      "Passed": [
+        -27,
+        -26,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -30,
+        -29,
+        -28,
+        -27,
+        -26
+      ],
+      "Failures": 5,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 10,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -14,
+      "Passed": [
+        -14,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -15
+      ],
+      "Failures": 1,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 11,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -29,
+      "Passed": [
+        -29,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -30
+      ],
+      "Failures": 1,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 12,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -19,
+      "Passed": [
+        -20,
+        -19,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -20
+      ],
+      "Failures": 1,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 13,
+      "Status": "FloorReached",
+      "StatusReason": "Untergrenze ohne Fehler erreicht",
+      "Current": -30,
+      "Passed": [
+        -30,
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [],
+      "Failures": 0,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 14,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -25,
+      "Passed": [
+        -25,
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -30,
+        -29,
+        -28,
+        -27,
+        -26
+      ],
+      "Failures": 5,
+      "InconclusiveRetries": 0
+    },
+    {
+      "Core": 15,
+      "Status": "Converged",
+      "StatusReason": null,
+      "Current": -20,
+      "Passed": [
+        -20,
+        -15,
+        -10,
+        -5,
+        0
+      ],
+      "Failed": [
+        -25,
+        -24,
+        -23,
+        -22,
+        -21
+      ],
+      "Failures": 5,
+      "InconclusiveRetries": 0
+    }
+  ],
+  "Validated": [
+    -22,
+    -17,
+    -25,
+    -28,
+    -19,
+    -24,
+    -28,
+    -20,
+    -30,
+    -25,
+    -14,
+    -29,
+    -19,
+    -30,
+    -25,
+    -20
+  ],
+  "Round": 10,
+  "RoundQueue": [],
+  "Isolation": null,
+  "TimeoutProbe": null,
+  "InFlight": null,
+  "NextTrialId": 147,
+  "TrialsRun": 146,
+  "SystemCrashes": 10,
+  "ToolErrorRetries": 0,
+  "ElapsedMinutes": 6379.291034771988,
+  "BudgetExhausted": false,
+  "FinalOffsets": [
+    -19,
+    -14,
+    -22,
+    -25,
+    -16,
+    -21,
+    -25,
+    -17,
+    -27,
+    -22,
+    -11,
+    -26,
+    -16,
+    -27,
+    -22,
+    -17
+  ]
+}

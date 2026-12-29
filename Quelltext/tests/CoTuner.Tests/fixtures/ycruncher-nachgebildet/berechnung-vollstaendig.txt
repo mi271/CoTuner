@@ -1,0 +1,85 @@
+
+Checking processor/OS features...
+
+Required Features:
+    x64, ABM, BMI1, BMI2, ADX,
+    SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2,
+    AVX, FMA3, AVX2,
+    AVX512-(F/CD/VL/BW/DQ/IFMA/VBMI/VBMI2/GFNI)
+
+
+
+Reading Hardware Topology...
+
+Logical Cores:
+    0-31
+
+Physical Cores:
+    even{0-30}
+
+NUMA Node 0:
+    0-31
+
+Scheduling Group 0:
+    0-31
+
+
+
+Constant:   Pi
+Algorithm:  Chudnovsky (1988)
+
+Decimal Digits:       100,000,000
+Hexadecimal Digits:   83,048,203 (Disabled)
+
+Computation Mode:     Ram Only
+Multi-Threading:      Push Pool  ->  3 / ? / 32  (all cores)
+
+Start Time: Mon Jan 10 12:00:00 2000
+
+Working Memory...   446 MiB  (locked, 2.00 MiB pages, spread: 100%/1)
+Twiddle Tables...  12.0 MiB  (locked, 2.00 MiB pages, spread: 100%/1)
+
+Begin Computation:
+
+Series CommonP2B3...  7,051,378 terms  (Expansion Factor = 2.488)
+Time:    1.581 seconds  ( 0.026 minutes )
+Large Division...
+Time:    0.124 seconds  ( 0.002 minutes )
+InvSqrt(10005)...
+Time:    0.078 seconds  ( 0.001 minutes )
+Large Multiply...
+Time:    0.060 seconds  ( 0.001 minutes )
+
+Pi:  1.845 seconds  ( 0.031 minutes )
+
+Processing Hexadecimal Digits:
+Time:    0.002 seconds  ( 0.000 minutes )
+Base Converting:
+Time:    0.156 seconds  ( 0.003 minutes )
+Writing Decimal Digits:
+Time:    0.032 seconds  ( 0.001 minutes )
+
+Start Time: Mon Jan 10 12:00:00 2000
+End Time:   Mon Jan 10 12:00:02 2000
+
+Total Computation Time:     2.002 seconds  ( 0.033 minutes )
+Start-to-End Wall Time:     2.109 seconds  ( 0.035 minutes )
+
+CPU Utilization:          323.09 %  +    3.16 % kernel overhead
+Multi-core Efficiency:     10.10 %  +    0.10 % kernel overhead
+
+Last Decimal Digits:  Pi
+9948682556 3967530560 3352869667 7734610718 4471868529  :  99,999,950
+7572203175 2074898161 1683139375 1497058112 0187751592  :  100,000,000
+
+Spot Check: Good through 100,000,000
+
+Program:              y-cruncher v0.8.7 Build 9547-icx
+Tuning Profile:       Windows/24-ZN5 ~ Komari => Komari (20241107)
+Processor(s):         AMD Ryzen 9 9950X3D 16-Core Processor 
+Topology:             32 threads / 16 cores / 1 socket / 1 NUMA node
+Physical Memory:      34,359,738,368 (32.0 GiB)
+Est. CPU Frequency:   5,400,000,000 Hz
+
+Validation File: Pi - 20000110-120002.txt
+

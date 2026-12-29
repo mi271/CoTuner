@@ -1,0 +1,123 @@
+Load; CPU Core #1; 1.395
+Load; CPU Core #2; 0.702
+Load; CPU Core #3; 0.000
+Load; CPU Core #4; 0.000
+Load; CPU Core #5; 0.000
+Load; CPU Core #6; 0.000
+Load; CPU Core #7; 0.000
+Load; CPU Core #8; 0.000
+Load; CPU Core #9; 0.000
+Load; CPU Core #10; 0.000
+Load; CPU Core #11; 0.000
+Load; CPU Core #12; 0.000
+Load; CPU Core #13; 1.431
+Load; CPU Core #14; 0.711
+Load; CPU Core #15; 0.000
+Load; CPU Core #16; 0.711
+Load; CPU Core #17; 0.702
+Load; CPU Core #18; 0.702
+Load; CPU Core #19; 2.097
+Load; CPU Core #20; 1.395
+Load; CPU Core #21; 0.000
+Load; CPU Core #22; 0.000
+Load; CPU Core #23; 3.492
+Load; CPU Core #24; 2.790
+Load; CPU Core #25; 0.000
+Load; CPU Core #26; 0.000
+Load; CPU Core #27; 0.000
+Load; CPU Core #28; 0.000
+Load; CPU Core #29; 0.000
+Load; CPU Core #30; 0.000
+Load; CPU Core #31; 0.000
+Load; CPU Core #32; 0.000
+Load; CPU Total; 0.504
+Load; CPU Core Max; 3.492
+Power; Package; 44.404
+Clock; Cores (Average); 3580.200
+Clock; Cores (Average Effective); 42.300
+Clock; Core #1; 3240.000
+Clock; Core #1 (Effective); 72.450
+Factor; Core #1; 32.401
+Power; Core #1 (SMU); 0.780
+Voltage; Core #1 VID; 0.298
+Clock; Core #2; 2789.100
+Clock; Core #2 (Effective); 5.850
+Factor; Core #2; 32.401
+Power; Core #2 (SMU); 0.059
+Voltage; Core #2 VID; 0.298
+Clock; Core #3; 2997.000
+Clock; Core #3 (Effective); 3.600
+Factor; Core #3; 32.401
+Power; Core #3 (SMU); 0.052
+Voltage; Core #3 VID; 0.298
+Clock; Core #4; 3120.300
+Clock; Core #4 (Effective); 3.150
+Factor; Core #4; 32.401
+Power; Core #4 (SMU); 0.050
+Voltage; Core #4 VID; 0.298
+Clock; Core #5; 2753.100
+Clock; Core #5 (Effective); 3.600
+Factor; Core #5; 32.401
+Power; Core #5 (SMU); 0.056
+Voltage; Core #5 VID; 0.298
+Clock; Core #6; 3060.900
+Clock; Core #6 (Effective); 3.600
+Factor; Core #6; 32.401
+Power; Core #6 (SMU); 0.052
+Voltage; Core #6 VID; 0.298
+Clock; Core #7; 3240.000
+Clock; Core #7 (Effective); 56.700
+Factor; Core #7; 32.401
+Power; Core #7 (SMU); 0.169
+Voltage; Core #7 VID; 0.298
+Clock; Core #8; 3065.400
+Clock; Core #8 (Effective); 2.700
+Factor; Core #8; 32.401
+Power; Core #8 (SMU); 0.050
+Voltage; Core #8 VID; 0.298
+Clock; Core #9; 4292.100
+Clock; Core #9 (Effective); 76.950
+Factor; Core #9; 49.321
+Power; Core #9 (SMU); 0.597
+Voltage; Core #9 VID; 0.320
+Clock; Core #10; 4427.100
+Clock; Core #10 (Effective); 126.900
+Factor; Core #10; 49.321
+Power; Core #10 (SMU); 0.679
+Voltage; Core #10 VID; 0.320
+Clock; Core #11; 3906.900
+Clock; Core #11 (Effective); 22.050
+Factor; Core #11; 49.321
+Power; Core #11 (SMU); 0.119
+Voltage; Core #11 VID; 0.298
+Clock; Core #12; 4932.000
+Clock; Core #12 (Effective); 254.700
+Factor; Core #12; 49.321
+Power; Core #12 (SMU); 1.221
+Voltage; Core #12 VID; 0.298
+Clock; Core #13; 3839.400
+Clock; Core #13 (Effective); 11.250
+Factor; Core #13; 49.321
+Power; Core #13 (SMU); 0.082
+Voltage; Core #13 VID; 0.275
+Clock; Core #14; 3954.600
+Clock; Core #14 (Effective); 18.450
+Factor; Core #14; 49.321
+Power; Core #14 (SMU); 0.087
+Voltage; Core #14 VID; 0.275
+Clock; Core #15; 3872.700
+Clock; Core #15 (Effective); 6.750
+Factor; Core #15; 49.321
+Power; Core #15 (SMU); 0.057
+Voltage; Core #15 VID; 0.275
+Clock; Core #16; 3788.100
+Clock; Core #16 (Effective); 9.000
+Factor; Core #16; 49.321
+Power; Core #16 (SMU); 0.059
+Voltage; Core #16 VID; 0.275
+Temperature; Core (Tctl/Tdie); 42.300
+Temperature; CCD1 (Tdie); 31.500
+Temperature; CCD2 (Tdie); 29.475
+Temperature; CCDs Max (Tdie); 31.500
+Temperature; CCDs Average (Tdie); 30.488
+Clock; Bus Speed; 89.998

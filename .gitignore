@@ -1,0 +1,12 @@
+# Gebaute Dateien (entstehen durch Quelltext/paket-bauen.sh)
+/app/
+/CoTuner.exe
+# Unverändert beigelegte Fremdprogramme, nur in den ZIPs der Releases
+/y-cruncher/
+/ryzen-smu-cli/
+/CoreCycler/
+# Laufdaten
+/runs/
+/Quelltext/runs/
+bin/
+obj/

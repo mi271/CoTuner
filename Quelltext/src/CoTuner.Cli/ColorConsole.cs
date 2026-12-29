@@ -1,0 +1,135 @@
+using System.Text;
+using CoTuner.Core;
+
+namespace CoTuner.Cli;
+
+/// <summary>
+/// Färbt ganze Zeilen im Konsolenfenster nach ihrer Bedeutung. Benutzt die Farbfunktion der Konsole selbst
+/// (Console.ForegroundColor), keine Steuerzeichen im Text: Was in Berichte und Dateien geht, bleibt reiner Text.
+/// Aus, wenn die Ausgabe umgeleitet ist oder die Umgebungsvariable NO_COLOR gesetzt ist.
+/// </summary>
+public sealed class ColorConsole(TextWriter inner) : TextWriter
+{
+    private readonly object _sync = new();
+
+    public static bool Enabled { get; private set; }
+
+    /// <summary>
+    /// Die eingesetzte Instanz. Nötig, weil Console.SetOut den Writer in eine synchronisierende Hülle steckt: Console.Out
+    /// ist danach nie vom Typ ColorConsole, und eine Typprüfung darauf schlug in 0.20.0 immer fehl (Menü ohne Farben).
+    /// </summary>
+    private static ColorConsole? _installed;
+
+    public static void Install()
+    {
+        if (Console.IsOutputRedirected || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"))) return;
+        _installed = new ColorConsole(Console.Out);
+        Console.SetOut(_installed);
+        Enabled = true;
+    }
+
+    public static ConsoleColor? ColorOf(Tone tone) => tone switch
+    {
+        Tone.Good or Tone.ReadOnly => ConsoleColor.Green,
+        Tone.Bad => ConsoleColor.Red,
+        Tone.Warn or Tone.Writes => ConsoleColor.Yellow,
+        Tone.Heading => ConsoleColor.Cyan,
+        // Eigene Farben, die keine der Bedeutungen oben tragen (Fehler, bestanden, schreibt auf die CPU).
+        Tone.Setting => ConsoleColor.Magenta,
+        Tone.Installed => ConsoleColor.Blue,
+        _ => null,
+    };
+
+    /// <summary>Schreibt Text in einer festen Bedeutung, ohne Zeilenende. Ohne Farbunterstützung erscheint derselbe Text ungefärbt.</summary>
+    public static void Write(string text, Tone tone)
+    {
+        if (_installed is { } c)
+        {
+            c.Emit(text, ColorOf(tone));
+            Transcript?.Write(text); // dieser Weg läuft an Console.Out vorbei, also auch an der Mitschrift dort
+        }
+        else Console.Write(text);
+    }
+
+    /// <summary>Mitschrift des Menüs (siehe <see cref="Transcript"/>); null, solange nichts mitgeschrieben wird.</summary>
+    public static TextWriter? Transcript { get; set; }
+
+    public static void WriteLine(string text, Tone tone) => Write(text + Environment.NewLine, tone);
+
+    public override Encoding Encoding => inner.Encoding;
+
+    /// <summary>Für Tests: eine Instanz mit eigener Farbfunktion statt der Konsole.</summary>
+    public static ColorConsole ForTest(TextWriter inner, Action<ConsoleColor?> setColor)
+    {
+        var c = new ColorConsole(inner) { _setColor = setColor };
+        _installed = c;
+        return c;
+    }
+
+    public static void Uninstall() => _installed = null;
+
+    private Action<ConsoleColor?>? _setColor;
+
+    private void Emit(string text, ConsoleColor? color)
+    {
+        if (_setColor is { } set)
+        {
+            lock (_sync) { set(color); inner.Write(text); set(null); }
+            return;
+        }
+        lock (_sync)
+        {
+            if (color is not { } c) { inner.Write(text); return; }
+            var before = Console.ForegroundColor;
+            try
+            {
+                Console.ForegroundColor = c;
+                inner.Write(text);
+            }
+            finally
+            {
+                Console.ForegroundColor = before;
+            }
+        }
+    }
+
+    public override void Write(char value) { lock (_sync) inner.Write(value); }
+
+    public override void Write(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        var start = 0;
+        while (start < value.Length)
+        {
+            var end = value.IndexOf('\n', start);
+            if (end < 0) { Emit(value[start..], null); return; } // angefangene Zeile (Eingabeaufforderung): sofort und ungefärbt
+            var line = value[start..(end + 1)];
+            Emit(line, ColorOf(LineTone.Classify(line)));
+            start = end + 1;
+        }
+    }
+
+    public override void WriteLine(string? value) => Write((value ?? "") + Environment.NewLine);
+    public override void WriteLine() { lock (_sync) inner.WriteLine(); }
+    public override void Flush() { lock (_sync) inner.Flush(); }
+}
+
+/// <summary>
+/// Mitschrift: reicht alles an die eigentliche Ausgabe weiter und schreibt denselben Text in eine Datei. Das Menü leert
+/// das Fenster bei der Rückkehr; ohne Mitschrift wären Meldungen eines Laufs danach nicht mehr weiterzugeben.
+/// Fehler beim Schreiben der Datei dürfen die Ausgabe am Bildschirm nie stören.
+/// </summary>
+public sealed class TranscriptTee(TextWriter inner, TextWriter file) : TextWriter
+{
+    public override Encoding Encoding => inner.Encoding;
+    private void Copy(string text)
+    {
+        try { lock (file) file.Write(text); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException) { /* Bildschirm geht vor */ }
+    }
+    public override void Write(char value) { inner.Write(value); Copy(value.ToString()); }
+    public override void Write(string? value) { if (string.IsNullOrEmpty(value)) return; inner.Write(value); Copy(value); }
+    public override void WriteLine(string? value) { inner.WriteLine(value); Copy((value ?? "") + Environment.NewLine); }
+    public override void WriteLine() { inner.WriteLine(); Copy(Environment.NewLine); }
+    public override void Flush() => inner.Flush();
+}

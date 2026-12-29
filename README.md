@@ -1,0 +1,143 @@
+# CoTuner 0.21.0
+
+CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
+seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
+System. Im UEFI ändert das Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
+
+**Auf eigene Gefahr.** Die Suche senkt Spannungen ab, bis Tests scheitern. Der Rechner kann dabei einfrieren
+oder neu starten; ungespeicherte Arbeit anderer Programme geht dann verloren. Ein bestandener Lauf beweist keine
+dauerhafte Stabilität. Es gibt keine Gewährleistung (siehe `LICENSE`).
+
+## Voraussetzungen
+
+**Hardware**
+- AMD Ryzen 9 9950X3D: 16 Kerne mit SMT in zwei CCDs. Auf anderen Prozessoren startet kein Lauf; das Programm
+  meldet, was nicht passt. Geplant ist später die Unterstützung aller Desktop-Prozessoren der Reihe Ryzen 9000.
+- Curve Shaper und Taktgrenze nur auf Ryzen 9000 (Granite Ridge).
+- Die Volllast belegt 16 GB Arbeitsspeicher.
+- Kühlung mit Reserve: Ab 95 °C unterbricht das Programm den Test.
+
+**Installiert sein muss**
+- Windows 64 Bit (erprobt mit Windows 11).
+- .NET Runtime 10 oder neuer, x64: https://dotnet.microsoft.com/download
+- Treiber PawnIO: https://pawnio.eu (darüber laufen Sensoren, Curve Shaper und Taktgrenze).
+- Sonst nichts. ryzen-smu-cli und y-cruncher liegen im Paket.
+- Das Programm braucht Administratorrechte; `CoTuner.exe` fragt beim Start danach.
+
+**Einstellungen vor einem Suchlauf (im UEFI)**
+- Curve Optimizer: 0 auf allen Kernen. Das Programm prüft das und beginnt sonst nicht.
+- Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; die Suche geht dann von
+  diesen Werten aus.
+- Taktgrenze (Boost Override): Standard. Für die Phasen Curve Shaper und Taktgrenze muss der gelesene Wert
+  zwischen 5750 und 5950 MHz liegen, sonst bleibt nur der Suchlauf mit CO.
+- SMT eingeschaltet, alle 16 Kerne aktiv.
+- Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis gilt nur dafür.
+
+Fehlt .NET, schliesst sich das Fenster von `CoTuner.exe` unter Umständen sofort. `CoTuner starten.cmd` meldet
+in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bevor etwas geschrieben wird.
+
+## Start
+
+1. ZIP entpacken (vorher in den Eigenschaften der ZIP-Datei "Zulassen" wählen, falls Windows das anbietet).
+   Zielpfad ohne Sonderzeichen wählen.
+2. Doppelklick auf `CoTuner.exe`. Windows fragt nach Administratorrechten.
+3. Es erscheint die Startseite mit kurzer Einführung und Menü:
+
+| Punkt | Inhalt | Wirkung auf die CPU |
+|---|---|---|
+| 1 | Erklärung: Voraussetzungen, Ziel und Ablauf, Bedienung | keine |
+| 2 | Suchlauf starten (fragt Umfang und CO-Startwert je CCD, zeigt den Plan, startet erst nach "ja") | schreibt |
+| 3 | Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren | schreibt |
+| 4 | Stabilitätstest der im UEFI eingetragenen Werte | keine |
+| 5 | Aktive Werte anzeigen und mit dem letzten Ergebnis vergleichen | keine |
+| 6 | Letztes Übertragungsblatt anzeigen | keine |
+| 7 | Probelauf der Lasten und der Taktmessung, rund 9 Minuten | keine |
+| 8 | Mitgelieferte Programme gegen ihre Prüfsummen prüfen | keine |
+
+Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 8, 7, dann 2. Ein voller Suchlauf dauert mehrere Stunden; die
+Schätzung steht im Plan vor dem Start.
+
+`CoTuner.exe` ist nicht signiert. Windows kann beim ersten Start nachfragen (SmartScreen). Dafür muss keine
+Schutzeinstellung geändert werden und keine Ausnahme im Virenschutz eingerichtet werden. Ersatzweg:
+`CoTuner starten.cmd` öffnet das Menü in PowerShell (7, sonst 5.1).
+
+## Was das Menü mit dem Fenster macht
+
+- Bei jeder Rückkehr ins Hauptmenü wird das Fenster samt Verlauf geleert und neu aufgebaut.
+- Vorher wartet das Programm auf die Eingabetaste und zeigt den Pfad der Datei, in der die Ausgabe des
+  Menüpunkts vollständig steht: `runs\menue-ausgaben\<Zeit>-<Punkt>.txt`. Diese Datei bitte mitgeben, wenn ein
+  Fehler gemeldet werden soll.
+- Farben: Gelb = schreibt auf die CPU oder Hinweis, Grün = ändert nichts oder bestanden, Rot = Fehler,
+  Cyan = Überschrift, Magenta = nötige Einstellungen, Blau = nötige Software. Jede Zeile sagt dasselbe auch
+  ohne Farbe. Abschalten: Umgebungsvariable `NO_COLOR` setzen.
+
+## Ergebnis
+
+Jeder Lauf legt einen Ordner unter `runs\` an. Am Ende eines Suchlaufs stehen dort unter anderem:
+
+- `uebertragung-uefi.txt`: die Werte zum Eintragen, Satz A (Suchergebnis) und Satz B (mit 2 Punkten Reserve).
+- Bericht und Fehlerübersicht: welcher Test in welchem Teil woran gescheitert ist.
+
+Das Programm stellt am Ende alle Werte zurück. Dauerhaft wird nur, was im UEFI eingetragen wird. Danach
+empfiehlt sich der Stabilitätstest (Menüpunkt 4).
+
+Friert der Rechner während der Suche ein: aus- und einschalten, CoTuner starten, Menüpunkt 3. Der unterbrochene
+Test gilt als nicht bestanden.
+
+## Kommandozeile
+
+Alle Funktionen gibt es als einzelne Befehle, in PowerShell im Hauptordner:
+
+```powershell
+.\cotuner.cmd help          # alle Befehle und Optionen
+.\cotuner.cmd tools         # Hilfsprogramme gegen das Manifest prüfen; startet nichts
+.\cotuner.cmd tune --start-ccd0 -20 --start-ccd1 -20            # zeigt nur den Plan
+.\cotuner.cmd tune --start-ccd0 -20 --start-ccd1 -20 --start ja # startet
+.\cotuner.cmd dry-run --scenario Quelltext\scenarios\beispiel-16-kerne.json --seed 1 --out lauf1   # Simulation
+```
+
+Befehle, die etwas starten oder schreiben, zeigen ohne `--start ja` nur ihren Plan.
+
+## Ordner
+
+```
+CoTuner-<version>\
+  CoTuner.exe             Start per Doppelklick (Menü)
+  CoTuner starten.cmd     Ersatzweg: Menü in PowerShell
+  cotuner.cmd             einzelne Befehle auf der Kommandozeile
+  LICENSE                 Lizenz von CoTuner: GPL-3.0
+  app\                    fertiges Programm samt Bibliotheken
+  lizenzen\               Lizenzübersicht und Lizenztexte
+  ryzen-smu-cli\          Hilfsprogramm, unverändert
+  y-cruncher\             Hilfsprogramm, unverändert
+  tools-manifest.json     Quelle, Version und SHA-256 jeder Datei der Hilfsprogramme
+  Quelltext\              Quelltext, Tests, Architektur (docs\ARCHITEKTUR.md), Bauskript
+```
+
+## Lizenz und Weitergabe
+
+Copyright (C) 2026 mi271. CoTuner ist freie Software: Es darf unter den Bedingungen der GNU General Public
+License, Version 3 oder (nach Wahl) jeder späteren Version, verwendet, verändert und weitergegeben werden. Es
+gibt keine Gewährleistung. Der Lizenztext steht in `LICENSE`, der vollständige Quelltext im Ordner `Quelltext`.
+
+Die mitgelieferten Hilfsprogramme haben eigene Lizenzen, die von der GPL nicht berührt werden: y-cruncher darf
+kostenlos weitergegeben und nur nicht kommerziell genutzt werden, ryzen-smu-cli steht unter der GPL-3.0, die
+darin enthaltenen WinIo-Dateien schränken die Weitergabe ein. Einzelheiten und offene Punkte stehen in
+`lizenzen\FREMDPROGRAMME.md`. Vor einer öffentlichen Weitergabe bitte diese Datei lesen.
+
+## Selbst bauen
+
+Linux oder WSL mit .NET SDK 10 und python3, im Ordner `Quelltext`:
+
+```sh
+dotnet test tests/CoTuner.Tests -c Release
+sh paket-bauen.sh
+```
+
+Das Skript schreibt `app\` und `CoTuner.exe` im Hauptordner neu. Ein Bau direkt unter Windows ist nicht erprobt.
+
+## Stand der Erprobung
+
+Die Testsuite prüft die Logik gegen eine nachgebildete CPU. Auf Hardware ist das Programm nur an einem einzelnen
+Ryzen 9 9950X3D und dort nicht vollständig erprobt; ein kompletter Suchlauf über alle Phasen steht noch aus.
+Was im Einzelnen offen ist, steht in `Quelltext\docs\ARCHITEKTUR.md`, Abschnitt 9.

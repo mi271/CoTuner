@@ -1,0 +1,8 @@
+{
+  "Name": "harte-grenze",
+  "Description": "Frei erfundene CPU, bei der jeder Wert jenseits der Grenze sofort fehlschlägt. Dient der exakten Prüfung der Suchlogik.",
+  "SingleThreshold": [-22, -17, -26, -31, -19, -24, -28, -21, -33, -27, -14, -29, -23, -35, -25, -20],
+  "ComboThreshold":  [-22, -17, -26, -27, -19, -24, -28, -21, -33, -27, -14, -29, -19, -35, -25, -20],
+  "HazardPerMinuteAtOneStep": 1000.0,
+  "HazardGrowth": 1.0
+}

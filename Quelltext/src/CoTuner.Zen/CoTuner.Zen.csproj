@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\CoTuner.Core\CoTuner.Core.csproj" />
+    <!-- ZenStates-Core (GPL-3.0), Quelltext unter third_party.
+         Verwendet wird das Ziel netstandard2.1; es braucht keine Windows-Desktop-Bibliotheken. -->
+    <ProjectReference Include="..\..\third_party\ZenStates-Core\ZenStates-Core.csproj" SetTargetFramework="TargetFramework=netstandard2.1" />
+  </ItemGroup>
+</Project>

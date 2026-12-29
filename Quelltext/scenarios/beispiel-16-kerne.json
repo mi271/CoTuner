@@ -1,0 +1,9 @@
+{
+  "Name": "beispiel-16-kerne",
+  "Description": "Frei erfundene CPU mit 16 Kernen. Keine Messwerte, keine Aussage über eine reale CPU. Kerne 3 und 12 sind im Kombinationstest empfindlicher als unter Einzelkernlast.",
+  "SingleThreshold": [-22, -17, -26, -31, -19, -24, -28, -21, -33, -27, -14, -29, -23, -35, -25, -20],
+  "ComboThreshold":  [-22, -17, -26, -27, -19, -24, -28, -21, -33, -27, -14, -29, -19, -35, -25, -20],
+  "HazardPerMinuteAtOneStep": 0.05,
+  "HazardGrowth": 3.0,
+  "NoiseHazardPerMinute": 0.0
+}

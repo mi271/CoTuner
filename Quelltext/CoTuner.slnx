@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CoTuner.Cli/CoTuner.Cli.csproj" />
+    <Project Path="src/CoTuner.Core/CoTuner.Core.csproj" />
+    <Project Path="src/CoTuner.Preflight/CoTuner.Preflight.csproj" />
+    <Project Path="src/CoTuner.Sensors/CoTuner.Sensors.csproj" />
+    <Project Path="src/CoTuner.Simulation/CoTuner.Simulation.csproj" />
+    <Project Path="src/CoTuner.Zen/CoTuner.Zen.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CoTuner.Tests/CoTuner.Tests.csproj" />
+  </Folder>
+</Solution>

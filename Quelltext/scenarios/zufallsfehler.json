@@ -1,0 +1,9 @@
+{
+  "Name": "zufallsfehler",
+  "Description": "Wie beispiel-16-kerne, zusätzlich seltene Zufallsfehler diesseits der Grenze (etwa ein Fehler je 500 Kernstunden).",
+  "SingleThreshold": [-22, -17, -26, -31, -19, -24, -28, -21, -33, -27, -14, -29, -23, -35, -25, -20],
+  "ComboThreshold":  [-22, -17, -26, -27, -19, -24, -28, -21, -33, -27, -14, -29, -19, -35, -25, -20],
+  "HazardPerMinuteAtOneStep": 0.05,
+  "HazardGrowth": 3.0,
+  "NoiseHazardPerMinute": 0.0000333
+}
