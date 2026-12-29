@@ -8,7 +8,7 @@ using CoTuner.Zen;
 
 namespace CoTuner.Cli;
 
-public static class Program
+public static partial class Program
 {
     public const string Banner =
         "*** DRY-RUN: simulierte CPU, synthetische Ergebnisse. Kein Hardwarezugriff, keine Messwerte. ***";
@@ -60,6 +60,8 @@ public static class Program
                 "zen-write-test" => ZenWriteTestCommand(opt),
                 "stability-test" => StabilityTestCommand(opt),
                 "show" => ShowCommand(opt),
+                "ui-demo" => UiDemoCommand(opt),
+                "zuordnung-pruefen" => MappingRecheckCommand(opt),
                 _ => Fail($"Unbekannter Befehl '{args[0]}'."),
             };
         }
@@ -93,7 +95,7 @@ public static class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.21.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.22.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -174,6 +176,10 @@ public static class Program
                        Suchergebnis (Satz A und Satz B) und prüft dann in Zyklen von 20 min: Volllast, Lastwechsel
                        mit schwerer und leichter Last, Leerlauf mit kurzem Aufwecken. Standard 120 min (20 bis 1440).
                        Nach einem Einfrieren nennt der nächste Start den Zyklus und Testteil, in dem der Test stehen blieb.
+              zuordnung-pruefen --dir <laufordner>
+                       Rechnet die Prüfung der Kernzuordnung aus den Sensordateien eines Laufordners nach. Liest nur Dateien.
+              ui-demo --ansicht start|erklaerung|plan|test|fehler|stabilitaet|ergebnis|ergebnis-fehler [--seite <n>]
+                       Zeigt eine Ansicht des Menüs mit künstlichen Werten. Startet, liest und schreibt nichts.
               show [--root <hauptordner>] [--start ja]
                        Zeigt die aktiven Werte (CO, Taktgrenze, Curve Shaper) und den Vergleich mit dem letzten Ergebnis. Nur lesend.
               burst-check [--root <hauptordner>] [--seconds <n>] [--core <n>] [--temp-limit <°C>] [--start ja]
@@ -187,20 +193,22 @@ public static class Program
                    [--phasen alle|co] [--start ja]
               tune --resume <ordner des laufs|letzter> --start ja
                        Abstiegssuche auf der echten CPU über alle 16 Kerne. Startwert je CCD (Option oder
-                       Abfrage), danach sinken alle noch offenen Kerne nach jeder bestandenen Runde um einen
-                       Punkt (--step). Es gibt keine gewählte Untergrenze: Ein Kern sinkt, bis er nicht mehr stabil
+                       Abfrage), danach sinken alle noch offenen Kerne nach jeder bestandenen Runde um 2
+                       Punkte (--step, 1 bis 5). Nach einem Fehler wird der Wert 1 Punkt über dem Fehlerwert geprüft;
+                       er gilt nur, wenn er selbst besteht. Es gibt keine gewählte Untergrenze: Ein Kern sinkt, bis er nicht mehr stabil
                        ist oder den Wertebereich des Curve Optimizer (-50) ausschöpft; --floor begrenzt einen Lauf.
                        Ein zuordenbarer Fehler nimmt nur den betroffenen Kern zurück, die anderen sinken
                        weiter; ohne Zuordnung wird der Auslöser durch Halbieren gesucht. Je Runde Standard
                        12 min (halb Volllast, halb Lastwechsel), Endprüfung 60 min (--final-minutes).
                        Je Runde wird je Kern der Takt unter Last auf 2 Kernen gemessen, nur im eingeschwungenen
-                       Zustand. Steigt er über drei Runden um weniger als die Messschwelle, sinkt dieser Kern nicht
+                       Zustand. Steigt er über zwei Runden (bei --step 1: drei) um weniger als die Messschwelle, sinkt dieser Kern nicht
                        weiter. Die Messschwelle bestimmt der Lauf am Anfang selbst aus der Wiederholstreuung (rund
                        10 min, ohne Schreibzugriff); --min-gain <MHz> legt sie stattdessen fest, 0 = aus.
-                       Zuerst Prüfung der Kernzuordnung (rund 30 min). Der Lauf beginnt nur mit CO 0 auf
+                       Zuerst Prüfung der Kernzuordnung (rund 49 min). Der Lauf beginnt nur mit CO 0 auf
                        allen Kernen und stellt am Ende alle Kerne auf 0. Ohne "--start ja" nur der Plan.
-                       Danach (Standard "--phasen alle") Phase 2: Curve Shaper je Taktbereich schrittweise tiefer,
-                       solange der Test besteht und ein Gewinn messbar ist; Phase 3: Taktgrenze in 25-MHz-Schritten
+                       Danach (Standard "--phasen alle") Phase 2: Curve Shaper in den Taktbereichen Mittel, Hoch
+                       und Maximum tiefer (erst 1 Punkt, dann 2er-Schritte), solange der Test besteht und ein Gewinn
+                       messbar ist; Minimum und Niedrig werden nur nach einem Einfrieren im Leerlauf angehoben; Phase 3: Taktgrenze in 25-MHz-Schritten
                        höher, übernommen nur bei bestandenem Test und gemessenem Taktgewinn, mit CO-Rücknahme am
                        betroffenen Kern; dann eine Schlussprüfung. Mit "--phasen co" endet der Lauf nach Phase 1.
                        Am Ende stehen CO 0 und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
@@ -635,7 +643,7 @@ public static class Program
         return ok ? 0 : 3;
     }
 
-    private static int TuneCommand(Dictionary<string, string> opt)
+    private static int TuneInner(Dictionary<string, string> opt, Func<double, string, string, IRunView>? viewFactory)
     {
         var layout = Layout(opt);
         var inv = CultureInfo.InvariantCulture;
@@ -654,48 +662,7 @@ public static class Program
         }
         if (resumeDir is null)
         {
-            LoadStyle Style(string fallback) => opt.GetValueOrDefault("load", fallback) switch
-            {
-                "dauer" => LoadStyle.Steady,
-                "wechsel" => LoadStyle.Mixed,
-                _ => throw new ArgumentException("--load erwartet \"dauer\" oder \"wechsel\"."),
-            };
-            var limit0 = double.Parse(opt.GetValueOrDefault("temp-limit", "95"), inv);
-            if (shortRun)
-            {
-                plan = new SearchPlan
-                {
-                    Minutes = double.Parse(opt.GetValueOrDefault("minutes", "5"), inv),
-                    Floor = int.Parse(opt.GetValueOrDefault("floor", "-20"), inv),
-                    TemperatureLimitC = limit0, LoadStyle = Style("dauer"),
-                };
-                if (plan.MappingProbeOffset < plan.Floor) plan = plan with { MappingProbeOffset = plan.Floor };
-            }
-            else
-            {
-                var floor = int.Parse(opt.GetValueOrDefault("floor", SmuSingleCoreWriter.HardFloor.ToString(inv)), inv);
-                if (floor is < SmuSingleCoreWriter.HardFloor or > -5)
-                    throw new ArgumentException($"--floor muss zwischen {SmuSingleCoreWriter.HardFloor} und -5 liegen.");
-                var input = Console.IsInputRedirected ? null : Console.In;
-                plan = SearchPlan.ForDescent(StartFor(0, floor, opt, input), StartFor(1, floor, opt, input), floor) with
-                {
-                    Minutes = double.Parse(opt.GetValueOrDefault("minutes", "12"), inv),
-                    FinalMinutes = double.Parse(opt.GetValueOrDefault("final-minutes", "60"), inv),
-                    Step = int.Parse(opt.GetValueOrDefault("step", "1"), inv),
-                    // Ohne Angabe bestimmt der Lauf die Messstreuung selbst und leitet die Schwellen daraus ab.
-                    MinGainMHz = double.Parse(opt.GetValueOrDefault("min-gain", "5"), inv),
-                    MeasureScatter = !opt.ContainsKey("min-gain"),
-                    TemperatureLimitC = limit0, LoadStyle = Style("wechsel"),
-                    PlatformPhases = opt.GetValueOrDefault("phasen", "alle") switch
-                    {
-                        "alle" => true,
-                        "co" => false,
-                        _ => throw new ArgumentException("--phasen erwartet \"alle\" oder \"co\"."),
-                    },
-                };
-            }
-            var errors = plan.Validate();
-            if (errors.Count > 0) throw new ArgumentException(string.Join(" ", errors));
+            plan = BuildTunePlan(opt);
             Console.WriteLine("Plan:");
             Console.Write(plan.Describe());
         }
@@ -747,21 +714,28 @@ public static class Program
         Console.WriteLine($"Ablage:      {runDir}");
         Console.WriteLine();
         string? cancel = null;
-        ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)"; };
+        var limit = plan?.TemperatureLimitC ?? ReadPlan(runDir).TemperatureLimitC;
+        var overview = (plan ?? ReadPlan(runDir)) is { Descent: true } described ? described.Overview() : null;
+        var view = viewFactory?.Invoke(limit, runDir, overview is null ? "" : "rund " + Ui.Hours(overview.LowHours) + (overview.HighHours is { } high ? " bis " + Ui.Hours(high) : "") + " h");
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)";
+            view.Safe(v => v.Message("Strg+C: Der laufende Test wird beendet, danach werden alle Werte zurückgestellt.", Tone.Warn));
+        };
         Console.CancelKeyPress += onCancel;
         using var report = new StringWriter();
         var tee = new TeeWriter(Console.Out, report);
         var whea = new WheaMonitor(new EventLogQueryRunner());
-        var limit = plan?.TemperatureLimitC;
         bool ok;
         try
         {
             var smu = new CliSmuPort(reader, new SmuSingleCoreWriter(), layout.RyzenSmuCliExe);
             var run = new SearchRun(runDir, smu, () => new MonitoredLoad(
                     new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "tune-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
-                    whea, sensors, limit ?? ReadPlan(runDir).TemperatureLimitC, runDir, tee, externalAbort: () => cancel),
-                whea, sensors, tee, Version, platform: OperatingSystem.IsWindows() ? new ZenPlatformPort() : null);
-            ok = run.Execute(plan);
+                    whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view),
+                whea, sensors, tee, Version, platform: OperatingSystem.IsWindows() ? new ZenPlatformPort() : null, view: view);
+            try { ok = run.Execute(plan); }
+            finally { LastTune = (runDir, run.CoRestored, run.PlatformRestored); }
         }
         finally
         {
@@ -779,6 +753,59 @@ public static class Program
             Console.Error.WriteLine("Hinweis: Bericht konnte nicht gespeichert werden: " + ex.Message);
         }
         return ok ? 0 : 3;
+    }
+
+    /// <summary>Bildet aus den Optionen den Plan eines neuen Suchlaufs und prüft ihn. Schreibt und startet nichts.</summary>
+    internal static SearchPlan BuildTunePlan(Dictionary<string, string> opt)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var shortRun = opt.GetValueOrDefault("kurz") == "ja";
+        SearchPlan plan;
+        {
+            LoadStyle Style(string fallback) => opt.GetValueOrDefault("load", fallback) switch
+            {
+                "dauer" => LoadStyle.Steady,
+                "wechsel" => LoadStyle.Mixed,
+                _ => throw new ArgumentException("--load erwartet \"dauer\" oder \"wechsel\"."),
+            };
+            var limit0 = double.Parse(opt.GetValueOrDefault("temp-limit", "95"), inv);
+            if (shortRun)
+            {
+                plan = new SearchPlan
+                {
+                    Minutes = double.Parse(opt.GetValueOrDefault("minutes", "5"), inv),
+                    Floor = int.Parse(opt.GetValueOrDefault("floor", "-20"), inv),
+                    TemperatureLimitC = limit0, LoadStyle = Style("dauer"),
+                };
+                if (plan.MappingProbeOffset < plan.Floor) plan = plan with { MappingProbeOffset = plan.Floor };
+            }
+            else
+            {
+                var floor = int.Parse(opt.GetValueOrDefault("floor", SmuSingleCoreWriter.HardFloor.ToString(inv)), inv);
+                if (floor is < SmuSingleCoreWriter.HardFloor or > -5)
+                    throw new ArgumentException($"--floor muss zwischen {SmuSingleCoreWriter.HardFloor} und -5 liegen.");
+                var input = Console.IsInputRedirected ? null : Console.In;
+                plan = SearchPlan.ForDescent(StartFor(0, floor, opt, input), StartFor(1, floor, opt, input), floor) with
+                {
+                    Minutes = double.Parse(opt.GetValueOrDefault("minutes", "12"), inv),
+                    FinalMinutes = double.Parse(opt.GetValueOrDefault("final-minutes", "60"), inv),
+                    Step = int.Parse(opt.GetValueOrDefault("step", "2"), inv),
+                    // Ohne Angabe bestimmt der Lauf die Messstreuung selbst und leitet die Schwellen daraus ab.
+                    MinGainMHz = double.Parse(opt.GetValueOrDefault("min-gain", "5"), inv),
+                    MeasureScatter = !opt.ContainsKey("min-gain"),
+                    TemperatureLimitC = limit0, LoadStyle = Style("wechsel"),
+                    PlatformPhases = opt.GetValueOrDefault("phasen", "alle") switch
+                    {
+                        "alle" => true,
+                        "co" => false,
+                        _ => throw new ArgumentException("--phasen erwartet \"alle\" oder \"co\"."),
+                    },
+                };
+            }
+        }
+        var errors = plan.Validate();
+        if (errors.Count > 0) throw new ArgumentException(string.Join(" ", errors));
+        return plan;
     }
 
     /// <summary>Startwert eines CCD aus der Option, sonst per Abfrage. Hier wird nichts geschrieben.</summary>
@@ -800,7 +827,7 @@ public static class Program
         throw new ArgumentException($"Kein gültiger Startwert für CCD{ccd}.");
     }
 
-    private static int BurstCheckCommand(Dictionary<string, string> opt)
+    private static int BurstCheckInner(Dictionary<string, string> opt, Func<double, string, string, IRunView>? viewFactory)
     {
         var layout = Layout(opt);
         var inv = CultureInfo.InvariantCulture;
@@ -854,7 +881,12 @@ public static class Program
         Console.WriteLine($"Ablage:      {runDir}");
         Console.WriteLine();
         string? cancel = null;
-        ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)"; };
+        var view = viewFactory?.Invoke(limit, runDir, "");
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)";
+            view.Safe(v => v.Message("Strg+C: Der laufende Test wird beendet.", Tone.Warn));
+        };
         Console.CancelKeyPress += onCancel;
         using var report = new StringWriter();
         var tee = new TeeWriter(Console.Out, report);
@@ -875,10 +907,13 @@ public static class Program
             else
             {
                 var load = new MonitoredLoad(new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "burst-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
-                    whea, sensors, limit, runDir, tee, liveEverySamples: 5, externalAbort: () => cancel);
+                    whea, sensors, limit, runDir, tee, liveEverySamples: 5, externalAbort: () => cancel, view: view);
                 tee.WriteLine();
                 tee.WriteLine($"Schritt 1 von 3: Lastwechsel über alle Kerne, {all.Count} Stufenfolgen ...");
+                var spec1 = new TrialSpec { Id = 1 };
+                view.Safe(v => { v.Stage("Probelauf, Schritt 1 von 3"); v.TestStarted(spec1, "Lastwechsel über alle Kerne", LoadChangeProfile.NominalSeconds(all)); v.Part("Lastwechsel"); });
                 var first = load.RunStages(1, all);
+                view.Safe(v => v.TestFinished(spec1, first.Observation));
                 var second = first;
                 if (first.Observation.IsPass)
                 {
@@ -891,13 +926,19 @@ public static class Program
                     tee.WriteLine("  Zum Vergleich: Die Taktgrenze zeigt \"zen-read --start ja\" (zuletzt 5750 MHz).");
                     tee.WriteLine();
                     tee.WriteLine($"Schritt 2 von 3: Lastwechsel mit Kern {core} im Mittelpunkt, {single.Count} Stufenfolgen ...");
+                    var spec2 = new TrialSpec { Id = 2 };
+                    view.Safe(v => { v.Stage("Probelauf, Schritt 2 von 3"); v.TestStarted(spec2, "Lastwechsel mit einem Kern im Mittelpunkt", LoadChangeProfile.NominalSeconds(single)); v.Part("Lastwechsel"); });
                     second = load.RunStages(2, single);
+                    view.Safe(v => v.TestFinished(spec2, second.Observation));
                 }
                 if (second.Observation.IsPass)
                 {
                     tee.WriteLine();
                     tee.WriteLine("Schritt 3 von 3: Leerlauf mit kurzem Aufwecken, 60 s ...");
+                    var spec3 = new TrialSpec { Id = 3 };
+                    view.Safe(v => { v.Stage("Probelauf, Schritt 3 von 3"); v.TestStarted(spec3, "Leerlauf mit kurzem Aufwecken", LoadChangeProfile.NominalSeconds(LoadChangeProfile.IdleStages(60))); v.Part("Leerlauf"); });
                     second = load.RunStages(3, LoadChangeProfile.IdleStages(60), suffix: "-leerlauf");
+                    view.Safe(v => v.TestFinished(spec3, second.Observation));
                 }
                 var after = Offsets();
                 tee.WriteLine();
@@ -923,13 +964,13 @@ public static class Program
         return ok ? 0 : 3;
     }
 
-    private const string Version = "0.21.0";
+    public const string Version = "0.22.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
         "Copyright (C) 2026 mi271. GPL-3.0-or-later, ohne Gewährleistung; siehe LICENSE.";
 
-    private static int StabilityTestCommand(Dictionary<string, string> opt)
+    private static int StabilityTestInner(Dictionary<string, string> opt, Func<double, string, string, IRunView>? viewFactory)
     {
         var layout = Layout(opt);
         var inv = CultureInfo.InvariantCulture;
@@ -978,7 +1019,12 @@ public static class Program
         Console.WriteLine($"Ablage:      {runDir}");
         Console.WriteLine();
         string? cancel = null;
-        ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)"; };
+        var view = viewFactory?.Invoke(limit, runDir, "");
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)";
+            view.Safe(v => v.Message("Strg+C: Der laufende Test wird beendet.", Tone.Warn));
+        };
         Console.CancelKeyPress += onCancel;
         using var report = new StringWriter();
         var tee = new TeeWriter(Console.Out, report);
@@ -990,9 +1036,9 @@ public static class Program
             else
             {
                 var load = new MonitoredLoad(new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "stab-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
-                    whea, sensors, limit, runDir, tee, externalAbort: () => cancel);
+                    whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view);
                 var (result, source) = StabilityTest.LatestResult(runs);
-                ok = new StabilityTest(runDir, () => ReadActive(layout), load, tee).Execute(minutes, result, source);
+                ok = new StabilityTest(runDir, () => ReadActive(layout), load, tee, view: view).Execute(minutes, result, source);
             }
         }
         finally
@@ -1079,167 +1125,13 @@ public static class Program
     }
 
     /// <summary>
-    /// Auswahlmenü ohne Parameter. Jeder Punkt ruft einen der vorhandenen Befehle auf: zuerst ohne "--start ja", sodass nur
-    /// der Plan erscheint, und erst nach der Eingabe von "ja" ein zweites Mal mit "--start ja".
-    /// </summary>
-    private static int MenuCommand(string[] rest)
-    {
-        var opt = ParseOptions(rest);
-        var layout = Layout(opt);
-        if (Console.IsInputRedirected) return Fail("Das Menü braucht eine Tastatureingabe. Einzelne Befehle: cotuner help");
-        string[] Root(params string[] a) => opt.TryGetValue("root", out var r) ? [.. a, "--root", r] : a;
-        string? Ask(string prompt)
-        {
-            Console.Write(prompt); Console.Out.Flush();
-            var answer = Console.ReadLine()?.Trim();
-            ColorConsole.Transcript?.WriteLine(answer ?? ""); // Eingaben stehen sonst nicht in der Mitschrift
-            return answer;
-        }
-        int Confirmed(string[] command)
-        {
-            var code = Main(command);
-            if (code != 0) return code;
-            Console.WriteLine();
-            if (Ask("Jetzt starten? Zum Starten \"ja\" eingeben, jede andere Eingabe bricht ab: ") != "ja")
-            {
-                Console.WriteLine("Abgebrochen. Es wurde nichts gestartet.");
-                return 0;
-            }
-            Console.WriteLine();
-            return Main([.. command, "--start", "ja"]);
-        }
-        FitWindow(100, 32);
-        try { Console.Title = "CoTuner " + Version; } catch (Exception ex) when (ex is IOException or PlatformNotSupportedException) { /* Fenstertitel ist nur Zierde */ }
-        void Item(string key, string text, Tone tone)
-        {
-            ColorConsole.Write($"    [{key}] ", tone);
-            Console.WriteLine(text);
-        }
-        while (true)
-        {
-            var runs = Path.Combine(layout.Root, "runs");
-            var frame = "+" + new string('-', 76) + "+";
-            // Entwurfsvorgabe: Bei jeder Rückkehr ins Hauptmenü wird das Fenster neu aufgebaut, ohne Verlauf.
-            Screen.Reset();
-            ColorConsole.WriteLine(frame, Tone.Heading);
-            ColorConsole.WriteLine("|" + $"  CoTuner {Version}".PadRight(76) + "|", Tone.Heading);
-            ColorConsole.WriteLine("|" + "  Curve Optimizer, Curve Shaper und Taktgrenze automatisch ausloten".PadRight(76) + "|", Tone.Heading);
-            ColorConsole.WriteLine(frame, Tone.Heading);
-            foreach (var l in HomeIntro.TrimEnd().Split('\n')) Console.WriteLine("  " + l.TrimEnd('\r'));
-            Console.WriteLine();
-            Console.WriteLine($"  Hauptordner:      {layout.Root}");
-            var (latest, source) = StabilityTest.LatestResult(runs);
-            Console.WriteLine("  Letztes Ergebnis: " + (latest is null ? "noch kein vollständiger Suchlauf" : $"{source}, Übertragungsblatt vorhanden"));
-            if (OperatingSystem.IsWindows())
-                foreach (var problem in SystemProblems()) Console.WriteLine("  ACHTUNG: " + problem);
-            if (OpenRunNote(layout.Root) is { } open) Console.WriteLine("  HINWEIS: " + open);
-            if (StabilityTest.UnfinishedNote(runs) is { } unfinished) Console.WriteLine("  HINWEIS: " + unfinished);
-            Console.WriteLine();
-            Item("1", "Erklärung: Voraussetzungen, Ziel und Ablauf, Bedienung", Tone.None);
-            Console.WriteLine();
-            ColorConsole.WriteLine("  SUCHE  (schreibt auf die CPU; erst Plan, Start nur nach Eingabe von \"ja\")", Tone.Writes);
-            Item("2", "Suchlauf starten: CO je Kern, danach Curve Shaper und Taktgrenze", Tone.Writes);
-            Item("3", "Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren", Tone.Writes);
-            Console.WriteLine();
-            ColorConsole.WriteLine("  PRÜFEN UND ANZEIGEN  (ändert nichts an der CPU)", Tone.ReadOnly);
-            Item("4", "Stabilitätstest der im UEFI eingetragenen Werte", Tone.ReadOnly);
-            Item("5", "Aktive Werte anzeigen und mit dem letzten Ergebnis vergleichen", Tone.ReadOnly);
-            Item("6", "Letztes Übertragungsblatt für das UEFI anzeigen", Tone.ReadOnly);
-            Item("7", "Probelauf der Lasten und der Taktmessung, rund 9 Minuten", Tone.ReadOnly);
-            Item("8", "Mitgelieferte Programme prüfen", Tone.ReadOnly);
-            Console.WriteLine();
-            Item("0", "Beenden", Tone.None);
-            Console.WriteLine("  " + LicenseNotice);
-            var choice = Ask("Auswahl: ");
-            if (choice is null or "0") return 0;
-            Console.WriteLine();
-            if (choice == "1")
-            {
-                // Jede Seite beginnt oben im geleerten Fenster und passt ohne Scrollen; reicht die Höhe nicht, wird geblättert.
-                foreach (var pageText in ExplanationPages)
-                {
-                    var lines = pageText.TrimEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
-                    FitWindow(lines.Max(l => l.Length) + 2, lines.Length + 3);
-                    Screen.Reset();
-                    var page = Math.Max(5, VisibleRows(lines.Length + 3) - 2);
-                    // Zwei Blöcke der Voraussetzungen tragen eigene Farben; die Überschriften trennen sie auch ohne Farbe.
-                    var block = Tone.None;
-                    for (var shown = 0; shown < lines.Length; shown += page)
-                    {
-                        foreach (var l in lines.Skip(shown).Take(page))
-                        {
-                            if (l.StartsWith("EINSTELLUNGEN", StringComparison.Ordinal)) block = Tone.Setting;
-                            else if (l.StartsWith("INSTALLIERT", StringComparison.Ordinal)) block = Tone.Installed;
-                            else if (l.Length > 0 && !char.IsWhiteSpace(l[0])) block = Tone.None;
-                            if (block == Tone.None) Console.WriteLine(l); else ColorConsole.WriteLine(l, block);
-                        }
-                        if (shown + page < lines.Length) Ask("Weiter mit der Eingabetaste ...");
-                    }
-                    Console.WriteLine();
-                    Ask(ReferenceEquals(pageText, ExplanationPages[^1]) ? "Zurück zum Menü mit der Eingabetaste ..." : "Weiter mit der Eingabetaste ...");
-                }
-                continue;
-            }
-            if (choice is not ("2" or "3" or "4" or "5" or "6" or "7" or "8"))
-            {
-                Console.WriteLine("Ungültige Auswahl.");
-                Ask("Zurück zum Menü mit der Eingabetaste ...");
-                continue;
-            }
-            // Alles, was ein Menüpunkt ausgibt, wird mitgeschrieben: Das Fenster wird danach geleert, und Meldungen
-            // (vor allem Fehler) müssen weitergegeben werden können.
-            var (transcriptPath, transcriptNote, stop) = StartTranscript(runs, choice);
-            try
-            {
-                switch (choice)
-                {
-                    case "2":
-                        var scope = Ask("Umfang: [1] alle Phasen (CO, Curve Shaper, Taktgrenze)  [2] nur CO-Suche. Auswahl (Eingabetaste = 1): ");
-                        if (scope is not ("" or "1" or "2")) { Console.WriteLine("Ungültige Auswahl."); break; }
-                        var ccd0 = Ask("CO-Startwert für CCD0 (Kerne 0 bis 7), ganze Zahl von -50 bis 0: ");
-                        var ccd1 = Ask("CO-Startwert für CCD1 (Kerne 8 bis 15), ganze Zahl von -50 bis 0: ");
-                        if (ccd0 is null or "" || ccd1 is null or "") { Console.WriteLine("Abgebrochen."); break; }
-                        Confirmed(Root("tune", "--start-ccd0", ccd0.Replace('\u2212', '-'), "--start-ccd1", ccd1.Replace('\u2212', '-'), "--phasen", scope == "2" ? "co" : "alle"));
-                        break;
-                    case "3": Confirmed(Root("tune", "--resume", "letzter")); break;
-                    case "4":
-                        var minutes = Ask("Dauer in Minuten, 20 bis 1440 (Eingabetaste = 120): ");
-                        Confirmed(Root("stability-test", "--minutes", string.IsNullOrEmpty(minutes) ? "120" : minutes));
-                        break;
-                    case "5": Main(Root("show", "--start", "ja")); break;
-                    case "6":
-                        var sheet = (Directory.Exists(runs) ? Directory.GetDirectories(runs, "tune-*") : []).OrderByDescending(d => d, StringComparer.Ordinal)
-                            .Select(d => Path.Combine(d, "uebertragung-uefi.txt")).FirstOrDefault(File.Exists);
-                        if (sheet is null) Console.WriteLine("Es gibt noch kein Übertragungsblatt. Es entsteht am Ende eines Suchlaufs.");
-                        else { Console.WriteLine(File.ReadAllText(sheet)); Console.WriteLine("Datei: " + sheet); }
-                        break;
-                    case "7": Confirmed(Root("burst-check")); break;
-                    case "8": Main(Root("tools")); break;
-                    default: Console.WriteLine("Ungültige Auswahl."); break;
-                }
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Das Menü bleibt bei jedem Fehler offen, damit die Meldung lesbar bleibt.
-                Console.WriteLine("Fehler: " + ex.GetType().Name + ": " + ex.Message);
-            }
-            finally
-            {
-                stop();
-            }
-            Console.WriteLine();
-            Console.WriteLine(transcriptPath is not null
-                ? "Diese Ausgabe ist vollständig gespeichert in: " + transcriptPath
-                : "ACHTUNG: Diese Ausgabe konnte nicht gespeichert werden (" + transcriptNote + "). Bitte vor dem Weitergehen kopieren.");
-            Ask("Zurück zum Menü mit der Eingabetaste (das Fenster wird dann geleert) ...");
-        }
-    }
-
-    /// <summary>
     /// Beginnt die Mitschrift eines Menüpunkts in runs\menue-ausgaben. Liefert den Dateipfad (null, wenn die Datei nicht
     /// angelegt werden konnte, dann mit Grund) und die Funktion, die die Mitschrift beendet. Jede Zeile geht sofort an das
     /// Betriebssystem und ohne Zwischenpuffer auf den Datenträger, damit sie ein Einfrieren möglichst übersteht.
     /// </summary>
+    /// <summary>Datei der laufenden Mitschrift; null, wenn keine läuft.</summary>
+    internal static string? TranscriptPath { get; private set; }
+
     public static (string? Path, string Note, Action Stop) StartTranscript(string runs, string choice)
     {
         var name = choice switch { "2" => "suchlauf", "3" => "fortsetzen", "4" => "stabilitaetstest", "5" => "werte", "6" => "blatt", "7" => "probelauf", "8" => "programme", _ => "eingabe" };
@@ -1261,9 +1153,11 @@ public static class Program
         Console.SetOut(new TranscriptTee(previousOut, file));
         Console.SetError(new TranscriptTee(previousError, file));
         ColorConsole.Transcript = file;
+        TranscriptPath = path;
         return (path, "", () =>
         {
             ColorConsole.Transcript = null;
+            TranscriptPath = null;
             Console.SetOut(previousOut);
             Console.SetError(previousError);
             file.Dispose();
@@ -1308,7 +1202,7 @@ public static class Program
         Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
         """;
 
-    internal static readonly string[] ExplanationPages = [Requirements, Introduction, IntroductionPage2];
+    public static readonly string[] ExplanationPages = [Requirements, Introduction, IntroductionPage2];
 
     /// <summary>
     /// Voraussetzungen, in zwei farblich und durch Überschriften getrennten Blöcken: was einzustellen ist und was
@@ -1376,10 +1270,10 @@ public static class Program
         Ziel:      Mehr Leistung bei stabilem System. Je Kern wird der tiefste Curve-Optimizer-Wert (CO)
                    gesucht, der die Tests besteht, danach Curve Shaper und Taktgrenze. Tieferes CO heisst
                    weniger Spannung und dadurch mehr Takt oder weniger Wärme.
-        Ablauf:    1. CO: Start mit deinem Wert je CCD, dann alle Kerne Runde für Runde einen Punkt tiefer.
-                      Besteht eine Runde nicht, wird der Auslöser gesucht; nur dieser Kern geht einen Punkt
-                      zurück, die anderen sinken weiter.
-                   2. Curve Shaper: je Taktbereich tiefer, solange es stabil bleibt und Takt bringt.
+        Ablauf:    1. CO: Start mit deinem Wert je CCD, dann alle Kerne Runde für Runde 2 Punkte tiefer.
+                      Besteht eine Runde nicht, wird der Auslöser gesucht; nur dieser Kern geht 1 Punkt
+                      zurück und gilt dort erst, wenn der Wert selbst besteht. Die anderen sinken weiter.
+                   2. Curve Shaper: Bereiche Mittel, Hoch, Maximum tiefer, solange stabil und mit Gewinn.
                    3. Taktgrenze: in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
                    4. Schlussprüfung über 60 Minuten.
         Ein Test:  Volllast auf allen Kernen, dann Lastwechsel: Kernpaare unter schwerer und leichter Last,
@@ -1580,6 +1474,7 @@ public static class Program
     {
         var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen" };
         known.Add("elevated");
+        known.UnionWith(["anzeige", "ansicht", "seite", "dir"]);
         var d = new Dictionary<string, string>();
         for (var i = 0; i < args.Length; i += 2)
         {

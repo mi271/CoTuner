@@ -1,4 +1,4 @@
-# CoTuner 0.21.0
+# CoTuner 0.22.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
@@ -57,6 +57,27 @@ in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bev
 Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 8, 7, dann 2. Ein voller Suchlauf dauert mehrere Stunden; die
 Schätzung steht im Plan vor dem Start.
 
+Jeder Menüpunkt öffnet eine eigene Ansicht auf geleertem Fenster, mit Titel, kurzer Erklärung und einer Zeile
+der möglichen Eingaben. "z" führt zurück; eine ungültige Eingabe wird gemeldet und neu abgefragt.
+
+## So sucht das Programm
+
+1. **Curve Optimizer:** Start mit deinem Wert je CCD. Nach jeder bestandenen Runde sinken alle noch offenen
+   Kerne um 2 Punkte. Scheitert eine Runde, wird der Auslöser gesucht; nur dieser Kern geht 1 Punkt zurück.
+   Dieser Zwischenwert wurde noch nie getestet und gilt erst, wenn er selbst besteht. Scheitert er auch, gilt
+   der letzte bestandene Wert. Die anderen Kerne sinken weiter.
+2. **Curve Shaper:** Nur die Taktbereiche Mittel, Hoch und Maximum werden abgesenkt: erst 1 Punkt, danach in
+   2er-Schritten, bei einem Fehler wird der Wert dazwischen geprüft. Minimum und Niedrig bleiben auf ihrem
+   Ausgangswert und werden nur angehoben, falls der Rechner im Leerlauf einfriert.
+3. **Taktgrenze:** in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
+4. **Schlussprüfung** des Gesamtergebnisses.
+
+Während Suchlauf, Stabilitätstest und Probelauf zeigt das Fenster eine feste Anzeige, die sich an Ort und Stelle
+aktualisiert: Abschnitt, laufender Test mit Fortschritt, Temperatur, je Kern der bestätigte und der gerade
+getestete CO-Wert, Takt und Last, dazu die letzten Meldungen. Das vollständige Protokoll steht in der Mitschrift.
+Danach folgt eine Ergebnisansicht. Endet ein Suchlauf vorzeitig, zeigt sie je Kern den zuletzt bestätigten
+CO-Wert und welche Kerne Fehler hatten.
+
 `CoTuner.exe` ist nicht signiert. Windows kann beim ersten Start nachfragen (SmartScreen). Dafür muss keine
 Schutzeinstellung geändert werden und keine Ausnahme im Virenschutz eingerichtet werden. Ersatzweg:
 `CoTuner starten.cmd` öffnet das Menü in PowerShell (7, sonst 5.1).
@@ -67,9 +88,11 @@ Schutzeinstellung geändert werden und keine Ausnahme im Virenschutz eingerichte
 - Vorher wartet das Programm auf die Eingabetaste und zeigt den Pfad der Datei, in der die Ausgabe des
   Menüpunkts vollständig steht: `runs\menue-ausgaben\<Zeit>-<Punkt>.txt`. Diese Datei bitte mitgeben, wenn ein
   Fehler gemeldet werden soll.
-- Farben: Gelb = schreibt auf die CPU oder Hinweis, Grün = ändert nichts oder bestanden, Rot = Fehler,
-  Cyan = Überschrift, Magenta = nötige Einstellungen, Blau = nötige Software. Jede Zeile sagt dasselbe auch
-  ohne Farbe. Abschalten: Umgebungsvariable `NO_COLOR` setzen.
+- Farben: Gelb = schreibt auf die CPU, Hinweis oder selbst vorzunehmende Einstellung, Grün = ändert nichts
+  oder bestanden, Rot = Fehler, Cyan = Überschrift oder nötige Software, Weiss = hervorgehoben. Jede Zeile
+  sagt dasselbe auch ohne Farbe. Abschalten: Umgebungsvariable `NO_COLOR` setzen.
+- Das Fenster sollte mindestens 102 Zeichen breit und 36 Zeilen hoch sein; das Programm versucht, es so
+  einzustellen.
 
 ## Ergebnis
 
@@ -84,6 +107,9 @@ empfiehlt sich der Stabilitätstest (Menüpunkt 4).
 Friert der Rechner während der Suche ein: aus- und einschalten, CoTuner starten, Menüpunkt 3. Der unterbrochene
 Test gilt als nicht bestanden.
 
+Meldet die Prüfung der Kernzuordnung am Anfang "nicht bestätigt", beginnt die Suche nicht, und ein solcher Lauf
+lässt sich auch nicht fortsetzen. Dann bitte den Laufordner aufheben und einen neuen Suchlauf starten.
+
 ## Kommandozeile
 
 Alle Funktionen gibt es als einzelne Befehle, in PowerShell im Hauptordner:
@@ -93,6 +119,8 @@ Alle Funktionen gibt es als einzelne Befehle, in PowerShell im Hauptordner:
 .\cotuner.cmd tools         # Hilfsprogramme gegen das Manifest prüfen; startet nichts
 .\cotuner.cmd tune --start-ccd0 -20 --start-ccd1 -20            # zeigt nur den Plan
 .\cotuner.cmd tune --start-ccd0 -20 --start-ccd1 -20 --start ja # startet
+.\cotuner.cmd zuordnung-pruefen --dir runs\tune-<Zeit>          # rechnet die Kernzuordnung eines Laufs nach; liest nur
+.\cotuner.cmd ui-demo --ansicht test                            # zeigt eine Ansicht mit künstlichen Werten
 .\cotuner.cmd dry-run --scenario Quelltext\scenarios\beispiel-16-kerne.json --seed 1 --out lauf1   # Simulation
 ```
 

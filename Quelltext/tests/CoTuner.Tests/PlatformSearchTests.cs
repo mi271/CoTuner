@@ -1,3 +1,4 @@
+using CoTuner.Preflight;
 using CoTuner.Core;
 using CoTuner.Simulation;
 
@@ -303,6 +304,66 @@ public class PlatformSearchTests
         opt.Apply(s, opt.Next(s)!, IdleFreeze);
         Assert.Equal(PlatformPhase.Halted, s.Phase);
         Assert.Contains("Einfrieren im Leerlauf", s.HaltDetail);
+    }
+
+    [Fact]
+    public void Suchlauf_senkt_nur_die_oberen_Bereiche_erst_um_1_dann_um_2_und_prueft_nach_einem_Fehler_den_Zwischenwert()
+    {
+        var cfg = new PlatformConfig { StartCo = [-20, -20], BoostStepMHz = 0, MinGainMHz = 0, ShaperStep = 2, ShaperFirstStep = 1, ShaperFirstRegion = PlatformConfig.IdleRegions };
+        Assert.Empty(cfg.Validate());
+        var (opt, s) = Manual(cfg);
+        var pass = new Observation(OutcomeKind.Pass, 10);
+        var fail = new Observation(OutcomeKind.ComputeError, 3);
+        opt.Apply(s, opt.Next(s)!, pass); // Eingangstest
+
+        // Bereich 2 (Mittel): -1, -3, -5 scheitert, Zwischenwert -4 besteht.
+        var t = opt.Next(s)!;
+        Assert.Equal(2, t.Region);
+        Assert.Equal(new[] { 0, 0, -1, 0, 0 }, t.Shaper);
+        Assert.StartsWith("nicht abgesenkt", s.RegionResult[0]);
+        Assert.StartsWith("nicht abgesenkt", s.RegionResult[1]);
+        opt.Apply(s, t, pass);
+        t = opt.Next(s)!;
+        Assert.Equal(-3, t.Shaper[2]);
+        opt.Apply(s, t, pass);
+        t = opt.Next(s)!;
+        Assert.Equal(-5, t.Shaper[2]);
+        opt.Apply(s, t, fail);
+        Assert.Equal(-3, s.Shaper[2]); // zwischen den Tests steht der bestätigte Wert
+        Assert.Null(s.RegionResult[2]);
+        t = opt.Next(s)!;
+        Assert.Equal((2, -4), (t.Region!.Value, t.Shaper[2]));
+        opt.Apply(s, t, pass);
+        Assert.Equal(-4, s.Shaper[2]);
+        Assert.Equal("Fehler bei -5, Zwischenwert -4 bestätigt", s.RegionResult[2]);
+
+        // Bereich 3 (Hoch): Der erste, kleine Schritt scheitert; der Bereich ist mit einem Test fertig.
+        t = opt.Next(s)!;
+        Assert.Equal((3, -1), (t.Region!.Value, t.Shaper[3]));
+        opt.Apply(s, t, fail);
+        Assert.StartsWith("Fehler bei -1", s.RegionResult[3]);
+
+        // Bereich 4 (Maximum): -1 besteht, -3 scheitert, der Zwischenwert -2 scheitert auch: es bleibt bei -1.
+        t = opt.Next(s)!;
+        Assert.Equal((4, -1), (t.Region!.Value, t.Shaper[4]));
+        opt.Apply(s, t, pass);
+        t = opt.Next(s)!;
+        Assert.Equal(-3, t.Shaper[4]);
+        opt.Apply(s, t, fail);
+        t = opt.Next(s)!;
+        Assert.Equal(-2, t.Shaper[4]);
+        opt.Apply(s, t, fail);
+        Assert.StartsWith("Fehler bei -3 und -2", s.RegionResult[4]);
+        Assert.Equal(new[] { 0, 0, -4, 0, -1 }, s.Shaper);
+        Assert.Equal(PlatformTrialKind.Final, opt.Next(s)!.Kind);
+
+        // Der Suchplan stellt genau das ein.
+        var plan = SearchPlan.ForDescent(-20, -20, -50);
+        var pc = plan.ToPlatformConfig(new int[16]);
+        Assert.Equal((2, 1, 2, 2), (pc.ShaperStep, pc.ShaperFirstStep, pc.ShaperFirstRegion, pc.GainWindow));
+        Assert.Equal((2, 2), (plan.ToConfig().CoarseStep, plan.ToConfig().GainWindow));
+        Assert.Equal((5, 19, 86), plan.PlatformTests);
+        Assert.Equal(6, plan.ExampleRounds);
     }
 
     [Fact]

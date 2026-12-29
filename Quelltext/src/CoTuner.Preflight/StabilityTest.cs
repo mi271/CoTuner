@@ -16,7 +16,7 @@ public sealed record ActiveValues(int[] Co, int? BoostLimitMHz, int[]? Shaper, s
 /// dem Datenträger, damit nach einem Einfrieren feststeht, in welchem Teil der Rechner stehen blieb.
 /// </summary>
 public sealed class StabilityTest(string directory, Func<ActiveValues> readActive, MonitoredLoad load, TextWriter output,
-    int coreCount = 16, int coresPerCcd = 8, Func<DateTime>? utcNow = null)
+    int coreCount = 16, int coresPerCcd = 8, Func<DateTime>? utcNow = null, IRunView? view = null)
 {
     public const string JournalName = "stabilitaet-journal.txt";
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
@@ -161,7 +161,11 @@ public sealed class StabilityTest(string directory, Func<ActiveValues> readActiv
                 output.WriteLine();
                 output.WriteLine($"{name} ...");
                 Journal(string.Create(inv, $"BEGINN {name} ({_now():HH:mm:ss} UTC)"));
+                var spec = new TrialSpec { Id = id, Vector = before.Co };
+                var (partName, partSeconds, cycleNow) = (part, part == HardwareStressPort.PartSteady ? steady : part == HardwareStressPort.PartChange ? change : idle, cycle);
+                view.Safe(v => { v.Stage($"Stabilitätstest, Zyklus {cycleNow} von {cycles}"); v.TestStarted(spec, "Testteil " + partName, partSeconds); v.Part(partName); });
                 var o = run(id);
+                view.Safe(v => v.TestFinished(spec, o));
                 Journal(string.Create(inv, $"ENDE {name}: {(o.IsPass ? "bestanden" : o.Kind + (o.LoadKind is null ? "" : ", " + o.LoadKind) + (o.SuspectCores is { } s ? ", Kern " + string.Join(" ", s) : "") + ", " + o.Detail)}"));
                 if (o.IsPass) continue;
                 failure = o;

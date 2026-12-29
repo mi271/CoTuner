@@ -1,0 +1,508 @@
+using System.Globalization;
+using System.Text.Json;
+using CoTuner.Core;
+using CoTuner.Preflight;
+
+namespace CoTuner.Cli;
+
+/// <summary>Menü, Ansichten und die Anzeige des Suchlaufs. Die Befehle selbst stehen in Program.cs.</summary>
+public static partial class Program
+{
+    /// <summary>Kerne je CCD für die Anzeige; dieselbe feste Annahme wie im Plan des Suchlaufs.</summary>
+    private const int CoresPerCcd = 8;
+
+    /// <summary>Ordner und Zustand des zuletzt in diesem Prozess beendeten Suchlaufs, für die Ergebnisansicht.</summary>
+    private static (string RunDir, bool? CoRestored, bool? PlatformRestored)? LastTune;
+
+    /// <summary>
+    /// Suchlauf. Mit "--anzeige tafel" (so ruft ihn das Menü auf) erscheint statt des durchlaufenden Texts die feste
+    /// Anzeige; der vollständige Text geht dann in die Mitschrift des Menüs oder, ohne Menü, in eine eigene Datei unter
+    /// runs\menue-ausgaben. Beide Dateien werden zeilenweise ohne Zwischenpuffer geschrieben.
+    /// </summary>
+    private static int TuneCommand(Dictionary<string, string> opt) =>
+        WithBoard(opt, opt.ContainsKey("resume") ? "3" : "2", opt.ContainsKey("resume") ? "Suchlauf, fortgesetzt" : "Suchlauf", readOnly: false, TuneInner,
+            (code, tail, logPath) => ShowTuneResult(code == 0, tail, logPath));
+
+    private static int StabilityTestCommand(Dictionary<string, string> opt) =>
+        WithBoard(opt, "4", "Stabilitätstest", readOnly: true, StabilityTestInner, (code, tail, logPath) =>
+        {
+            Ui.Title("Ergebnis des Stabilitätstests", "ändert nichts an der CPU");
+            Ui.Blank();
+            foreach (var line in Ui.TextResultLines(code == 0, "Der Stabilitätstest ist bestanden.", "Der Stabilitätstest ist NICHT bestanden oder wurde nicht regulär beendet.", tail, logPath)) Ui.Line(line);
+        });
+
+    private static int BurstCheckCommand(Dictionary<string, string> opt) =>
+        WithBoard(opt, "7", "Probelauf", readOnly: true, BurstCheckInner, (code, tail, logPath) =>
+        {
+            Ui.Title("Ergebnis des Probelaufs", "ändert nichts an der CPU");
+            Ui.Blank();
+            foreach (var line in Ui.TextResultLines(code == 0, "Der Probelauf ist vollständig durchgelaufen.", "Der Probelauf ist NICHT in Ordnung oder wurde nicht regulär beendet.", tail, logPath)) Ui.Line(line);
+        });
+
+    /// <summary>
+    /// Führt einen Befehl mit der festen Anzeige aus, wenn er mit "--start ja --anzeige tafel" aufgerufen ist und ein Fenster
+    /// hat; sonst unverändert mit durchlaufendem Text. Mit Anzeige geht der vollständige Text in die Mitschrift des Menüs
+    /// oder, ohne Menü, in eine eigene Datei unter runs\menue-ausgaben; beide werden zeilenweise ohne Zwischenpuffer geschrieben.
+    /// </summary>
+    private static int WithBoard(Dictionary<string, string> opt, string choice, string title, bool readOnly,
+        Func<Dictionary<string, string>, Func<double, string, string, IRunView>?, int> inner, Action<int, IReadOnlyList<string>, string> showResult)
+    {
+        var board = opt.GetValueOrDefault("anzeige") == "tafel" && opt.GetValueOrDefault("start") == "ja" && !Console.IsOutputRedirected;
+        if (!board) return inner(opt, null);
+        Action stopOwn = () => { };
+        if (ColorConsole.Transcript is null) (_, _, stopOwn) = StartTranscript(Path.Combine(Layout(opt).Root, "runs"), choice);
+        var logPath = TranscriptPath ?? "(Protokoll konnte nicht angelegt werden)";
+        var (screen, screenError) = (Console.Out, Console.Error);
+        var tail = new TailWriter(ColorConsole.Transcript ?? TextWriter.Null, keep: 14);
+        LiveRunView? live = null;
+        LastTune = null;
+        int code;
+        Console.SetOut(tail);
+        Console.SetError(tail);
+        try
+        {
+            code = inner(opt, (limit, runDir, planned) =>
+            {
+                Screen.Reset();
+                return live = new LiveRunView(title, CoresPerCcd, limit, logPath, planned, () => tail.Last, readOnly: readOnly);
+            });
+        }
+        catch (Exception ex) when (ex is TunerStartException or GuardViolationException or ArgumentException or PlatformNotSupportedException or InvalidOperationException
+                                       or IOException or JsonException or FormatException)
+        {
+            tail.WriteLine("Fehler: " + ex.Message);
+            code = 2;
+        }
+        finally
+        {
+            Console.SetOut(screen);
+            Console.SetError(screenError);
+            live?.Close();
+        }
+        showResult(code, tail.Lines, logPath);
+        stopOwn();
+        return code;
+    }
+
+    private static void ShowTuneResult(bool ok, IReadOnlyList<string> lastLines, string logPath)
+    {
+        TuneResult? result = null;
+        var failures = 0;
+        int? boostStart = null;
+        int[]? reached = null;
+        IReadOnlyList<FailureRecord> failureList = [];
+        var runDir = LastTune?.RunDir ?? "(kein Laufordner angelegt)";
+        try
+        {
+            if (LastTune is { } last)
+            {
+                var resultPath = Path.Combine(last.RunDir, SearchRun.ResultFileName);
+                if (ok && File.Exists(resultPath)) result = JsonSerializer.Deserialize<TuneResult>(File.ReadAllText(resultPath), Json.Options);
+                var coPath = Path.Combine(last.RunDir, "checkpoint.json");
+                var platformPath = Path.Combine(last.RunDir, "checkpoint-phasen-2-3.json");
+                var co = File.Exists(coPath) ? new FileCheckpointStore(coPath).Load() : null;
+                var platform = File.Exists(platformPath) ? new FileStateStore<PlatformState>(platformPath).Load() : null;
+                if (co is not null) failureList = FailureOverview.Collect(co, platform);
+                failures = failureList.Count;
+                // Zuletzt bestätigter Stand: in den Phasen 2 und 3 deren CO-Werte, sonst die der CO-Suche.
+                reached = platform?.Co is { Length: > 0 } pc ? pc : co?.Validated is { Length: > 0 } cv ? cv : null;
+                boostStart = platform?.BoostStartMHz;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException or TunerStartException)
+        {
+            // Die Ansicht zeigt dann nur, was sicher bekannt ist; die Dateien des Laufs bleiben unberührt.
+        }
+        Ui.Title("Ergebnis des Suchlaufs");
+        Ui.Blank();
+        foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, failures, LastTune?.CoRestored, LastTune?.PlatformRestored, runDir, logPath, lastLines, boostStart, reached, failureList)) Ui.Line(line);
+    }
+
+    private static string? Ask(string prompt, string hint = "")
+    {
+        ColorConsole.Write("  " + prompt, Tone.Strong);
+        if (hint.Length > 0) ColorConsole.Write(" " + hint, Tone.Dim);
+        ColorConsole.Write(": ", Tone.Strong);
+        Console.Out.Flush();
+        var answer = Console.ReadLine()?.Trim();
+        ColorConsole.Transcript?.WriteLine(answer ?? ""); // Eingaben stehen sonst nicht in der Mitschrift
+        return answer;
+    }
+
+    private static bool IsBack(string? answer) => answer is null || answer.Equals("z", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Fragt, bis die Eingabe gültig ist oder "z" eingegeben wird. Eine leere Eingabe nimmt die Vorgabe, falls es eine gibt.</summary>
+    private static string? AskValid(string prompt, string hint, string? fallback, Func<string, bool> valid, string error)
+    {
+        while (true)
+        {
+            var answer = Ask(prompt, hint);
+            if (IsBack(answer)) return null;
+            if (answer!.Length == 0 && fallback is not null) return fallback;
+            answer = answer.Replace('\u2212', '-');
+            if (valid(answer)) return answer;
+            Ui.Line(new Span("  \u2588 ", Tone.Bad), new Span("Ungültige Eingabe: ", Tone.Bad), new Span(error));
+        }
+    }
+
+    /// <summary>Kopf einer Ansicht: Titel auf geleertem Fenster und wenige Zeilen, was dieser Menüpunkt tut.</summary>
+    private static void OpenView(string title, bool writes, params string[] explanation)
+    {
+        Ui.Title(title, writes ? "schreibt auf die CPU" : "ändert nichts an der CPU");
+        Ui.Text(string.Join(" ", explanation));
+        Ui.Blank();
+    }
+
+    internal static void DrawHome(ToolLayout layout)
+    {
+        var runs = Path.Combine(layout.Root, "runs");
+        Ui.Title("Hauptmenü");
+        foreach (var l in HomeIntro.TrimEnd().Split('\n')) Ui.Text(l.TrimEnd('\r'));
+        Ui.Blank();
+        Ui.Pair("Hauptordner", layout.Root);
+        var (latest, source) = StabilityTest.LatestResult(runs);
+        Ui.Pair("Letztes Ergebnis", latest is null ? "noch kein vollständiger Suchlauf" : $"{source}, Übertragungsblatt vorhanden", latest is null ? Tone.None : Tone.Good);
+        if (OperatingSystem.IsWindows())
+            foreach (var problem in SystemProblems()) Ui.Line(new Span("   \u2588 ACHTUNG  ", Tone.Bad), new Span(problem));
+        foreach (var note in new[] { OpenRunNote(layout.Root), StabilityTest.UnfinishedNote(runs) })
+            if (note is not null) Ui.Line(new Span("   \u2588 HINWEIS  ", Tone.Warn), new Span(note.Length <= Ui.Width - 16 ? note : note[..(Ui.Width - 19)] + "..."));
+        Ui.Blank();
+        void Group(string name, string hint, Tone tone) => Ui.Line(new Span(" " + name.PadRight(24), tone), new Span(hint, Tone.Dim));
+        void Item(string key, string name, string what, Tone tone) =>
+            Ui.Line(new Span("   [" + key + "]  ", tone), new Span(name.PadRight(26), Tone.Strong), new Span(what));
+        Group("ERKLÄRUNG", "", Tone.Heading);
+        Item("1", "Erklärung", "Voraussetzungen, Ziel und Ablauf, Bedienung", Tone.Heading);
+        Ui.Blank();
+        Group("SUCHE", "schreibt auf die CPU; zuerst der Plan, Start erst nach Eingabe von \"ja\"", Tone.Writes);
+        Item("2", "Suchlauf starten", "CO je Kern, danach Curve Shaper und Taktgrenze", Tone.Writes);
+        Item("3", "Suchlauf fortsetzen", "nach Einfrieren, Abbruch oder Unterbrechung", Tone.Writes);
+        Ui.Blank();
+        Group("PRÜFEN UND ANZEIGEN", "ändert nichts an der CPU", Tone.ReadOnly);
+        Item("4", "Stabilitätstest", "prüft die im UEFI eingetragenen Werte unter Last", Tone.ReadOnly);
+        Item("5", "Aktive Werte", "lesen und mit dem letzten Ergebnis vergleichen", Tone.ReadOnly);
+        Item("6", "Übertragungsblatt", "letztes Blatt mit den Werten für das UEFI anzeigen", Tone.ReadOnly);
+        Item("7", "Probelauf", "Lasten und Taktmessung ausprobieren, rund 9 Minuten", Tone.ReadOnly);
+        Item("8", "Programme prüfen", "mitgelieferte Programme gegen ihre Prüfsummen prüfen", Tone.ReadOnly);
+        Ui.Blank();
+        Item("0", "Beenden", "", Tone.None);
+        Ui.Line(new Span(" " + Ui.Rule(), Tone.Dim));
+        Ui.Line(new Span("  " + LicenseNotice, Tone.Dim));
+    }
+
+    private static readonly string[] ExplanationTitles = ["Erklärung 1 von 3: Voraussetzungen", "Erklärung 2 von 3: Ziel und Ablauf", "Erklärung 3 von 3: Bedienung"];
+
+    internal static void DrawExplanation(int page)
+    {
+        Ui.Title(ExplanationTitles[page]);
+        foreach (var line in Ui.ExplanationLines(ExplanationPages[page])) Ui.Line(line);
+        if (page == 0)
+            Ui.Line(new Span("   Farben: ", Tone.Dim), new Span("\u25aa selbst einzustellen", Tone.Setting), new Span("   "), new Span("\u25aa muss installiert sein", Tone.Installed));
+        Ui.Keys(page + 1 < ExplanationPages.Length ? ("Eingabetaste", "nächste Seite") : ("Eingabetaste", "zurück zum Menü"), ("z", "zurück zum Menü"));
+    }
+
+    internal static void DrawPlan(SearchPlan plan, string root)
+    {
+        Ui.Title("Suchlauf starten: Plan", "schreibt auf die CPU");
+        foreach (var line in Ui.PlanLines(plan, Path.Combine(root, "runs", "tune-<Datum-Uhrzeit>"))) Ui.Line(line);
+        Ui.Keys(("ja", "Suchlauf starten"), ("d", "Einzelheiten zum Ablauf"), ("z", "zurück zum Menü"));
+    }
+
+    /// <summary>
+    /// Auswahlmenü ohne Parameter. Jeder Punkt öffnet eine eigene Ansicht auf geleertem Fenster. Was auf die CPU schreibt
+    /// oder Last erzeugt, zeigt zuerst seinen Plan und beginnt erst nach der Eingabe von "ja".
+    /// </summary>
+    private static int MenuCommand(string[] rest)
+    {
+        var opt = ParseOptions(rest);
+        var layout = Layout(opt);
+        if (Console.IsInputRedirected) return Fail("Das Menü braucht eine Tastatureingabe. Einzelne Befehle: cotuner help");
+        string[] Root(params string[] a) => opt.TryGetValue("root", out var r) ? [.. a, "--root", r] : a;
+        var inv = CultureInfo.InvariantCulture;
+        bool ConfirmStart(string what)
+        {
+            Ui.Keys(("ja", what), ("z", "zurück zum Menü, nichts starten"));
+            if (Ask("Eingabe") == "ja") return true;
+            Ui.Text("Es wurde nichts gestartet.", Tone.Dim);
+            return false;
+        }
+        FitWindow(Ui.Width, Ui.Rows);
+        try { Console.Title = "CoTuner " + Version; } catch (Exception ex) when (ex is IOException or PlatformNotSupportedException) { /* Fenstertitel ist nur Zierde */ }
+        string? error = null;
+        while (true)
+        {
+            var runs = Path.Combine(layout.Root, "runs");
+            // Entwurfsvorgabe: Bei jeder Rückkehr ins Hauptmenü wird das Fenster neu aufgebaut, ohne Verlauf.
+            DrawHome(layout);
+            if (error is not null) Ui.Line(new Span("  \u2588 ", Tone.Bad), new Span(error, Tone.Bad));
+            error = null;
+            var choice = Ask("Auswahl", "(Ziffer und Eingabetaste)");
+            if (choice is null or "0") return 0;
+            if (choice == "1")
+            {
+                for (var page = 0; page < ExplanationPages.Length; page++)
+                {
+                    DrawExplanation(page);
+                    if (Ask("Eingabe") is { } a && a.Equals("z", StringComparison.OrdinalIgnoreCase)) break;
+                }
+                continue;
+            }
+            if (choice is not ("2" or "3" or "4" or "5" or "6" or "7" or "8"))
+            {
+                error = $"\"{choice}\" ist keine gültige Auswahl. Bitte eine Ziffer von 0 bis 8 eingeben.";
+                continue;
+            }
+            // Alles, was ein Menüpunkt ausgibt, wird mitgeschrieben: Das Fenster wird danach geleert, und Meldungen
+            // (vor allem Fehler) müssen weitergegeben werden können.
+            var (transcriptPath, transcriptNote, stop) = StartTranscript(runs, choice);
+            var leftEarly = false;
+            try
+            {
+                switch (choice)
+                {
+                    case "2":
+                    {
+                        OpenView("Suchlauf starten", true,
+                            "Sucht je Kern den tiefsten stabilen CO-Wert, danach Curve Shaper und Taktgrenze. Du gibst den",
+                            "Umfang und einen CO-Startwert je CCD an. Danach erscheint der Plan mit der geschätzten Dauer.",
+                            "Gestartet wird erst, wenn du dort \"ja\" eingibst. Mit \"z\" geht es jederzeit zurück zum Menü.");
+                        Ui.Section("UMFANG");
+                        Ui.Text("[1] alle Phasen: CO, danach Curve Shaper und Taktgrenze");
+                        Ui.Text("[2] nur die CO-Suche");
+                        var scope = AskValid("Umfang", "(Eingabetaste = 1, z = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
+                        if (scope is null) { leftEarly = true; break; }
+                        Ui.Blank();
+                        Ui.Section("CO-STARTWERT JE CCD");
+                        Ui.Text("Die Suche beginnt bei diesem Wert und geht von dort tiefer. Ein Wert nahe an der bekannten Grenze spart " +
+                                "Zeit; 0 ist immer möglich, dauert aber am längsten. Erlaubt: ganze Zahl von -50 bis 0.");
+                        bool Start(string a) => int.TryParse(a, NumberStyles.AllowLeadingSign, inv, out var v) && v is >= SmuSingleCoreWriter.HardFloor and <= 0;
+                        var error2 = $"Bitte eine ganze Zahl von {SmuSingleCoreWriter.HardFloor} bis 0 eingeben, zum Beispiel -15.";
+                        var ccd0 = AskValid($"Startwert CCD0, Kerne 0 bis {CoresPerCcd - 1}", "(z = zurück)", null, Start, error2);
+                        if (ccd0 is null) { leftEarly = true; break; }
+                        var ccd1 = AskValid($"Startwert CCD1, Kerne {CoresPerCcd} bis {2 * CoresPerCcd - 1}", $"(Eingabetaste = {ccd0}, z = zurück)", ccd0, Start, error2);
+                        if (ccd1 is null) { leftEarly = true; break; }
+                        string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle");
+                        var plan = BuildTunePlan(ParseOptions(command[1..]));
+                        while (true)
+                        {
+                            DrawPlan(plan, layout.Root);
+                            var answer = Ask("Eingabe");
+                            if (answer == "ja") { Main([.. command, "--start", "ja", "--anzeige", "tafel"]); break; }
+                            if (answer is "d" or "D")
+                            {
+                                Ui.Title("Suchlauf starten: Einzelheiten zum Ablauf");
+                                Console.Write(plan.Describe());
+                                Ui.Keys(("Eingabetaste", "zurück zum Plan"));
+                                Ask("Eingabe");
+                                continue;
+                            }
+                            if (IsBack(answer)) { leftEarly = true; break; }
+                            // Jede andere Eingabe startet nichts; der Plan bleibt stehen.
+                        }
+                        break;
+                    }
+                    case "3":
+                        OpenView("Suchlauf fortsetzen", true,
+                            "Setzt den jüngsten unterbrochenen Suchlauf mit seinem gespeicherten Stand fort, zum Beispiel nach",
+                            "einem Einfrieren. Zuerst liest das Programm CO, Taktgrenze und Curve Shaper und setzt nur fort, wenn",
+                            "jeder Wert der Ausgangswert oder ein Wert dieses Laufs ist. Ein Test, in dem der Rechner einfror,",
+                            "zählt als nicht bestanden.");
+                        if (OpenRunNote(layout.Root) is { } open) Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span(open.Length <= Ui.Width - 7 ? open : open[..(Ui.Width - 10)] + "..."));
+                        else Ui.Text("Es ist kein unterbrochener Suchlauf vermerkt. Ein Versuch schadet nicht: Ohne offenen Lauf beginnt nichts.", Tone.Dim);
+                        Ui.Blank();
+                        if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel"));
+                        else leftEarly = true;
+                        break;
+                    case "4":
+                    {
+                        OpenView("Stabilitätstest", false,
+                            "Prüft unter Last die Werte, die du ins UEFI eingetragen hast. Das Programm setzt dabei selbst nichts.",
+                            "Der Test läuft in Zyklen von 20 Minuten: Volllast, Lastwechsel, Leerlauf.");
+                        var minutes = AskValid("Dauer in Minuten, 20 bis 1440", "(Eingabetaste = 120, z = zurück)", "120",
+                            a => int.TryParse(a, NumberStyles.None, inv, out var v) && v is >= 20 and <= 1440, "Bitte eine ganze Zahl von 20 bis 1440 eingeben.");
+                        if (minutes is null) { leftEarly = true; break; }
+                        Ui.Blank();
+                        if (Main(Root("stability-test", "--minutes", minutes)) != 0) break;
+                        if (ConfirmStart("Stabilitätstest starten")) { Ui.Blank(); Main(Root("stability-test", "--minutes", minutes, "--start", "ja", "--anzeige", "tafel")); }
+                        break;
+                    }
+                    case "5":
+                        OpenView("Aktive Werte", false, "Liest CO, Curve Shaper und Taktgrenze, wie sie jetzt wirken, und vergleicht sie mit dem letzten Ergebnis.");
+                        Main(Root("show", "--start", "ja"));
+                        break;
+                    case "6":
+                        OpenView("Übertragungsblatt", false, "Das Blatt des letzten vollständigen Suchlaufs mit den Werten zum Eintragen ins UEFI.");
+                        var sheet = (Directory.Exists(runs) ? Directory.GetDirectories(runs, "tune-*") : []).OrderByDescending(d => d, StringComparer.Ordinal)
+                            .Select(d => Path.Combine(d, "uebertragung-uefi.txt")).FirstOrDefault(File.Exists);
+                        if (sheet is null) Ui.Text("Es gibt noch kein Übertragungsblatt. Es entsteht am Ende eines Suchlaufs (Menüpunkt 2).");
+                        else { Console.WriteLine(File.ReadAllText(sheet)); Ui.Pair("Datei", sheet); }
+                        break;
+                    case "7":
+                        OpenView("Probelauf", false,
+                            "Probiert die Lasten und die Taktmessung aus, ohne einen Wert der CPU zu ändern: schwere und leichte Last,",
+                            "Kernpaare und Volllast. Dauer rund 9 Minuten. Geeignet, um vor dem ersten Suchlauf Kühlung und Messung zu sehen.");
+                        if (Main(Root("burst-check")) != 0) break;
+                        if (ConfirmStart("Probelauf starten")) { Ui.Blank(); Main(Root("burst-check", "--start", "ja", "--anzeige", "tafel")); }
+                        break;
+                    case "8":
+                        OpenView("Programme prüfen", false, "Vergleicht die mitgelieferten Hilfsprogramme Datei für Datei mit ihren Prüfsummen. Es wird nichts gestartet.");
+                        Main(Root("tools"));
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Das Menü bleibt bei jedem Fehler offen, damit die Meldung lesbar bleibt.
+                Ui.Line(new Span("  \u2588 Fehler: ", Tone.Bad), new Span(ex.GetType().Name + ": " + ex.Message));
+            }
+            finally
+            {
+                stop();
+            }
+            if (leftEarly) continue;
+            Ui.Blank();
+            if (transcriptPath is not null) Ui.Pair("Gespeichert in", transcriptPath);
+            else Ui.Line(new Span("   \u2588 ACHTUNG  ", Tone.Bad), new Span("Diese Ausgabe konnte nicht gespeichert werden (" + transcriptNote + "). Bitte vor dem Weitergehen kopieren."));
+            Ui.Keys(("Eingabetaste", "zurück zum Menü (das Fenster wird dann geleert)"));
+            Ask("Eingabe");
+        }
+    }
+
+    /// <summary>Rechnet die Kernzuordnung eines vorhandenen Laufordners aus seinen Sensordateien nach. Liest nur Dateien.</summary>
+    private static int MappingRecheckCommand(Dictionary<string, string> opt)
+    {
+        var dir = opt.GetValueOrDefault("dir") ?? throw new ArgumentException("Bitte --dir <Laufordner> angeben.");
+        var plan = ReadPlan(dir);
+        Console.WriteLine($"Zuordnung nachgerechnet aus den Sensordateien in {Path.GetFullPath(dir)} (nur gelesen):");
+        var verdicts = CoreMappingCheck.Recheck(dir, plan.Cores);
+        foreach (var v in verdicts) Console.WriteLine("  " + v.Text);
+        return verdicts.All(v => v.Confirmed) ? 0 : 3;
+    }
+
+    /// <summary>
+    /// Zeigt die Ansichten mit künstlichen, frei gewählten Werten, um die Darstellung zu beurteilen. Startet nichts, liest
+    /// nichts von der CPU und schreibt nichts. Die Werte sind keine Messwerte; jede Ansicht sagt das im Titel.
+    /// </summary>
+    private static int UiDemoCommand(Dictionary<string, string> opt)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var which = opt.GetValueOrDefault("ansicht", "start");
+        var plan = SearchPlan.ForDescent(-18, -18, SmuSingleCoreWriter.HardFloor) with
+        {
+            Minutes = 12, FinalMinutes = 60, Step = 2, MinGainMHz = 5, MeasureScatter = true, TemperatureLimitC = 95, LoadStyle = LoadStyle.Mixed, PlatformPhases = true,
+        };
+        switch (which)
+        {
+            case "start": DrawHome(Layout(opt)); ColorConsole.Write("  Auswahl (Ziffer und Eingabetaste): ", Tone.Strong); break;
+            case "erklaerung": DrawExplanation(int.Parse(opt.GetValueOrDefault("seite", "1"), inv) - 1); break;
+            case "plan": DrawPlan(plan, Layout(opt).Root); break;
+            case "test":
+            case "fehler":
+            {
+                var fail = which == "fehler";
+                var now = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
+                var clock = now;
+                var view = new LiveRunView("Suchlauf (Vorschau mit künstlichen Werten)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-suchlauf.txt"),
+                    "rund " + Ui.Hours(plan.Overview().LowHours) + " bis " + Ui.Hours(plan.Overview().HighHours ?? 0) + " h", () => "", () => clock, draw: null);
+                int[] confirmed = [-24, -24, -22, -24, -24, -21, -24, -24, -23, -23, -23, -23, -20, -23, -23, -23];
+                var state = new TunerState { Validated = confirmed, Round = 7, TrialsRun = 40 };
+                for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Current = confirmed[c], Status = c is 2 or 5 or 12 ? CoreStatus.Converged : CoreStatus.Active });
+                view.CoState(state);
+                // Stimmiger Verlauf: 42 Minuten Vorlauf, dann 41 Tests zu 12 Minuten, davon einer (Test 38) nicht bestanden.
+                view.Stage("Phase 1: Curve Optimizer je Kern");
+                for (var n = 1; n <= 41; n++)
+                {
+                    clock = now.AddMinutes(42 + 12 * n);
+                    var done = new TrialSpec { Id = n, Kind = TrialKind.Combo, Vector = confirmed, Minutes = 12 };
+                    if (n == 38)
+                    {
+                        view.TestFinished(done, new Observation(OutcomeKind.ComputeError, 9.1) { Part = "Lastwechsel", SuspectCores = [5], LoadKind = "schwere Last" });
+                        view.Message("Kern 5: -22 nicht bestanden, zurück auf -21", Tone.Warn);
+                        view.Message("Kern 5 ist fertig: tiefster bestandener Wert liegt direkt über dem ersten Fehler", Tone.Strong);
+                    }
+                    else view.TestFinished(done, new Observation(OutcomeKind.Pass, 12) { PerformanceMHz = 4931 });
+                }
+                state.TrialsRun = 41;
+                view.CoState(state);
+                int[] vector = [.. confirmed.Select((v, c) => c is 2 or 5 or 12 ? v : v - 1)];
+                var trial = new TrialSpec { Id = 42, Kind = TrialKind.Combo, Vector = vector, Minutes = 12 };
+                view.TestStarted(trial, "Rundentest aller Kerne mit den neuen Werten", 720);
+                view.Part("Lastwechsel");
+                clock = clock.AddSeconds(432);
+                var busy = new[] { 6, 7 };
+                view.Sample(new SensorSample(clock, 78.4, new SortedDictionary<int, double> { [0] = 76.9, [1] = 71.2 }, 142,
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => busy.Contains(c) ? 5150.0 : 3600.0)),
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => busy.Contains(c) ? 5140.0 + c : 310.0 + 7 * c)),
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => busy.Contains(c) ? 100.0 : 2.0 + c % 3)),
+                    new SortedDictionary<int, double>()));
+                if (fail)
+                {
+                    view.TestFinished(trial, new Observation(OutcomeKind.ComputeError, 7.2, Detail: "Testteil Lastwechsel") { Part = "Lastwechsel", SuspectCores = [6], LoadKind = "schwere Last" });
+                    view.Message("Kern 6: -25 nicht bestanden, zurück auf -24", Tone.Warn);
+                    view.Message("Kern 6 ist fertig: tiefster bestandener Wert liegt direkt über dem ersten Fehler", Tone.Strong);
+                    state.Cores[6].Status = CoreStatus.Converged;
+                    state.TrialsRun = 42;
+                    view.CoState(state);
+                    int[] next = [.. vector.Select((v, c) => c == 6 ? confirmed[c] : v)];
+                    clock = clock.AddSeconds(20);
+                    view.TestStarted(new TrialSpec { Id = 43, Kind = TrialKind.Combo, Vector = next, Minutes = 12 }, "Rundentest aller Kerne mit den neuen Werten", 720);
+                    view.Part("Volllast");
+                }
+                view.Redraw(force: true);
+                view.Close();
+                break;
+            }
+            case "stabilitaet":
+            {
+                var now = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
+                var clock = now;
+                var view = new LiveRunView("Stabilitätstest (Vorschau mit künstlichen Werten)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-stabilitaetstest.txt"),
+                    "", () => "", () => clock, draw: null, readOnly: true);
+                int[] active = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
+                for (var n = 1; n <= 4; n++)
+                {
+                    clock = now.AddSeconds(n * 400);
+                    view.TestFinished(new TrialSpec { Id = n, Vector = active }, new Observation(OutcomeKind.Pass, 6.7));
+                }
+                view.Stage("Stabilitätstest, Zyklus 2 von 6");
+                view.TestStarted(new TrialSpec { Id = 5, Vector = active }, "Testteil Lastwechsel", 480);
+                view.Part("Lastwechsel");
+                clock = clock.AddSeconds(150);
+                view.Sample(new SensorSample(clock, 83.6, new SortedDictionary<int, double>(), 171,
+                    new SortedDictionary<int, double>(),
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => c < 8 ? 4990.0 + 3 * c : 330.0 + 5 * c)),
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => c < 8 ? 100.0 : 1.0 + c % 4)),
+                    new SortedDictionary<int, double>()));
+                view.Redraw(force: true);
+                view.Close();
+                break;
+            }
+            case "ergebnis":
+            case "ergebnis-fehler":
+            {
+                var ok = which == "ergebnis";
+                Ui.Title("Ergebnis des Suchlaufs (Vorschau mit künstlichen Werten)");
+                Ui.Blank();
+                int[] co = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
+                var result = ok ? new TuneResult(DateTime.UtcNow, Version, co, [.. co.Select(v => v + 2)], [-4, -6, -8, -5, -2], 5825) : null;
+                string[] last =
+                [
+                    "Test 57: Rundentest aller Kerne mit den neuen Werten; Volllast auf allen Kernen, 360 s, danach 360 s Lastwechsel",
+                    "Ergebnis:     NICHT BESTANDEN: ThermalAbort (Temperaturgrenze 95 °C erreicht)",
+                    "Der Lauf ist ohne Stabilitätsergebnis unterbrochen. Fortsetzen wiederholt diesen Test.",
+                    "CO-Werte am Ende (gelesen):    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0",
+                    "Alle Kerne stehen auf 0.",
+                ];
+                FailureRecord Demo(int trial, int? core, string consequence) =>
+                    new("Phase 1 (CO)", trial, "Rundentest", core is null ? OutcomeKind.SystemCrash : OutcomeKind.ComputeError, co, null, null, core is { } k ? [k] : null, null, consequence);
+                FailureRecord[] demoFailures = [Demo(38, 5, "Kern 5 zurück auf -21, fertig"), Demo(44, null, "Auslöser gesucht"), Demo(51, 12, "Kern 12 zurück auf -20, fertig")];
+                foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, 3, true, true, Path.Combine("runs", "tune-20000110-000000"),
+                             Path.Combine("runs", "menue-ausgaben", "20000110-000000-suchlauf.txt"), last, 5750, ok ? null : co, demoFailures)) Ui.Line(line);
+                Ui.Keys(("Eingabetaste", "zurück zum Menü (das Fenster wird dann geleert)"));
+                break;
+            }
+            default: return Fail("--ansicht erwartet start, erklaerung, plan, test, fehler, stabilitaet, ergebnis oder ergebnis-fehler.");
+        }
+        Console.Out.Flush();
+        return 0;
+    }
+}

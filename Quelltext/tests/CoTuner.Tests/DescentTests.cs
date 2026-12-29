@@ -57,6 +57,42 @@ public class DescentTests
     }
 
     [Fact]
+    public void In_2er_Schritten_wird_nach_einem_Fehler_der_Wert_dazwischen_geprueft_und_gilt_nur_wenn_er_besteht()
+    {
+        // Kern 0: -12 besteht, -14 scheitert, der Zwischenwert -13 besteht. Kern 2: -13 scheitert, -12 besteht.
+        var h = new Harness(4);
+        h.Decide = t => Unstable(t, Limits) is { Count: > 0 } bad
+            ? new Observation(OutcomeKind.ComputeError, 1) { SuspectCores = [bad[0]] }
+            : Harness.Pass(t);
+        var s = h.RunToEnd(Config(step: 2));
+        Assert.Equal(Phase.Done, s.Phase);
+        Assert.Equal(Limits, s.FinalOffsets);
+        Assert.Equal([-14], s.Cores[0].Failed);
+        Assert.Contains(-13, s.Cores[0].Passed);
+        Assert.Equal([-16], s.Cores[1].Failed);
+        Assert.Equal([-13], s.Cores[2].Failed);
+        Assert.Equal([-10, -10, -11, -11], h.Trials[0].Vector);
+        Assert.Equal([-12, -12, -13, -13], h.Trials[1].Vector);
+        // Kern 3 erreicht die Untergrenze -20 von -19 aus mit einem verkürzten letzten Schritt.
+        Assert.Equal(CoreStatus.FloorReached, s.Cores[3].Status);
+        AssertNeverRestsUnstable(h, Limits);
+
+        // Scheitert auch der Zwischenwert, gilt der letzte bestandene Wert.
+        int[] limits = [-12, -15, -12, -20];
+        var h2 = new Harness(4);
+        h2.Decide = t => Unstable(t, limits) is { Count: > 0 } bad
+            ? new Observation(OutcomeKind.ComputeError, 1) { SuspectCores = [bad[0]] }
+            : Harness.Pass(t);
+        var s2 = h2.RunToEnd(Config(step: 2));
+        Assert.Equal(limits, s2.FinalOffsets);
+        Assert.Equal([-14, -13], s2.Cores[0].Failed);
+        Assert.Equal(CoreStatus.Converged, s2.Cores[0].Status);
+        // Kein Wert wird je in 1er-Schritten erreicht, solange kein Fehler vorliegt.
+        Assert.True(h2.Trials.Count < h.Trials.Count + 3);
+        AssertNeverRestsUnstable(h2, limits);
+    }
+
+    [Fact]
     public void Nicht_zuordenbare_Fehler_werden_durch_Halbieren_eingegrenzt()
     {
         var h = new Harness(4);

@@ -1,0 +1,251 @@
+using System.Globalization;
+using CoTuner.Core;
+using CoTuner.Preflight;
+
+namespace CoTuner.Cli;
+
+/// <summary>
+/// Anzeige während eines Suchlaufs: fester Kopf (Abschnitt, Test, Fortschritt, Temperatur gegen die Grenze, letztes
+/// Ergebnis), darunter die Werte je Kern nach CCD und die letzten Entscheidungen. Das Fenster wird an Ort und Stelle
+/// überschrieben, nichts läuft durch. Das vollständige Protokoll steht unabhängig davon in der Datei.
+/// Die Anzeige liest und zeigt nur; sie schreibt nichts auf die CPU und entscheidet nichts.
+/// </summary>
+public sealed class LiveRunView(string title, int coresPerCcd, double temperatureLimitC, string logPath, string planned, Func<string> lastLogLine,
+    Func<DateTime>? utcNow = null, Action<IReadOnlyList<Span[]>>? draw = null, bool readOnly = false) : IRunView
+{
+    private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
+    private readonly object _sync = new();
+    private readonly List<(DateTime At, string Text, Tone Tone)> _messages = [];
+    private readonly DateTime _started = (utcNow ?? (() => DateTime.UtcNow))();
+    private string _stage = "Vorprüfung";
+    private TrialSpec? _trial;
+    private string _description = "", _part = "";
+    private int _totalSeconds;
+    private DateTime _trialStart, _lastDraw;
+    private SensorSample? _sample;
+    private double? _peak;
+    private (string Text, Tone Tone) _last = ("noch kein Test abgeschlossen", Tone.Dim);
+    private int _passed, _failed, _drawnRows;
+    private int[]? _confirmed, _platformCo, _shaper;
+    private CoreStatus[]? _status;
+    private int? _boost;
+    private int _coTrials, _platformTrials;
+    private bool _hasState;
+
+    public void Stage(string stage) { lock (_sync) { _stage = stage; _trial = null; } Redraw(force: true); }
+
+    public void TestStarted(TrialSpec trial, string description, int totalSeconds)
+    {
+        lock (_sync) { _trial = trial; _description = description; _totalSeconds = totalSeconds; _trialStart = _now(); _peak = null; _part = ""; }
+        Redraw(force: true);
+    }
+
+    public void Part(string part) { lock (_sync) _part = part; Redraw(force: true); }
+
+    public void Sample(SensorSample sample)
+    {
+        lock (_sync)
+        {
+            _sample = sample;
+            if (sample.MaxTemperatureC is { } t && (_peak is null || t > _peak)) _peak = t;
+        }
+        Redraw(force: false);
+    }
+
+    public void TestFinished(TrialSpec trial, Observation o)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        lock (_sync)
+        {
+            if (o.IsPass)
+            {
+                _passed++;
+                _last = (string.Create(inv, $"Test {trial.Id}: BESTANDEN{(o.PerformanceMHz is { } mhz ? $", Takt unter Volllast im Mittel {mhz:F0} MHz" : "")}"), Tone.Good);
+            }
+            else if (o.IsInfrastructure)
+            {
+                _last = ($"Test {trial.Id}: ohne Stabilitätsergebnis ({Kind(o.Kind)})", Tone.Warn);
+                Add($"Test {trial.Id} ohne Stabilitätsergebnis: {o.Detail}", Tone.Warn);
+            }
+            else
+            {
+                _failed++;
+                var where = o.SuspectCores is { Length: > 0 } s ? ", Kern " + string.Join(", ", s) : "";
+                _last = ($"Test {trial.Id}: NICHT BESTANDEN, {Kind(o.Kind)}{(o.Part is null ? "" : " im Testteil " + o.Part)}{where}", Tone.Bad);
+                Add(_last.Text, Tone.Bad);
+            }
+        }
+        Redraw(force: true);
+    }
+
+    public void Message(string text, Tone tone) { lock (_sync) Add(text, tone); Redraw(force: true); }
+
+    public void CoState(TunerState state)
+    {
+        lock (_sync)
+        {
+            _confirmed = [.. state.Validated];
+            _status = [.. state.Cores.Select(c => c.Status)];
+            _coTrials = state.TrialsRun;
+            _hasState = true;
+        }
+    }
+
+    public void PlatformState(PlatformState state)
+    {
+        lock (_sync) { _platformCo = [.. state.Co]; _shaper = [.. state.Shaper]; _boost = state.BoostLimitMHz; _platformTrials = state.TrialsRun; _hasState = true; }
+    }
+
+    private void Add(string text, Tone tone)
+    {
+        _messages.Add((_now(), text, tone));
+        if (_messages.Count > 4) _messages.RemoveAt(0);
+    }
+
+    public static string Kind(OutcomeKind kind) => kind switch
+    {
+        OutcomeKind.ComputeError => "Rechenfehler",
+        OutcomeKind.WheaError => "WHEA-Fehler",
+        OutcomeKind.ProcessCrash => "Lastprogramm abgestürzt",
+        OutcomeKind.Hang => "Lastprogramm reagiert nicht",
+        OutcomeKind.SystemCrash => "Einfrieren oder Neustart",
+        OutcomeKind.ThermalAbort => "Temperaturgrenze erreicht",
+        OutcomeKind.ToolError => "Fehler eines Hilfsprogramms",
+        _ => kind.ToString(),
+    };
+
+    /// <summary>Der Inhalt des Fensters als Zeilen. Ohne Nebenwirkung, damit er prüfbar ist.</summary>
+    public IReadOnlyList<Span[]> Render()
+    {
+        var inv = CultureInfo.InvariantCulture;
+        lock (_sync)
+        {
+            var now = _now();
+            var lines = new List<Span[]>();
+            lines.AddRange(Ui.TitleLines(title, "läuft seit " + Ui.Clock((now - _started).TotalSeconds)));
+            lines.Add([new("   Abschnitt       ", Tone.Dim), new(_stage, Tone.Strong), new(planned.Length > 0 ? "      Dauer laut Plan " + planned : "", Tone.Dim)]);
+            if (_trial is { } t)
+            {
+                var elapsed = Math.Min((now - _trialStart).TotalSeconds, _totalSeconds);
+                lines.Add([new("   Test            ", Tone.Dim), new(string.Create(inv, $"{t.Id}  "), Tone.Strong), new(_description), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)]);
+                lines.Add([new("   Fortschritt     ", Tone.Dim), new(Ui.Bar(elapsed / Math.Max(1, _totalSeconds), 28), Tone.Heading),
+                    new(string.Create(inv, $"  {Ui.Clock(elapsed)} von {Ui.Clock(_totalSeconds)}")), new("   Rest rund " + Ui.Clock(_totalSeconds - elapsed), Tone.Dim)]);
+            }
+            else
+            {
+                lines.Add([new("   Test            ", Tone.Dim), new("gerade keiner", Tone.Dim)]);
+                var text = lastLogLine();
+                lines.Add([new("   Aktuell         ", Tone.Dim), new(text.Length <= Ui.Width - 21 ? text : text[..(Ui.Width - 24)] + "...")]);
+            }
+            if (_sample?.MaxTemperatureC is { } temp)
+            {
+                var tone = temp >= temperatureLimitC - 3 ? Tone.Bad : temp >= temperatureLimitC - 8 ? Tone.Warn : Tone.Good;
+                lines.Add([new("   Temperatur      ", Tone.Dim), new(Ui.One(temp) + " \u00b0C", tone),
+                    new(string.Create(inv, $"   höchste in diesem Test {Ui.One(_peak ?? temp)}, Grenze {temperatureLimitC:0.#}"), Tone.Dim),
+                    new(_sample.PackageW is { } w ? string.Create(inv, $"      Leistung {w:F0} W") : "", Tone.Dim)]);
+            }
+            else lines.Add([new("   Temperatur      ", Tone.Dim), new("noch kein Messwert", Tone.Dim)]);
+            lines.Add([new("   Letztes Ergebnis", Tone.Dim), new(" " + _last.Text, _last.Tone)]);
+            // Die Zähler gelten seit diesem Programmstart; die Zahl der im Lauf abgeschlossenen Tests kommt aus dem gespeicherten
+            // Stand und stimmt deshalb auch nach dem Fortsetzen.
+            lines.Add([new("   Bisher          ", Tone.Dim),
+                new(_hasState ? string.Create(inv, $"im Lauf {_coTrials + _platformTrials} Tests abgeschlossen; ") : ""), new("seit diesem Start: "),
+                new(string.Create(inv, $"{_passed} bestanden"), _passed > 0 ? Tone.Good : Tone.Dim), new(", "),
+                new(string.Create(inv, $"{_failed} nicht bestanden"), _failed > 0 ? Tone.Warn : Tone.Dim)]);
+            lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
+
+            var vector = _trial?.Vector is { Length: > 0 } v ? v : _platformCo ?? _confirmed;
+            var count = vector?.Length ?? _confirmed?.Length ?? _sample?.CoreEffectiveMHz.Count ?? 0;
+            if (count > 0)
+            {
+                var rows = new List<(string, Func<int, Span>)>();
+                if (_confirmed is { } conf && conf.Length == count)
+                    rows.Add(("CO bestätigt", c => new Span(conf[c].ToString(inv), Tone.Strong)));
+                if (_trial?.Vector is { Length: > 0 } test && test.Length == count)
+                    rows.Add((readOnly ? "CO aktiv" : "CO im Test", c => _confirmed is { } cf && cf.Length == count && cf[c] == test[c] ? new Span("=", Tone.Dim)
+                        : new Span(test[c].ToString(inv), readOnly ? Tone.Strong : Tone.Writes)));
+                if (_status is { } st && st.Length == count)
+                    rows.Add(("Stand", c => st[c] switch
+                    {
+                        CoreStatus.Active => new Span("sucht"),
+                        CoreStatus.Converged => new Span("fertig", Tone.Good),
+                        CoreStatus.FloorReached => new Span("Grenze", Tone.Good),
+                        _ => new Span("hält", Tone.Warn),
+                    }));
+                if (_sample is { } smp)
+                {
+                    rows.Add(("Takt MHz", c => smp.CoreEffectiveMHz.TryGetValue(c, out var mhz) ? new Span(mhz.ToString("F0", inv)) : new Span("-", Tone.Dim)));
+                    rows.Add(("Last %", c => smp.CoreLoadPct.TryGetValue(c, out var load) ? new Span(load.ToString("F0", inv), load >= 50 ? Tone.None : Tone.Dim) : new Span("-", Tone.Dim)));
+                }
+                lines.AddRange(Ui.CoreTable(count, coresPerCcd, [.. rows]));
+                if (_shaper is { } sh)
+                    lines.Add([new(" Phase 2/3", Tone.Heading), new("  Curve Shaper ", Tone.Dim), new(string.Join("  ", sh.Select((x, i) => (i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "B" + i) + " " + x.ToString(inv))), Tone.Strong),
+                        new("    Taktgrenze ", Tone.Dim), new(_boost is { } b ? b.ToString(inv) + " MHz" : "-", Tone.Strong)]);
+                lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
+            }
+            lines.Add([new(" ENTSCHEIDUNGEN UND FEHLER", Tone.Heading), new("   (neueste unten; alles Weitere im Protokoll)", Tone.Dim)]);
+            if (_messages.Count == 0) lines.Add([new("   noch keine", Tone.Dim)]);
+            foreach (var (at, text, tone) in _messages)
+            {
+                var shown = text.Length <= Ui.Width - 14 ? text : text[..(Ui.Width - 17)] + "...";
+                lines.Add([new("   " + at.ToLocalTime().ToString("HH:mm", inv) + "  ", Tone.Dim), new(tone == Tone.Bad ? "\u2588 " : "", Tone.Bad), new(shown, tone)]);
+            }
+            lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
+            lines.Add([new("  "), new("[Strg+C]", Tone.Strong), new(readOnly ? " Test beenden (dieser Test ändert keine Werte)" : " laufenden Test beenden und alle Werte zurückstellen")]);
+            lines.Add([new("  Vollständiges Protokoll: " + ShortPath(logPath), Tone.Dim)]);
+            return lines;
+        }
+    }
+
+    private static string ShortPath(string path)
+    {
+        var parts = path.Split('/', '\\');
+        return parts.Length <= 3 ? path : string.Join(Path.DirectorySeparatorChar, parts[^3..]);
+    }
+
+    /// <summary>Zeichnet höchstens einmal je Sekunde neu, ausser ein Ereignis verlangt es sofort.</summary>
+    public void Redraw(bool force)
+    {
+        IReadOnlyList<Span[]> lines;
+        lock (_sync)
+        {
+            var now = _now();
+            if (!force && (now - _lastDraw).TotalSeconds < 1) return;
+            _lastDraw = now;
+        }
+        lines = Render();
+        if (draw is not null) { draw(lines); return; }
+        lock (_sync)
+        {
+            try
+            {
+                Console.CursorVisible = false;
+                Console.SetCursorPosition(0, 0);
+                var width = Math.Max(20, Math.Min(Ui.Width, Console.WindowWidth - 1));
+                var rows = Math.Max(lines.Count, _drawnRows);
+                for (var i = 0; i < rows; i++)
+                {
+                    var used = 0;
+                    if (i < lines.Count)
+                        foreach (var span in lines[i])
+                        {
+                            var text = span.Text.Length <= width - used ? span.Text : span.Text[..Math.Max(0, width - used)];
+                            ColorConsole.WriteRaw(text, span.Tone);
+                            used += text.Length;
+                        }
+                    ColorConsole.WriteRaw(new string(' ', Math.Max(0, width - used)) + Environment.NewLine, Tone.None);
+                }
+                _drawnRows = lines.Count;
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentOutOfRangeException or PlatformNotSupportedException or System.Security.SecurityException)
+            {
+                // Fenster zu klein oder Konsole nicht steuerbar: Der Lauf geht weiter, das Protokoll bleibt vollständig.
+            }
+        }
+    }
+
+    public void Close()
+    {
+        try { Console.CursorVisible = true; } catch (Exception ex) when (ex is IOException or PlatformNotSupportedException) { /* ohne Folgen */ }
+    }
+}

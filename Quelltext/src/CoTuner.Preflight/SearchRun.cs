@@ -10,6 +10,12 @@ namespace CoTuner.Preflight;
 ///    offenen Kerne gemeinsam Punkt für Punkt, bis für jeden Kern die Grenze gefunden ist;
 ///  - kurzer Lauf an Kern 0 und 8 in 5er-Schritten bis höchstens -20 (Stand 0.10.0, dient der Ablaufprüfung).
 /// </summary>
+/// <summary>Ein Abschnitt des Plans für die Übersicht.</summary>
+public sealed record PlanStep(string Name, string What, string Duration, bool Writes);
+
+/// <summary>Übersicht über einen Plan; Stunden sind Schätzungen ohne Fehlersuche.</summary>
+public sealed record PlanOverview(IReadOnlyList<PlanStep> Steps, double LowHours, double? HighHours);
+
 public sealed record SearchPlan
 {
     private static readonly int[] ShortCores = [0, 8];
@@ -21,6 +27,25 @@ public sealed record SearchPlan
     public int[] StartPerCcd { get; init; } = [];
     public int Floor { get; init; } = -20;
     public int Step { get; init; } = 5;
+    /// <summary>
+    /// Runden bzw. Schritte, über die ein Taktgewinn sichtbar werden muss. Bei 2er-Schritten 2 (4 Punkte), bei 1er-Schritten 3:
+    /// die Strecke ohne Gewinn bleibt damit ähnlich lang.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int GainWindow => Step >= 2 ? 2 : 3;
+    /// <summary>Runden der Phase 1 im Rechenbeispiel "10 Punkte unter den Startwert": Startrunde plus eine je Schritt.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int ExampleRounds => 1 + (int)Math.Ceiling(10.0 / Step);
+    /// <summary>Tests der Phasen 2 und 3 ohne Schlussprüfung: mindestens, im Rechenbeispiel (jeder abgesenkte Bereich 5 Punkte, Taktgrenze 3 Schritte) und höchstens.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public (int Min, int Example, int Max) PlatformTests
+    {
+        get
+        {
+            var regions = Step >= 2 ? 5 - PlatformConfig.IdleRegions : 5;
+            // 2er-Schritte: -1, -3, -5 bestehen, -7 und der Zwischenwert -6 scheitern. 1er-Schritte: 5 bestehen, 1 scheitert.
+            var perRegion = Step >= 2 ? 5 : 6;
+            var toFloor = Step >= 2 ? 26 : 50;
+            return (1 + regions + 1, 1 + regions * perRegion + 3, regions * toFloor + 8);
+        }
+    }
     public double Minutes { get; init; } = 5;
     /// <summary>Nur Abstieg: Dauer der Endprüfung des Gesamtsystems.</summary>
     public double FinalMinutes { get; init; } = 60;
@@ -43,7 +68,8 @@ public sealed record SearchPlan
     public PlatformConfig ToPlatformConfig(int[] phaseOneResult, int firstTrialId = 1) => new()
     {
         FirstTrialId = firstTrialId,
-        StartCo = phaseOneResult, CoReference = 0, ShaperStep = 1, ShaperFloor = PlatformConfig.HardShaperFloor,
+        StartCo = phaseOneResult, CoReference = 0, ShaperStep = Step >= 2 ? 2 : 1, ShaperFirstStep = 1, ShaperFirstRegion = Step >= 2 ? PlatformConfig.IdleRegions : 0,
+        GainWindow = GainWindow, ShaperFloor = PlatformConfig.HardShaperFloor,
         BoostStepMHz = 25, MaxBoostRaiseMHz = PlatformConfig.HardMaxBoostRaiseMHz,
         Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20,
         IdleMinutes = Math.Round(Minutes * 0.2, 2), FinalIdleMinutes = Math.Round(FinalMinutes * 0.25, 2),
@@ -51,7 +77,7 @@ public sealed record SearchPlan
 
     public static SearchPlan ForDescent(int startCcd0, int startCcd1, int floor) => new()
     {
-        Descent = true, Cores = Enumerable.Range(0, 16).ToArray(), StartPerCcd = [startCcd0, startCcd1], Floor = floor, Step = 1,
+        Descent = true, Cores = Enumerable.Range(0, 16).ToArray(), StartPerCcd = [startCcd0, startCcd1], Floor = floor, Step = 2,
         Minutes = 12, FinalMinutes = 60, MinGainMHz = 5, MeasureScatter = true, MappingSeconds = 30, MappingProbeOffset = Math.Max(-10, floor), LoadStyle = LoadStyle.Mixed,
     };
 
@@ -93,7 +119,7 @@ public sealed record SearchPlan
         ? new()
         {
             CoreCount = 16, ReferenceOffset = 0, FloorOffset = Floor, CoarseStep = Step, Mode = SearchMode.Descent,
-            StartOffsetPerCcd = StartPerCcd, SafetyMargin = 0, MinGainMHz = MinGainMHz, TunedCores = Cores.Length == 16 ? [] : Cores,
+            StartOffsetPerCcd = StartPerCcd, SafetyMargin = 0, MinGainMHz = MinGainMHz, GainWindow = GainWindow, TunedCores = Cores.Length == 16 ? [] : Cores,
             BaselineMinutes = Minutes, PerCoreMinutes = Minutes, ComboMinutes = Minutes, FinalValidationMinutes = FinalMinutes,
             MaxTrials = 2000, MaxRuntimeHours = 96, MaxSystemCrashes = 20, MaxFailuresPerCore = 8,
         }
@@ -105,14 +131,51 @@ public sealed record SearchPlan
             MaxTrials = 40, MaxRuntimeHours = 4, MaxSystemCrashes = 3, MaxFailuresPerCore = 2,
         };
 
+    /// <summary>
+    /// Geschätzte Dauer eines Schritts der Zuordnungsprüfung in Sekunden. Das Lastprogramm durchläuft seine Rechenverfahren
+    /// vollständig, auch wenn die verlangte Zeit kürzer ist: Gemessen wurden rund 61 s bei verlangten 30 s. Für andere
+    /// Dauern ist der Wert eine Annahme nach derselben Regel (mindestens drei Verfahren).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public double MappingStepSeconds => Math.Max(MappingSeconds, 3 * Math.Min(MappingSeconds, Math.Clamp(MappingSeconds / 3, 20, 120))) + 1;
+
     public string Describe() => Descent ? DescribeDescent() : DescribeShort();
+
+    /// <summary>
+    /// Der Plan der Abstiegssuche als Übersicht: Abschnitte mit Dauer und ob sie auf die CPU schreiben. Die Zeiten sind
+    /// dieselben Schätzungen wie im ausführlichen Text (10 Punkte in Phase 1, keine Fehlersuche, kein Einfrieren).
+    /// </summary>
+    public PlanOverview Overview()
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var mapping = Cores.Length * 3 * MappingStepSeconds / 60.0;
+        var scatter = MeasureScatter ? ScatterRepeats * LoadChangeProfile.NominalSeconds(LoadChangeProfile.MeasurementStages()) / 60.0 : 0;
+        var phaseOne = ExampleRounds * Minutes + FinalMinutes;
+        static string H(double hours) => hours.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
+        var steps = new List<PlanStep>
+        {
+            new("Vorprüfung", "CO überall 0, WHEA und Sensoren lesbar", "unter 1 min", false),
+            new("Kernzuordnung", string.Create(inv, $"je Kern 3 Lasttests, einmal mit CO {MappingProbeOffset}"), string.Create(inv, $"rund {mapping:0} min"), true),
+        };
+        if (MeasureScatter) steps.Add(new("Messstreuung", string.Create(inv, $"{ScatterRepeats} gleiche Messungen bei CO 0"), string.Create(inv, $"rund {scatter:0} min"), false));
+        steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer{(Step > 1 ? ", bei Fehler 1 zurück" : ", offene Kerne")}"), $"rund {H(phaseOne / 60)} h", true));
+        if (PlatformPhases)
+        {
+            steps.Add(new("Phase 2: Curve Shaper", Step >= 2 ? "Mittel, Hoch, Maximum, solange es nützt" : "je Taktbereich tiefer, solange es nützt", "mit Phase 3:", true));
+            steps.Add(new("Phase 3: Taktgrenze", "je 25 MHz höher, höchstens +200 MHz", $"{H((PlatformTests.Min * Minutes + FinalMinutes) / 60)} bis {H((PlatformTests.Example * Minutes + FinalMinutes) / 60)} h", true));
+            steps.Add(new("Schlussprüfung", string.Create(inv, $"Gesamtergebnis {FinalMinutes:0.#} min unter Last"), "darin enthalten", true));
+        }
+        var prelude = mapping + scatter;
+        var low = prelude + phaseOne + (PlatformPhases ? PlatformTests.Min * Minutes + FinalMinutes : 0);
+        double? high = PlatformPhases ? prelude + phaseOne + PlatformTests.Example * Minutes + FinalMinutes : null;
+        return new PlanOverview(steps, low / 60, high / 60);
+    }
 
     private string DescribeDescent()
     {
         var inv = CultureInfo.InvariantCulture;
         var threshold = MeasureScatter ? "die Messschwelle" : string.Create(inv, $"{MinGainMHz:0.#} MHz");
         var gain = MinGainMHz > 0 || MeasureScatter
-            ? $"Liegt der beste Wert eines Kerns aus den letzten 3 Runden weniger als {threshold}\n     über seinem besten davor, sinkt dieser Kern nicht weiter. Die anderen sinken weiter."
+            ? $"Liegt der beste Wert eines Kerns aus den letzten {GainWindow} Runden weniger als {threshold}\n     über seinem besten davor, sinkt dieser Kern nicht weiter. Die anderen sinken weiter."
             : "Ein Abbruch nach Leistung ist ausgeschaltet.";
         var measureSeconds = ScatterRepeats * LoadChangeProfile.NominalSeconds(LoadChangeProfile.MeasurementStages());
         var scatter = !MeasureScatter ? "" : string.Create(inv, $"""
@@ -125,11 +188,15 @@ public sealed record SearchPlan
         var load = LoadStyle == LoadStyle.Mixed
             ? "erste Hälfte Volllast auf allen Kernen (schwere Last), zweite Hälfte Lastwechsel: Kernpaare unter schwerer Last,\n     dieselben Paare unter leichter Last (ein Thread, skalar, hoher Takt), dann Teillast auf 1, 2, 4 und 8 Kernen, Volllast und Sprünge"
             : "Volllast auf allen Kernen";
+        var shaperWalk = Step >= 2
+            ? "die Taktbereiche Mittel, Hoch und Maximum nacheinander: erst 1 Punkt\n     tiefer. Scheitert das, ist der Bereich fertig. Besteht es, weiter in 2er-Schritten; scheitert ein 2er-Schritt, wird der\n     Wert dazwischen geprüft. Minimum und Niedrig werden nicht abgesenkt: Sie wirken bei niedrigem Takt, den die Messung\n     unter Last nicht erfasst; tiefere Werte dort brächten nur Risiko im Leerlauf."
+            : "Taktbereich für Taktbereich (Minimum, Niedrig, Mittel, Hoch,\n     Maximum) je Runde einen Punkt tiefer, bis zum ersten Fehler.";
+        var between = Step < 2 ? "" : string.Create(inv, $"\n     Liegt zwischen dem Fehlerwert und dem letzten bestandenen Wert noch ein ungeprüfter Wert (bei {Step}er-Schritten: 1 Punkt\n     über dem Fehlerwert), wird er in der nächsten Runde geprüft. Er gilt nur, wenn er selbst besteht.");
         var platform = !PlatformPhases ? "  6." : string.Create(inv, $"""
-              6. Phase 2, Curve Shaper: Eingangstest ({Minutes:0.#} min), dann Taktbereich für Taktbereich (Minimum, Niedrig, Mittel, Hoch,
-                 Maximum) je Runde einen Punkt tiefer, für alle drei Temperaturstufen gleich, höchstens bis -50. Ein Bereich endet beim
-                 ersten Fehler, oder wenn drei Schritte in Folge weniger als {threshold} Gewinn messen (Takt unter schwerer Last
-                 auf 2 Kernen, Mittel aller Kerne); die Schritte ohne Gewinn werden dann zurückgenommen. CO bleibt unverändert.
+              6. Phase 2, Curve Shaper: Eingangstest ({Minutes:0.#} min), dann {shaperWalk}
+                 Für alle drei Temperaturstufen gleich, höchstens bis -50. Ein Bereich endet auch, wenn {GainWindow} Schritte in Folge
+                 weniger als {threshold} Gewinn messen (Takt unter schwerer Last auf 2 Kernen, Mittel aller Kerne); die Schritte ohne
+                 Gewinn werden dann zurückgenommen. CO bleibt unverändert.
                  Ab hier enthält jeder Test am Ende eine Leerlaufphase ({Minutes * 0.2 * 60:0} s, in der Schlussprüfung {FinalMinutes * 0.25:0.#} min): Leerlauf, alle
                  15 s wird ein Kern kurz geweckt. Friert der Rechner in dieser Phase ein, werden nach dem Fortsetzen zuerst die
                  Taktbereiche Minimum und Niedrig um 3 Punkte angehoben (mehr Spannung bei niedrigem Takt) und derselbe Test läuft
@@ -145,20 +212,20 @@ public sealed record SearchPlan
               9.
             """).TrimEnd('\n', '\r');
         var platformTime = !PlatformPhases ? "" : string.Create(inv, $"""
-            Zeitbedarf Phasen 2 und 3: mindestens Eingangstest, je Taktbereich ein Test, ein Taktschritt und die Schlussprüfung,
-            also rund {(7 * Minutes + FinalMinutes) / 60:F1} Stunden. Bringt jeder Bereich 5 Punkte und die Taktgrenze 3 Schritte, sind es rund {(34 * Minutes + FinalMinutes) / 60:F1} Stunden.
-            Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: 258 Tests. Schreibbar in diesen Phasen: Curve Shaper -50 bis 0
+            Zeitbedarf Phasen 2 und 3: mindestens Eingangstest, je abgesenktem Taktbereich ein Test, ein Taktschritt und die Schlussprüfung,
+            also rund {(PlatformTests.Min * Minutes + FinalMinutes) / 60:F1} Stunden. Bringt jeder abgesenkte Bereich 5 Punkte und die Taktgrenze 3 Schritte, sind es rund {(PlatformTests.Example * Minutes + FinalMinutes) / 60:F1} Stunden.
+            Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: {PlatformTests.Max} Tests. Schreibbar in diesen Phasen: Curve Shaper -50 bis 0
             (Minimum und Niedrig bis +15), Taktgrenze 5750 bis 5950 MHz, CO nur zwischen dem Ergebnis der Phase 1 und 0.
 
             """);
-        var prelude = Cores.Length * 3 * (MappingSeconds + 10) / 60.0 + (MeasureScatter ? measureSeconds / 60.0 : 0);
-        var low = prelude + 11 * Minutes + FinalMinutes + (PlatformPhases ? 7 * Minutes + FinalMinutes : 0);
-        var typical = prelude + 11 * Minutes + FinalMinutes + (PlatformPhases ? 34 * Minutes + FinalMinutes : 0);
+        var prelude = Cores.Length * 3 * MappingStepSeconds / 60.0 + (MeasureScatter ? measureSeconds / 60.0 : 0);
+        var low = prelude + ExampleRounds * Minutes + FinalMinutes + (PlatformPhases ? PlatformTests.Min * Minutes + FinalMinutes : 0);
+        var typical = prelude + ExampleRounds * Minutes + FinalMinutes + (PlatformPhases ? PlatformTests.Example * Minutes + FinalMinutes : 0);
         var total = string.Create(inv, $"Gesamter Lauf mit diesen Beispielannahmen (10 Punkte in Phase 1, keine Fehlersuche, kein Einfrieren): Vorlauf rund {prelude:0} min,\ninsgesamt rund {low / 60:F1}{(PlatformPhases ? $" bis {typical / 60:F1}" : "")} Stunden. Der Lauf ist nach einer Unterbrechung fortsetzbar.\n");
         return string.Create(inv, $"""
               1. Vorprüfung: alle 16 Kerne müssen auf CO 0 stehen, WHEA-Protokoll und Sensoren lesbar.
-              2. Prüfung der Kernzuordnung über den effektiven Takt: je Kern 3 Lasttests zu {MappingSeconds} s (CO 0, Kern auf
-                 {MappingProbeOffset}, wieder CO 0), rund {Cores.Length * 3 * (MappingSeconds + 10) / 60.0:F0} Minuten. Ist die Zuordnung nicht bestätigt, beginnt die Suche nicht.
+              2. Prüfung der Kernzuordnung über den effektiven Takt: je Kern 3 Lasttests von rund {MappingStepSeconds:0} s (CO 0, Kern auf
+                 {MappingProbeOffset}, wieder CO 0), rund {Cores.Length * 3 * MappingStepSeconds / 60.0:F0} Minuten. Ist die Zuordnung nicht bestätigt, beginnt die Suche nicht.
             {scatter.TrimEnd('\n', '\r')}
               3. Startwerte: CCD0 (Kerne 0 bis 7) auf {StartPerCcd[0]}, CCD1 (Kerne 8 bis 15) auf {StartPerCcd[1]}. Sie gelten erst als
                  bestätigt, wenn sie die erste Runde bestanden haben.
@@ -166,7 +233,7 @@ public sealed record SearchPlan
                  (technische Grenze dieses Laufs: {Floor}).
                  Je Runde ein Test über {Minutes:0.#} min: {load}.
                  Rechenfehler eines an Kerne gebundenen Lastprozesses: Nur diese Kerne kommen in Frage. Ist es genau einer,
-                 geht er einen Punkt zurück und gilt als gefunden; die anderen sinken weiter.
+                 geht er auf seinen letzten bestandenen Wert zurück; die anderen sinken weiter.{between}
                  Fehler ohne Zuordnung (Einfrieren, Absturz, Hänger, Fehler unter Volllast): Der Auslöser wird durch
                  Halbieren der in dieser Runde abgesenkten Kerne gesucht. Zwischen den Tests stehen nur bestätigte Werte.
                  Leistung: Je Runde wird je Kern der Takt unter schwerer Last in seiner Zweiergruppe gemessen (nur eingeschwungene
@@ -176,8 +243,8 @@ public sealed record SearchPlan
               5. Endprüfung des Gesamtsystems über {FinalMinutes:0.#} min mit den gefundenen Werten. Besteht sie nicht, gehen die
                  betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt.
             {platform} Am Ende stehen alle Kerne wieder auf 0{(PlatformPhases ? ", Curve Shaper und Taktgrenze auf den beim Start gelesenen Werten" : "")}. Das Ergebnis steht im Bericht; ins UEFI überträgst du es selbst.
-            Zeitbedarf Phase 1 nach der Zuordnungsprüfung: je Punkt Absenkung eine Runde von {Minutes:0.#} min, dazu die Endprüfung. Sinkt der
-            beste Kern zum Beispiel 10 Punkte unter den Startwert, sind das rund {(11 * Minutes + FinalMinutes) / 60:F1} Stunden ohne Fehlersuche. Jeder Fehler
+            Zeitbedarf Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min, dazu die Endprüfung. Sinkt der
+            beste Kern zum Beispiel 10 Punkte unter den Startwert, sind das rund {(ExampleRounds * Minutes + FinalMinutes) / 60:F1} Stunden ohne Fehlersuche. Jeder Fehler
             ohne Zuordnung kostet bis zu 4 weitere Tests, ein Einfrieren zusätzlich einen Neustart von Hand.
             Phase 1 enthält keine Leerlaufphase; der Leerlauf wird ab dem Eingangstest der Phase 2 geprüft.
             {platformTime}{total}
@@ -191,7 +258,7 @@ public sealed record SearchPlan
         var tests = 2 + perCore * (Cores.Length + 1);
         return string.Create(CultureInfo.InvariantCulture, $"""
               1. Vorprüfung: alle 16 Kerne müssen auf CO 0 stehen, WHEA-Protokoll und Sensoren lesbar.
-              2. Prüfung der Kernzuordnung über den effektiven Takt: je Kern 3 Lasttests zu {MappingSeconds} s (CO 0, Kern auf
+              2. Prüfung der Kernzuordnung über den effektiven Takt: je Kern 3 Lasttests von rund {MappingStepSeconds:0} s (CO 0, Kern auf
                  {MappingProbeOffset}, wieder CO 0). Ist die Zuordnung nicht bestätigt, beginnt die Suche nicht.
               3. Ausgangstest mit CO 0 unter Volllast, {Minutes:0.#} min.
               4. Suche nur an Kern {Cores[0]} und Kern {Cores[1]}: Stufen {string.Join(", ", steps)}. Je Stufe Einzelkernlast auf dem
@@ -224,9 +291,14 @@ public sealed class WallClock(DateTime startUtc, Func<DateTime>? utcNow = null) 
 /// Wie auch immer der Lauf endet: Zum Schluss wird versucht, alle Kerne auf 0 zu stellen, und geprüft, ob das gelang.
 /// </summary>
 public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad> loadFactory, WheaMonitor whea, ISensorSource sensors,
-    TextWriter output, string version, Func<DateTime>? utcNow = null, IPlatformPort? platform = null)
+    TextWriter output, string version, Func<DateTime>? utcNow = null, IPlatformPort? platform = null, IRunView? view = null)
 {
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
+
+    /// <summary>Nach dem Lauf: ob das Zurückstellen von CO nachgeprüft gelang; null, wenn es nicht versucht oder nicht prüfbar war.</summary>
+    public bool? CoRestored { get; private set; }
+    /// <summary>Ebenso für Taktgrenze und Curve Shaper.</summary>
+    public bool? PlatformRestored { get; private set; }
 
     public string RunFilePath => Path.Combine(directory, "lauf.json");
     public string MappingFilePath => Path.Combine(directory, "zuordnung.json");
@@ -367,10 +439,19 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                     output.WriteLine("Falls der Rechner dabei eingefroren ist, ist das ein Befund: bitte die Ausgabe und den Ordner weitergeben.");
                     return false;
                 }
+                // Fortgesetzt wird nur mit bestätigter Zuordnung. Ein Lauf, dessen Prüfung nicht bestätigt oder abgebrochen
+                // endete, hat nie mit der Suche begonnen und darf es auch über das Fortsetzen nicht.
+                if (mapping.Status != MappingOutcome.Confirmed.ToString())
+                {
+                    output.WriteLine("Die Kernzuordnung dieses Laufs ist NICHT bestätigt" + (string.IsNullOrEmpty(mapping.Reason) ? "." : ": " + mapping.Reason));
+                    output.WriteLine("Er wird nicht fortgesetzt. Bitte einen neuen Suchlauf starten.");
+                    return false;
+                }
             }
             else
             {
                 Save(MappingFilePath, new MappingFile("begonnen", null));
+                view.Safe(v => v.Stage("Vorlauf: Prüfung der Kernzuordnung (schreibt je Kern kurz einen Wert)"));
                 var result = new CoreMappingCheck(smu, loadFactory(), output, cfg.CoreCount).Run(plan.Cores, plan.MappingProbeOffset, plan.MappingSeconds);
                 mapping = new MappingFile(result.Outcome.ToString(), result.Reason);
                 Save(MappingFilePath, mapping);
@@ -387,6 +468,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 scatter = File.Exists(ScatterPath) ? JsonSerializer.Deserialize<ScatterFile>(File.ReadAllText(ScatterPath), Json.Options) : null;
                 if (scatter is null && !File.Exists(CheckpointPath) && offsets.All(v => v == 0))
                 {
+                    view.Safe(v => v.Stage("Vorlauf: Messstreuung bei CO 0 (ohne Schreiben)"));
                     scatter = RunScatter(loadFactory(), plan.ScatterRepeats, cfg.CoreCount, cfg.CoresPerCcd);
                     if (scatter is null)
                     {
@@ -409,12 +491,14 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 }
             }
             output.WriteLine("Die Suche beginnt.");
+            view.Safe(v => v.Stage("Phase 1: Curve Optimizer je Kern"));
 
-            using var log = new JsonlEventLog(new WallClock(file.StartedUtc, _now), EventsPath);
-            var stress = new HardwareStressPort(loadFactory(), output, plan.LoadStyle, cfg.CoreCount, cfg.CoresPerCcd, Path.Combine(directory, "testteil.txt"));
+            using var fileLog = new JsonlEventLog(new WallClock(file.StartedUtc, _now), EventsPath);
+            IEventLog log = view is null ? fileLog : new ViewingEventLog(fileLog, view);
+            var stress = new HardwareStressPort(loadFactory(), output, plan.LoadStyle, cfg.CoreCount, cfg.CoresPerCcd, Path.Combine(directory, "testteil.txt"), view);
             var clock = new WallClock(file.StartedUtc, _now);
             // Ist Phase 1 schon abgeschlossen, liefert der Runner nur ihren gespeicherten Stand zurück.
-            state = new TunerRunner(cfg, smu, stress, new FileCheckpointStore(CheckpointPath), log, clock, stress.InterruptedPart).Run(resume: File.Exists(CheckpointPath));
+            state = new TunerRunner(cfg, smu, stress, view is null ? new FileCheckpointStore(CheckpointPath) : new ViewingCheckpointStore(new FileCheckpointStore(CheckpointPath), view), log, clock, stress.InterruptedPart).Run(resume: File.Exists(CheckpointPath));
             if (plan.PlatformPhases && state.Phase == Phase.Done && state.FinalOffsets is { } phaseOne)
             {
                 output.WriteLine();
@@ -423,8 +507,11 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 platformConfig = plan.ToPlatformConfig(phaseOne, state.NextTrialId);
                 if (plan.MeasureScatter)
                     platformConfig = platformConfig with { MinGainMHz = scatter?.Scatter.MeanGainMHz ?? 0, BoostMinGainMHz = scatter?.Scatter.CcdTopGainMHz ?? 0 };
+                view.Safe(v => v.Stage("Phasen 2 und 3: Curve Shaper und Taktgrenze"));
+                IStateStore<PlatformState> platformStore = new FileStateStore<PlatformState>(PlatformCheckpointPath);
+                if (view is not null) platformStore = new ViewingPlatformStore(platformStore, view);
                 platformState = new PlatformRunner(platformConfig, smu, new AnnouncingPlatformPort(platform!, output), stress,
-                    new FileStateStore<PlatformState>(PlatformCheckpointPath), log, clock, stress.InterruptedPart).Run(resume: File.Exists(PlatformCheckpointPath));
+                    platformStore, log, clock, stress.InterruptedPart).Run(resume: File.Exists(PlatformCheckpointPath));
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -440,6 +527,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 smu.WriteOffsets(zeros);
                 var end = smu.ReadOffsets();
                 restored = end.SequenceEqual(zeros);
+                CoRestored = restored;
                 output.WriteLine();
                 output.WriteLine("CO-Werte am Ende (gelesen):    " + string.Join(",", end));
             }
@@ -458,6 +546,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                     platform!.Write(platformStart);
                     var end = platform.Read();
                     platformRestored = end.SameAs(platformStart);
+                    PlatformRestored = platformRestored;
                     output.WriteLine($"Taktgrenze am Ende (gelesen): {end.BoostLimitMHz} MHz; Curve Shaper je Taktbereich: {string.Join(",", end.Shaper)}");
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)

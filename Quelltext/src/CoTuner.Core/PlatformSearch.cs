@@ -70,6 +70,16 @@ public sealed record PlatformConfig
     public int CoReference { get; init; } = 0;
     /// <summary>Schrittweite im Curve Shaper (Punkte ins Negative).</summary>
     public int ShaperStep { get; init; } = 1;
+    /// <summary>
+    /// Erster Schritt eines Bereichs. Nach Phase 1 steht CO schon an der Grenze; scheitert der kleine erste Schritt, ist der
+    /// Bereich mit einem Test erledigt. Erst danach geht es mit <see cref="ShaperStep"/> weiter.
+    /// </summary>
+    public int ShaperFirstStep { get; init; } = 1;
+    /// <summary>
+    /// Erster Bereich, der abgesenkt wird. Die Bereiche davor (niedriger Takt) bleiben auf ihrem Startwert und werden nur nach
+    /// einem Einfrieren im Leerlauf angehoben: Das Gewinnkriterium misst Takt unter Last und kann dort nichts zeigen.
+    /// </summary>
+    public int ShaperFirstRegion { get; init; }
     /// <summary>Tiefster zulässiger Wert je Bereich. ZenStates-Core begrenzt Curve-Shaper-Werte auf -50 bis +30.</summary>
     public int ShaperFloor { get; init; } = -50;
     public int BoostStepMHz { get; init; } = 25;
@@ -124,6 +134,8 @@ public sealed record PlatformConfig
         if (StartCo.Length == 0) e.Add("StartCo fehlt.");
         if (StartCo.Any(v => v < HardCoFloor || v > CoReference)) e.Add($"StartCo ausserhalb [{HardCoFloor}, {CoReference}].");
         if (ShaperStep is < 1 or > 5) e.Add("ShaperStep ausserhalb 1..5.");
+        if (ShaperFirstStep is < 1 or > 5) e.Add("ShaperFirstStep ausserhalb 1..5.");
+        if (ShaperFirstRegion is < 0 or > 5) e.Add("ShaperFirstRegion ausserhalb 0..5.");
         if (ShaperFloor < HardShaperFloor || ShaperFloor > 0) e.Add($"ShaperFloor ausserhalb [{HardShaperFloor}, 0].");
         if (BoostStepMHz is < 0 or > 100) e.Add("BoostStepMHz ausserhalb 0..100.");
         if (MaxBoostRaiseMHz is < 0 or > HardMaxBoostRaiseMHz) e.Add($"MaxBoostRaiseMHz ausserhalb 0..{HardMaxBoostRaiseMHz}.");
@@ -196,6 +208,8 @@ public sealed class PlatformState
     /// <summary>Leistungswert je bestandenem Schritt des aktuellen Bereichs, beginnend mit dem Wert davor.</summary>
     public List<double> RegionScores { get; set; } = [];
     public List<int> RegionValues { get; set; } = [];
+    /// <summary>Wert des aktuellen Bereichs, der nach einem grösseren Schritt fehlgeschlagen ist; der Wert dazwischen wird noch geprüft.</summary>
+    public int? RegionFailAt { get; set; }
     /// <summary>Phase 3: CO-Vektor mit zurückgenommenen Kernen, der mit dem nächsten Taktschritt geprüft wird.</summary>
     public int[]? CoTrial { get; set; }
     public int[] RelaxUsed { get; set; } = [];
@@ -245,8 +259,9 @@ public static class PlatformGuard
 /// <summary>
 /// Entscheidungslogik der Phasen 2 und 3. Ausgangspunkt ist das Ergebnis der Phase 1 (CO je Kern).
 ///
-/// Phase 2, Curve Shaper: Bereich für Bereich wird der Wert schrittweise abgesenkt, bis ein Test fehlschlägt
-/// oder kein Leistungsgewinn mehr messbar ist. CO je Kern bleibt dabei unverändert. Unter der Annahme, dass
+/// Phase 2, Curve Shaper: Bereich für Bereich (ab <see cref="PlatformConfig.ShaperFirstRegion"/>) wird der Wert abgesenkt,
+/// erst um <see cref="PlatformConfig.ShaperFirstStep"/>, dann in Schritten von <see cref="PlatformConfig.ShaperStep"/>, bis ein Test
+/// fehlschlägt oder kein Leistungsgewinn mehr messbar ist. Scheitert ein Schritt von mehr als einem Punkt, wird der Wert dazwischen geprüft. CO je Kern bleibt dabei unverändert. Unter der Annahme, dass
 /// sich CO und Curve Shaper addieren, deckt das auch den umgekehrten Weg ab: "einen Bereich anheben und dafür
 /// CO tiefer" ist dasselbe wie "alle anderen Bereiche absenken".
 ///
@@ -275,8 +290,16 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
                         continue;
                     }
                     if (s.RegionResult[s.Region] is not null) { NextRegion(s); continue; }
-                    var candidate = s.Shaper[s.Region] - cfg.ShaperStep;
-                    if (candidate < cfg.ShaperFloor)
+                    if (s.Region < cfg.ShaperFirstRegion)
+                    {
+                        CloseRegion(s, "nicht abgesenkt (wirkt bei niedrigem Takt; nur nach Einfrieren im Leerlauf angehoben)");
+                        continue;
+                    }
+                    var current = s.Shaper[s.Region];
+                    var step = s.RegionFailAt is not null || current >= s.ShaperStart[s.Region] ? Math.Min(cfg.ShaperFirstStep, cfg.ShaperStep) : cfg.ShaperStep;
+                    if (s.RegionFailAt is not null) step = 1;
+                    var candidate = Math.Max(current - step, cfg.ShaperFloor);
+                    if (candidate >= current || candidate <= s.RegionFailAt)
                     {
                         CloseRegion(s, "Wertebereich ausgeschöpft");
                         continue;
@@ -403,18 +426,33 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         var region = t.Region!.Value;
         if (!o.IsPass)
         {
-            CloseRegion(s, $"Fehler bei {t.Shaper[region]} ({o.Kind})");
+            var failed = t.Shaper[region];
+            if (s.RegionFailAt is null && s.Shaper[region] - failed > 1)
+            {
+                // Grösserer Schritt gescheitert: Der Wert dazwischen ist noch nie geprüft und wird als Nächstes getestet.
+                s.RegionFailAt = failed;
+                return $"Bereich {region}: Fehler bei {failed}, Zwischenwert {s.Shaper[region] - 1} wird geprüft";
+            }
+            CloseRegion(s, s.RegionFailAt is { } earlier ? $"Fehler bei {earlier} und {failed} ({o.Kind})" : $"Fehler bei {failed} ({o.Kind})");
             return $"Bereich {region} bleibt bei {s.Shaper[region]}";
         }
         s.Shaper = (int[])t.Shaper.Clone();
         Remember(s, o, light);
-        if (Score(o.PerformanceMHz, light) is not { } score) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+        // Nach einem Fehler war dies der Zwischenwert: Der Bereich ist damit fertig, sofern die Gewinnregel ihn nicht zurücknimmt.
+        string Confirmed()
+        {
+            if (s.RegionFailAt is not { } failAt) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+            var value = s.Shaper[region];
+            CloseRegion(s, $"Fehler bei {failAt}, Zwischenwert {value} bestätigt");
+            return $"Bereich {region} auf {value} bestätigt, fertig";
+        }
+        if (Score(o.PerformanceMHz, light) is not { } score) return Confirmed();
         s.RegionScores.Add(score);
         s.RegionValues.Add(s.Shaper[region]);
-        if (cfg.MinGainMHz <= 0 || s.RegionScores.Count <= cfg.GainWindow) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+        if (cfg.MinGainMHz <= 0 || s.RegionScores.Count <= cfg.GainWindow) return Confirmed();
         var split = s.RegionScores.Count - cfg.GainWindow;
         var bestBefore = s.RegionScores.Take(split).Max();
-        if (s.RegionScores.Skip(split).Max() - bestBefore >= cfg.MinGainMHz) return $"Bereich {region} auf {s.Shaper[region]} bestätigt";
+        if (s.RegionScores.Skip(split).Max() - bestBefore >= cfg.MinGainMHz) return Confirmed();
         // Schritte ohne messbaren Gewinn werden zurückgenommen: weniger Spannung ohne Nutzen ist nur Risiko.
         var keep = s.RegionValues[s.RegionScores.Take(split).ToList().IndexOf(bestBefore)];
         s.Shaper[region] = keep;
@@ -483,8 +521,8 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         var lowered = Enumerable.Range(0, s.Shaper.Length).Where(r => s.Shaper[r] < s.ShaperStart[r]).ToArray();
         if (lowered.Length > 0)
         {
-            foreach (var r in lowered) s.Shaper[r] = Math.Min(s.ShaperStart[r], s.Shaper[r] + cfg.ShaperStep);
-            return "Schlussprüfung nicht bestanden: abgesenkte Curve-Shaper-Bereiche um einen Schritt zurück";
+            foreach (var r in lowered) s.Shaper[r] = Math.Min(s.ShaperStart[r], s.Shaper[r] + 1);
+            return "Schlussprüfung nicht bestanden: abgesenkte Curve-Shaper-Bereiche um einen Punkt zurück";
         }
         Halt(s, "Das Ergebnis der Phase 1 besteht die Schlussprüfung nicht. Phase 1 wiederholen.");
         return "Schlussprüfung nicht bestanden, Lauf angehalten";
@@ -507,6 +545,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         s.Region++;
         s.RegionScores.Clear();
         s.RegionValues.Clear();
+        s.RegionFailAt = null;
     }
 
     private void EndBoost(PlatformState s, string reason)

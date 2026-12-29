@@ -1,0 +1,111 @@
+using System.Globalization;
+using System.Text.Json;
+using CoTuner.Core;
+
+namespace CoTuner.Preflight;
+
+/// <summary>
+/// Anzeige eines laufenden Suchlaufs. Der Lauf meldet hier, was gerade geschieht; was daraus am Bildschirm wird,
+/// entscheidet die Oberfläche. Das vollständige Protokoll geht unabhängig davon als Text in die Dateien des Laufs.
+/// Jede Umsetzung muss Fehler der Anzeige selbst abfangen: Die Anzeige darf einen Lauf nie beenden.
+/// </summary>
+public interface IRunView
+{
+    /// <summary>Abschnitt des Laufs, zum Beispiel "Vorlauf: Kernzuordnung" oder "Phase 1: Curve Optimizer".</summary>
+    void Stage(string title);
+    void TestStarted(TrialSpec trial, string description, int totalSeconds);
+    /// <summary>Testteil: Volllast, Lastwechsel oder Leerlauf.</summary>
+    void Part(string part);
+    void Sample(SensorSample sample);
+    void TestFinished(TrialSpec trial, Observation observation);
+    /// <summary>Entscheidung oder Ereignis des Suchverfahrens in einem Satz.</summary>
+    void Message(string text, Tone tone);
+    /// <summary>Stand der CO-Suche nach jedem gespeicherten Schritt.</summary>
+    void CoState(TunerState state);
+    /// <summary>Stand der Phasen 2 und 3 nach jedem gespeicherten Schritt.</summary>
+    void PlatformState(PlatformState state);
+}
+
+/// <summary>Speichert wie der umhüllte Speicher und zeigt der Anzeige danach den gespeicherten Stand.</summary>
+public sealed class ViewingCheckpointStore(ICheckpointStore inner, IRunView view) : ICheckpointStore
+{
+    public TunerState? Load() => inner.Load();
+    public void Save(TunerState state)
+    {
+        inner.Save(state);
+        try { view.CoState(state); } catch (Exception ex) when (ex is not OutOfMemoryException) { /* Anzeige darf den Lauf nie stören */ }
+    }
+}
+
+public sealed class ViewingPlatformStore(IStateStore<PlatformState> inner, IRunView view) : IStateStore<PlatformState>
+{
+    public PlatformState? Load() => inner.Load();
+    public void Save(PlatformState state)
+    {
+        inner.Save(state);
+        try { view.PlatformState(state); } catch (Exception ex) when (ex is not OutOfMemoryException) { /* Anzeige darf den Lauf nie stören */ }
+    }
+}
+
+/// <summary>Ruft die Anzeige so auf, dass ein Fehler darin den Lauf nie beendet.</summary>
+public static class RunViewCalls
+{
+    public static void Safe(this IRunView? view, Action<IRunView> call)
+    {
+        if (view is null) return;
+        try { call(view); } catch (Exception ex) when (ex is not OutOfMemoryException) { /* Anzeige darf den Lauf nie stören */ }
+    }
+}
+
+/// <summary>
+/// Reicht jedes Ereignis unverändert an das Ereignisprotokoll weiter und meldet die Entscheidungen des Suchverfahrens
+/// zusätzlich der Anzeige. Die Texte entstehen aus den Feldern des Ereignisses, nicht aus der Textausgabe.
+/// </summary>
+public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
+{
+    public void Write(string type, object data)
+    {
+        inner.Write(type, data);
+        try
+        {
+            if (Describe(type, data) is { } message) view.Message(message.Text, message.Tone);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { /* Anzeige darf den Lauf nie stören */ }
+    }
+
+    public static (string Text, Tone Tone)? Describe(string type, object data)
+    {
+        JsonElement d;
+        try { d = JsonSerializer.SerializeToElement(data, Json.Options); }
+        catch (NotSupportedException) { return null; }
+        string S(string name) => d.ValueKind == JsonValueKind.Object && d.TryGetProperty(name, out var v) ? Text(v) : "";
+        return type switch
+        {
+            "candidate_failed" => ($"Kern {S("core")}: {S("value")} nicht bestanden, zurück auf {S("fallback")}", Tone.Warn),
+            "core_parked" => ($"Kern {S("core")} ist fertig: {S("reason")}", Tone.Strong),
+            "descent_stopped_no_gain" => ($"Kein Taktgewinn mehr: Kern {S("cores")} sinkt nicht weiter", Tone.Strong),
+            "isolation_started" => ($"Fehler ohne eindeutigen Kern: Auslöser wird gesucht unter Kern {S("suspects")}", Tone.Warn),
+            "final_relaxed" => ($"Schlussprüfung nicht bestanden: Kern {S("cores")} geht einen Punkt zurück", Tone.Warn),
+            "timeout_inconclusive" => ($"Test {S("trial")} ohne klares Ergebnis: {S("action")}", Tone.Warn),
+            "halted" or "platform_halted" => ($"Der Lauf hält an: {S("detail")}", Tone.Bad),
+            "paused" or "platform_paused" => ($"Unterbrochen ohne Stabilitätsergebnis: {S("detail")}", Tone.Warn),
+            "done" => ("Phase 1 abgeschlossen: CO je Kern gefunden", Tone.Good),
+            "idle_relief" => ($"Einfrieren im Leerlauf: untere Taktbereiche des Curve Shaper angehoben ({S("shaper")})", Tone.Warn),
+            "idle_co_relief" => ("Einfrieren im Leerlauf: alle CO-Werte einen Punkt zurück", Tone.Warn),
+            "shaper_region_closed" => ($"Curve Shaper, Taktbereich {S("region")}: fertig bei {S("value")} ({S("reason")})", Tone.Strong),
+            "boost_closed" => ($"Taktgrenze: fertig bei {S("limit")} MHz ({S("reason")})", Tone.Strong),
+            "platform_phase" => ($"Weiter mit Abschnitt {S("phase")}", Tone.None),
+            "platform_trial_finished" when S("decision").Length > 0 => (S("decision"), Tone.None),
+            _ => null,
+        };
+    }
+
+    private static string Text(JsonElement v) => v.ValueKind switch
+    {
+        JsonValueKind.Array => string.Join(", ", v.EnumerateArray().Select(Text)),
+        JsonValueKind.String => v.GetString() ?? "",
+        JsonValueKind.Null or JsonValueKind.Undefined => "",
+        JsonValueKind.Number => v.TryGetInt64(out var i) ? i.ToString(CultureInfo.InvariantCulture) : v.GetDouble().ToString("0.#", CultureInfo.InvariantCulture),
+        _ => v.ToString(),
+    };
+}

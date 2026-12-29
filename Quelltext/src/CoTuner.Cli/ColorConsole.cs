@@ -28,15 +28,21 @@ public sealed class ColorConsole(TextWriter inner) : TextWriter
         Enabled = true;
     }
 
+    /// <summary>
+    /// Die ganze Farbpalette. Jede Farbe hat genau eine Bedeutung: Grün = in Ordnung oder liest nur, Gelb = Achtung oder
+    /// ändert Werte der CPU, Rot = Fehler, Cyan = Überschrift, Weiss = wichtig, Grau = alles Übrige. Normaler Text
+    /// bleibt in der Farbe des Fensters. Alle Farben sind auf dunklem Hintergrund gut lesbar; Blau und Magenta entfallen.
+    /// </summary>
     public static ConsoleColor? ColorOf(Tone tone) => tone switch
     {
         Tone.Good or Tone.ReadOnly => ConsoleColor.Green,
         Tone.Bad => ConsoleColor.Red,
-        Tone.Warn or Tone.Writes => ConsoleColor.Yellow,
-        Tone.Heading => ConsoleColor.Cyan,
-        // Eigene Farben, die keine der Bedeutungen oben tragen (Fehler, bestanden, schreibt auf die CPU).
-        Tone.Setting => ConsoleColor.Magenta,
-        Tone.Installed => ConsoleColor.Blue,
+        Tone.Warn or Tone.Writes or Tone.Setting => ConsoleColor.Yellow,
+        Tone.Heading or Tone.Installed => ConsoleColor.Cyan,
+        Tone.Strong => ConsoleColor.White,
+        // Nebensächliches steht im normalen Grau des Fensters: Dunkelgrau war auf schwarzem Grund zu schwach lesbar.
+        // Die Abstufung entsteht dadurch, dass Wichtiges weiss oder farbig ist.
+        Tone.Dim => ConsoleColor.Gray,
         _ => null,
     };
 
@@ -49,6 +55,16 @@ public sealed class ColorConsole(TextWriter inner) : TextWriter
             Transcript?.Write(text); // dieser Weg läuft an Console.Out vorbei, also auch an der Mitschrift dort
         }
         else Console.Write(text);
+    }
+
+    /// <summary>
+    /// Wie <see cref="Write(string, Tone)"/>, aber ohne Mitschrift: für die Anzeige, die sich laufend selbst überschreibt.
+    /// Ihr Inhalt gehört nicht ins Protokoll; dort steht der vollständige Text des Laufs.
+    /// </summary>
+    public static void WriteRaw(string text, Tone tone)
+    {
+        if (_installed is { } c) c.Emit(text, ColorOf(tone));
+        else Console.Out.Write(text);
     }
 
     /// <summary>Mitschrift des Menüs (siehe <see cref="Transcript"/>); null, solange nichts mitgeschrieben wird.</summary>

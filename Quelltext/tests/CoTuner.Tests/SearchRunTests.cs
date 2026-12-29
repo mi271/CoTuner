@@ -154,7 +154,7 @@ public sealed class SearchRunTests : IDisposable
             {
                 var on = loaded.Contains(k);
                 raw.Add(new("Clock", $"Core #{k + 1}", 5200));
-                raw.Add(new("Clock", $"Core #{k + 1} (Effective)", on ? Math.Min(Boost - 850, 4800 - (ClockFollowsOffset ? 10 * _physical[k] : 0) - 20 * Shaper[1]) : 5));
+                raw.Add(new("Clock", $"Core #{k + 1} (Effective)", on ? Math.Min(Boost - 850, 4800 - (ClockFollowsOffset ? 10 * _physical[k] : 0) - 20 * Shaper[3]) : 5));
                 raw.Add(new("Power", $"Core #{k + 1} (SMU)", on ? 12 : 0.1));
                 raw.Add(new("Voltage", $"Core #{k + 1} VID", on ? 0.45 : 0.33));
                 raw.Add(new("Load", $"CPU Core #{2 * k + 1}", on ? 100 : 1));
@@ -278,11 +278,22 @@ public sealed class SearchRunTests : IDisposable
     public void Ohne_Taktgewinn_ist_die_Zuordnung_nicht_bestaetigt()
     {
         var w = new World { ClockFollowsOffset = false };
-        var (ok, output) = Execute(w, Plan);
+        var dir = Path.Combine(_dir, Guid.NewGuid().ToString("N"));
+        var (ok, output) = Execute(w, Plan, dir);
         Assert.False(ok);
         Assert.Contains("Zuordnung NICHT bestätigt", output);
         Assert.Equal(6, w.Loads.Count);
         AssertScope(w);
+        // Fehler bis 0.21.0: Das Fortsetzen eines solchen Laufs begann die Suche trotzdem. Jetzt: kein Lasttest, kein Schreibzugriff über das Zurückstellen hinaus.
+        var (loads, writes) = (w.Loads.Count, w.Writes.Count(x => x.Offset != 0));
+        var (resumed, text) = Execute(w, null, dir);
+        Assert.False(resumed);
+        Assert.Contains("Die Kernzuordnung dieses Laufs ist NICHT bestätigt", text);
+        Assert.Contains("Er wird nicht fortgesetzt. Bitte einen neuen Suchlauf starten.", text);
+        Assert.DoesNotContain("Die Suche beginnt.", text);
+        Assert.Equal(loads, w.Loads.Count);
+        Assert.Equal(writes, w.Writes.Count(x => x.Offset != 0));
+        Assert.False(File.Exists(Path.Combine(dir, "checkpoint.json")));
     }
 
     [Fact]
@@ -650,7 +661,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("set \"COTUNER_PS=powershell\"", launcher);   // sonst Windows PowerShell 5.1
         Assert.Contains("' menu'", launcher);
         // Erklärung im Menü (Punkt 1, zwei Seiten): jede Seite passt auf eine Bildschirmseite; nennt Programme und die Grenze der Aussage.
-        var program = File.ReadAllText(Path.Combine(root, "src", "CoTuner.Cli", "Program.cs"));
+        var program = File.ReadAllText(Path.Combine(root, "src", "CoTuner.Cli", "Program.cs")) + File.ReadAllText(Path.Combine(root, "src", "CoTuner.Cli", "Program.Menu.cs"));
         Assert.Contains("if (choice == \"1\")", program);
         string Const(string name) => (string)typeof(CoTuner.Cli.ColorConsole).Assembly.GetTypes()
             .SelectMany(t => t.GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static))
@@ -670,8 +681,11 @@ public sealed class SearchRunTests : IDisposable
         Assert.All(home, l => Assert.True(l.TrimEnd('\r').Length <= 96, l));
         // Reihenfolge seit 0.21.0: 1 Erklärung, 2 Suchlauf, 3 Fortsetzen, 4 Stabilitätstest ... 8 Programme prüfen.
         Assert.Contains("Item(\"2\", \"Suchlauf starten", program);
-        Assert.Contains("case \"3\": Confirmed(Root(\"tune\", \"--resume\", \"letzter\")); break;", program);
-        Assert.Contains("case \"8\": Main(Root(\"tools\")); break;", program);
+        Assert.Contains("Main(Root(\"tune\", \"--resume\", \"letzter\", \"--start\", \"ja\", \"--anzeige\", \"tafel\"))", program);
+        Assert.Contains("Main(Root(\"tools\"));", program);
+        // Fortsetzen und Suchlauf beginnen im Menü nie ohne die Eingabe von "ja".
+        Assert.Contains("if (ConfirmStart(\"Suchlauf fortsetzen\")) Main(Root(\"tune\", \"--resume\"", program);
+        Assert.Contains("if (answer == \"ja\") { Main([.. command, \"--start\", \"ja\", \"--anzeige\", \"tafel\"]); break; }", program);
         Assert.Contains("Fortsetzen: Menüpunkt 3.", program);
         Assert.DoesNotContain("Fortsetzen: Menüpunkt 2.", program);
         Assert.Contains("Menüpunkt 3 setzt fort", intro);
@@ -704,7 +718,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal(Tone.Heading, LineTone.Classify(new string('=', 78)));
         Assert.Equal(Tone.None, LineTone.Classify("  CO-Werte:     -20,-20"));
         Assert.Equal(Tone.None, LineTone.Classify("     Temperaturgrenze erreicht oder Strg+C: kein Fehler der Werte; der Lauf wird unterbrochen und ist fortsetzbar."));
-        Assert.Equal(Tone.None, LineTone.Classify("Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: 258 Tests."));
+        Assert.Equal(Tone.None, LineTone.Classify("Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: 86 Tests."));
         Assert.Equal(Tone.Warn, LineTone.Classify("Abbruch ohne Schreibzugriff: Sensoren nicht lesbar"));
         Assert.DoesNotContain('\u001b', text.ToString());
 
@@ -719,24 +733,27 @@ public sealed class SearchRunTests : IDisposable
     [Fact]
     public void Nach_der_CO_Suche_folgen_Curve_Shaper_Taktgrenze_und_Schlusspruefung_und_alles_wird_zurueckgestellt()
     {
-        // Bereich 1 verträgt -2, alle anderen -1; die Taktgrenze verträgt 5775 MHz.
+        // Bereich 3 (Hoch) verträgt -2, Mittel und Maximum -1; Minimum und Niedrig werden nicht abgesenkt. Die Taktgrenze verträgt 5775 MHz.
+        // Mittel: -1 besteht, -3 und der Zwischenwert -2 scheitern. Hoch: -1 besteht, -3 scheitert, der Zwischenwert -2 besteht.
         var w = new World { LoadMs = 150, MsPerSecond = 10 };
-        w.PlatformError = x => x.Shaper[1] <= -3 || x.Shaper.Where((_, i) => i != 1).Any(v => v <= -2) || x.Boost >= 5800;
+        w.PlatformError = x => x.Shaper[3] <= -3 || x.Shaper.Where((_, i) => i != 3).Any(v => v <= -2) || x.Boost >= 5800;
         var (ok, output) = Execute(w, FullPlan);
         Assert.True(ok, output);
         Assert.Contains("Phase 3 (Taktgrenze)", output);
         var co = new FileCheckpointStore(Path.Combine(_dir, "lauf", "checkpoint.json")).Load()!;
         var state = PlatformCheckpoint();
         Assert.Equal(PlatformPhase.Done, state.Phase);
-        Assert.Equal(new[] { -1, -2, -1, -1, -1 }, state.Shaper);
+        Assert.Equal(new[] { 0, 0, -1, -2, -1 }, state.Shaper);
+        Assert.Equal("Fehler bei -3, Zwischenwert -2 bestätigt", state.RegionResult[3]);
+        Assert.StartsWith("nicht abgesenkt", state.RegionResult[0]);
         Assert.Equal(5775, state.BoostLimitMHz);
         Assert.Equal(co.FinalOffsets, state.Co);
         // Die Testnummern schliessen an Phase 1 an; keine Protokolldatei wird doppelt benutzt.
         Assert.True(state.History[0].Trial > co.TrialsRun);
         // Gemessen, nicht geschlossen: Jeder bestandene Test trägt Volllasttakt und Takt bei geringer Last.
         Assert.All(state.History.Where(h => h.Outcome == OutcomeKind.Pass), h => { Assert.NotNull(h.FullLoadMHz); Assert.NotNull(h.LightLoadMHz); });
-        // Bereich 1 senkt in der Nachbildung die Spannung messbar: 20 MHz je Punkt, bis die Taktgrenze begrenzt.
-        var region1 = state.History.Where(h => h is { Kind: PlatformTrialKind.Shaper, Region: 1, Outcome: OutcomeKind.Pass }).ToList();
+        // Bereich 3 senkt in der Nachbildung die Spannung messbar: 20 MHz je Punkt, bis die Taktgrenze begrenzt.
+        var region1 = state.History.Where(h => h is { Kind: PlatformTrialKind.Shaper, Region: 3, Outcome: OutcomeKind.Pass }).ToList();
         Assert.True(region1[^1].FullLoadMHz > region1[0].FullLoadMHz);
         // Schranke und Rückstellung.
         Assert.All(w.PlatformWrites, s => { Assert.InRange(s.BoostLimitMHz, 5750, 5950); Assert.All(s.Shaper, v => Assert.InRange(v, -50, 0)); });
@@ -754,15 +771,15 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("Status:   Schlussprüfung bestanden.", sheet);
         Assert.Contains("A. GEMESSEN", sheet);
         Assert.Contains("B. RESERVE: rechnerischer Vorschlag, als Ganzes NICHT getestet", sheet);
-        Assert.Contains("     Niedrig                   -2              -2          -2", sheet);
+        Assert.Contains("     Hoch                      -2              -2          -2", sheet);
         Assert.Contains("Anhebung gegenüber dem Startwert: +25 MHz   (Startwert 5750 MHz, Ergebnis 5775 MHz)", sheet);
         Assert.Contains("                  -9       -9        0        0        0        0        0        0", sheet); // CCD0 gemessen
         Assert.Contains("                  -7       -7        0        0        0        0        0        0", sheet); // CCD0 mit Reserve
         Assert.Contains(sheet, output);
         // Fehlerübersicht: jeder nicht bestandene Test mit Phase, Einstellungen und Folge.
         Assert.Contains("Fehlerübersicht (jeder Test, der nicht bestanden wurde)", output);
-        Assert.Contains("Phase 2 (Curve Shaper), Taktbereich Niedrig: Rechenfehler im Lasttest", output);
-        Assert.Contains("    Curve Shaper: -1,-3,0,0,0   Taktgrenze: 5750 MHz", output);
+        Assert.Contains("Phase 2 (Curve Shaper), Taktbereich Hoch: Rechenfehler im Lasttest", output);
+        Assert.Contains("    Curve Shaper: 0,0,-1,-3,0   Taktgrenze: 5750 MHz", output);
         Assert.Contains("Phase 3 (Taktgrenze), Taktgrenze 5800 MHz: Rechenfehler im Lasttest", output);
     }
 
@@ -770,8 +787,9 @@ public sealed class SearchRunTests : IDisposable
     public void Einfrieren_in_Phase_2_Fortsetzen_liest_erst_alle_drei_Einstellungen_und_setzt_den_Wert_nie_wieder()
     {
         var w = new World { LoadMs = 150, MsPerSecond = 10 };
-        w.PlatformFreeze = x => x.Shaper[1] <= -2;
-        w.PlatformError = x => x.Shaper.Where((_, i) => i != 1).Any(v => v <= -1) || x.Boost >= 5775;
+        // Hoch: -1 besteht, -3 friert ein; nach dem Fortsetzen wird der Zwischenwert -2 geprüft und besteht.
+        w.PlatformFreeze = x => x.Shaper[3] <= -3;
+        w.PlatformError = x => x.Shaper.Where((_, i) => i != 3).Any(v => v <= -1) || x.Boost >= 5775;
         var (ok, output) = Execute(w, FullPlan);
         Assert.False(ok);
         w.Reboot();
@@ -782,12 +800,12 @@ public sealed class SearchRunTests : IDisposable
         var state = PlatformCheckpoint();
         Assert.Equal(PlatformPhase.Done, state.Phase);
         Assert.Equal(1, state.SystemCrashes);
-        Assert.Equal(new[] { 0, -1, 0, 0, 0 }, state.Shaper);
+        Assert.Equal(new[] { 0, 0, 0, -2, 0 }, state.Shaper);
         Assert.Equal(5750, state.BoostLimitMHz);
-        Assert.DoesNotContain(w.PlatformWrites.Skip(before), s => s.Shaper[1] <= -2);
+        Assert.DoesNotContain(w.PlatformWrites.Skip(before), s => s.Shaper[3] <= -3);
         Assert.Contains("Fortsetzen nach Unterbrechung:", output);
-        Assert.Contains("Phase 2 (Curve Shaper), Taktbereich Niedrig: Einfrieren oder Neustart des Rechners (beim Fortsetzen festgestellt)", output);
-        Assert.Contains("    Curve Shaper: 0,-2,0,0,0   Taktgrenze: 5750 MHz", output);
+        Assert.Contains("Phase 2 (Curve Shaper), Taktbereich Hoch: Einfrieren oder Neustart des Rechners (beim Fortsetzen festgestellt)", output);
+        Assert.Contains("    Curve Shaper: 0,0,0,-3,0   Taktgrenze: 5750 MHz", output);
         Assert.Contains("CoTuner: Werte zum Übertragen ins UEFI", output);
         Assert.Equal(5750, w.Boost);
         Assert.All(w.Shaper, v => Assert.Equal(0, v));
@@ -797,8 +815,8 @@ public sealed class SearchRunTests : IDisposable
     public void Fortsetzen_mit_fremdem_Wert_bricht_ohne_Schreibzugriff_ab()
     {
         var w = new World { LoadMs = 150, MsPerSecond = 10 };
-        w.PlatformFreeze = x => x.Shaper[1] <= -2;
-        w.PlatformError = x => x.Shaper.Where((_, i) => i != 1).Any(v => v <= -1);
+        w.PlatformFreeze = x => x.Shaper[3] <= -3;
+        w.PlatformError = x => x.Shaper.Where((_, i) => i != 3).Any(v => v <= -1);
         var (ok, first) = Execute(w, FullPlan);
         Assert.False(ok);
         // Nicht abgeschlossen: Das Blatt ist deutlich als unvollständig gekennzeichnet und nennt keinen Wertesatz zum Übertragen.
@@ -893,10 +911,45 @@ public sealed class SearchRunTests : IDisposable
     [Fact]
     public void Urteil_der_Zuordnung_verlangt_deutlichen_Taktgewinn_und_ruhige_Kontrollen()
     {
-        Assert.True(CoreMappingCheck.Judge(0, 4708, 4816, 4726).Confirmed);  // Beispielwerte, Kern 0
-        Assert.True(CoreMappingCheck.Judge(8, 4824, 4928, 4807).Confirmed);  // Beispielwerte, Kern 8
-        Assert.False(CoreMappingCheck.Judge(0, 4708, 4726, 4716).Confirmed); // kein Gewinn
-        Assert.False(CoreMappingCheck.Judge(0, 4708, 4816, 4800).Confirmed); // Kontrolle driftet mit
-        Assert.False(CoreMappingCheck.Judge(0, 4708, null, 4726).Confirmed);
+        // Nachgebildeter Verlauf eines Lasttests: zwei Rechenverfahren mit verschieden hohem Takt, davor Anlauf, danach Auslauf.
+        // "ramp" verschiebt den Lastbeginn um Messpunkte mit halber Last; sie zählen nicht, verschieben aber die Zeit.
+        static IReadOnlyList<(int Slot, double MHz)> Series(double high, double low, int ramp = 1, int n = 14)
+        {
+            var at = new DateTime(2000, 1, 10, 0, 0, 0, DateTimeKind.Utc);
+            var samples = new List<SensorSample>();
+            void Add(double mhz, double load)
+            {
+                samples.Add(new SensorSample(at, null, new SortedDictionary<int, double>(), null, new SortedDictionary<int, double>(),
+                    new SortedDictionary<int, double> { [3] = mhz }, new SortedDictionary<int, double> { [3] = load }, new SortedDictionary<int, double>()));
+                at = at.AddSeconds(2);
+            }
+            Add(300, 2);
+            for (var i = 0; i < ramp; i++) Add(high - 2400, 55);
+            for (var i = 0; i < n; i++) Add(high, 100);
+            Add(low - 2000, 60); // Pause zwischen zwei Rechenverfahren
+            for (var i = 0; i < n; i++) Add(low, 100);
+            Add(low - 2300, 52);
+            return CoreMappingCheck.Steady(samples, 3);
+        }
+        var compared = CoreMappingCheck.Compare(Series(5150, 4925), Series(5235, 5015), Series(5147, 4929));
+        Assert.NotNull(compared);
+        Assert.InRange(compared.Value.GainMHz, 84, 90);
+        Assert.InRange(compared.Value.DriftMHz, 3, 4);
+        Assert.Equal(28, compared.Value.Pairs); // nur voll rechnende Messpunkte
+        Assert.True(CoreMappingCheck.Judge(0, compared).Confirmed);
+        // Der Befund, der das Verfahren ausgelöst hat: Eine Kontrolle hat einen Randmesspunkt mehr. Ihr Mittel verschiebt sich
+        // dadurch deutlich, der Vergleich zu gleichen Zeiten bleibt stehen (nur die Punkte am Wechsel weichen ab; der Median fängt sie ab).
+        var shifted = CoreMappingCheck.Compare(Series(5150, 4925, ramp: 2), Series(5235, 5015), Series(5147, 4929));
+        Assert.True(CoreMappingCheck.Judge(1, shifted).Confirmed);
+        Assert.InRange(shifted!.Value.DriftMHz, 0, 10);
+        // Kleiner, aber echter Gewinn (im zweiten Abschnitt nur rund 47 MHz): bestätigt.
+        Assert.True(CoreMappingCheck.Judge(9, CoreMappingCheck.Compare(Series(5372, 5110), Series(5466, 5162), Series(5368, 5120))).Confirmed);
+        // Falsche Zuordnung: abgesenkt wurde ein anderer Kern, der belastete zeigt keinen Gewinn.
+        Assert.False(CoreMappingCheck.Judge(0, CoreMappingCheck.Compare(Series(5150, 4925), Series(5158, 4931), Series(5147, 4929))).Confirmed);
+        // Die Kontrollen laufen auseinander: Der Gewinn ist nicht vom Driften zu trennen.
+        Assert.False(CoreMappingCheck.Judge(0, CoreMappingCheck.Compare(Series(5150, 4925), Series(5235, 5015), Series(5200, 4980))).Confirmed);
+        // Zu wenige Messpunkte unter Last: kein Urteil, also nicht bestätigt.
+        Assert.Null(CoreMappingCheck.Compare(Series(5150, 4925, n: 3), Series(5235, 5015, n: 3), Series(5147, 4929, n: 3)));
+        Assert.False(CoreMappingCheck.Judge(0, null).Confirmed);
     }
 }

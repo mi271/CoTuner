@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.21.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.22.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -52,24 +52,44 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
 
 1. Vorprüfung, nur lesend: CO steht auf allen Kernen auf 0, Ereignisprotokoll lesbar, Sensoren lesbar,
    Temperatur plausibel. Sonst kein Schreibzugriff.
-2. Kernzuordnung: Für jeden Kern wird geprüft, ob eine Absenkung über die SMU tatsächlich diesen Kern trifft
-   (Vergleich des effektiven Takts ohne, mit und wieder ohne Absenkung). Ohne Bestätigung keine Suche.
+2. Kernzuordnung: Für jeden Kern wird geprüft, ob eine Absenkung über die SMU tatsächlich diesen Kern trifft:
+   drei Lasttests auf diesem Kern (ohne, mit und wieder ohne Absenkung). Verglichen wird der effektive Takt
+   Messpunkt für Messpunkt an gleicher Stelle nach Lastbeginn, und nur dort, wo der Kern in allen drei Tests
+   voll rechnete (Last ab 90 %). An- und Auslauf und die Pausen zwischen den Rechenverfahren liefern halbe
+   Taktwerte und haben in einem einfachen Mittel das Ergebnis verfälscht; deshalb zählen sie nicht. Bestätigt
+   ist ein Kern bei mindestens 50 MHz Gewinn (Median) und höchstens 40 MHz Abstand der beiden Kontrollen. Ohne
+   Bestätigung keine Suche, und ein solcher Lauf wird auch nicht fortgesetzt. `zuordnung-pruefen --dir` rechnet
+   die Prüfung aus den Sensordateien eines Laufordners nach, ohne etwas zu starten.
 3. Messstreuung: drei Wiederholungen bei CO 0 bestimmen, wie stark die Taktmessung von Lauf zu Lauf schwankt.
    Daraus entsteht die Schwelle, ab der ein Taktgewinn als echt gilt (mindestens 5 MHz). Ist die Streuung
    grösser als 30 MHz, wird das Kriterium "kein Gewinn mehr" abgeschaltet, statt etwas zu behaupten.
 4. Start mit dem vom Benutzer genannten Wert je CCD. Nach jeder bestandenen Runde sinken alle noch offenen Kerne
-   um einen Punkt.
+   um 2 Punkte (`--step`, 1 bis 5).
 5. Besteht eine Runde nicht, wird der Auslöser gesucht: Ist der Fehler einer Kerngruppe zuzuordnen, geht nur
-   diese zurück; sonst wird die Gruppe halbiert. Der betroffene Kern geht einen Punkt Richtung 0 und gilt als
-   gefunden, die anderen sinken weiter.
-6. Ein Kern gilt auch als gefunden, wenn sein Takt unter Last über drei Runden nicht mehr messbar steigt.
+   diese zurück; sonst wird die Gruppe halbiert. Der betroffene Kern fällt auf seinen letzten bestandenen Wert.
+   Der Wert einen Punkt über dem Fehlerwert ist bei 2er-Schritten noch nie getestet; er wird in der nächsten
+   Runde geprüft und gilt nur, wenn er selbst besteht. Danach ist der Kern gefunden, die anderen sinken weiter.
+6. Ein Kern gilt auch als gefunden, wenn sein Takt unter Last über zwei Runden (4 Punkte; bei 1er-Schritten
+   drei Runden) nicht mehr messbar steigt.
 7. Eine feste Untergrenze gibt es nicht; die Schranke ist der Wertebereich des Curve Optimizer (bis -50).
 
 ### Phase 2: Curve Shaper
 
-Je Taktbereich (fünf Bereiche, ein Wert für alle drei Temperaturstufen) schrittweise tiefer, solange die Tests
-bestehen und der Takt messbar steigt. Friert der Rechner im Leerlauf ein, hebt das Programm die beiden untersten
-Taktbereiche an (bis höchstens +15), danach notfalls alle CO-Werte um einen Punkt.
+Fünf Taktbereiche, je Bereich ein Wert für alle drei Temperaturstufen. Abgesenkt werden nur Mittel, Hoch und
+Maximum: erst 1 Punkt (nach Phase 1 steht CO schon an der Grenze; scheitert der kleine Schritt, kostet der
+Bereich nur einen Test), danach in 2er-Schritten. Scheitert ein 2er-Schritt, wird der Wert dazwischen geprüft.
+Ein Bereich endet ausserdem, wenn zwei Schritte in Folge keinen messbaren Taktgewinn bringen; diese Schritte
+werden zurückgenommen.
+
+Minimum und Niedrig werden nicht abgesenkt. Begründung: Das Gewinnkriterium misst Takt unter Last, und die
+Lasten des Programms laufen deutlich über dem Takt, in dem diese beiden Bereiche wirken. Ein Gewinn wäre dort
+nicht messbar, jeder Schritt würde wieder zurückgenommen, und weniger Spannung bei niedrigem Takt erhöht das
+Risiko im Leerlauf. AMD nennt keine Grenzen der Bereiche; die Annahme stützt sich auf eine veröffentlichte
+Messung an einem Ryzen 9 9950X (siehe Quellen), nach der der Bereich Niedrig oberhalb von rund 4700 MHz nicht
+mehr wirkt. Auf anderer Hardware ist das nicht nachgemessen.
+
+Friert der Rechner im Leerlauf ein, hebt das Programm Minimum und Niedrig an (bis höchstens +15), danach
+notfalls alle CO-Werte um einen Punkt.
 
 ### Phase 3: Taktgrenze
 
@@ -112,6 +132,7 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 - Vor jedem Schreibzugriff wird ein Checkpoint gespeichert (welcher Test, welche Werte). Nach einem Einfrieren
   erkennt das Programm den unterbrochenen Test, wertet ihn als nicht bestanden und setzt fort
   (`tune --resume letzter`, im Menü Punkt 3).
+- Fortgesetzt wird nur ein Lauf mit bestätigter Kernzuordnung.
 - Beim Fortsetzen werden zuerst CO, Taktgrenze und Curve Shaper gelesen. Passen sie weder zum Ausgangszustand
   noch zum letzten bestätigten Stand noch zum unterbrochenen Test, endet das Programm ohne Schreibzugriff.
 - Temperaturgrenze (95 °C) und Strg+C unterbrechen ohne Stabilitätsergebnis: kein Fehler des Kandidaten, der
@@ -148,8 +169,21 @@ Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 un
   Werte, 6 Übertragungsblatt, 7 Probelauf, 8 Programme prüfen.
 - Bei jeder Rückkehr ins Menü wird das Fenster samt Verlauf geleert (`Console.Clear` und die Steuerfolge
   "Verlauf löschen"). Vorher wartet das Programm auf die Eingabetaste und nennt die Datei mit der Mitschrift.
-- Farben tragen Bedeutung (Gelb schreibt oder Hinweis, Grün ändert nichts oder bestanden, Rot Fehler, Cyan
-  Überschrift, Magenta nötige Einstellungen, Blau nötige Software) und sind immer nur Zusatz zum Text.
+- Jeder Menüpunkt hat eine eigene Ansicht auf geleertem Fenster (`Cli/Program.Menu.cs`, Bausteine in
+  `Cli/Ui.cs`, Fenster 102 x 36 Zeichen). Punkt 2 fragt Umfang und Startwerte ab und zeigt den Plan als
+  Übersicht; die Einzelheiten gibt es auf Wunsch.
+- Laufanzeige: Suchlauf, Stabilitätstest und Probelauf melden über die Schnittstelle `IRunView`
+  (`Preflight/RunView.cs`) Abschnitt, Test, Messpunkte und Ergebnisse. `Cli/LiveRunView.cs` zeichnet daraus
+  eine feste Anzeige, die sich an Ort und Stelle aktualisiert. Sie ist nur mit `--anzeige tafel` aktiv (so ruft
+  das Menü auf); der vollständige Text geht dann in die Mitschrift. Ohne die Option läuft der Text wie bisher
+  durch. Fehler der Anzeige werden abgefangen und beeinflussen den Lauf nicht.
+- Ergebnisansicht nach dem Lauf; nach einem vorzeitigen Ende je Kern der zuletzt bestätigte CO-Wert und die
+  Zahl der Fehler.
+- `ui-demo --ansicht ...` zeigt jede Ansicht mit künstlichen, so beschrifteten Werten; es startet, liest und
+  schreibt nichts.
+- Farben tragen Bedeutung (Gelb schreibt, Hinweis oder selbst vorzunehmende Einstellung; Grün ändert nichts
+  oder bestanden; Rot Fehler; Cyan Überschrift oder nötige Software; Weiss hervorgehoben) und sind immer nur
+  Zusatz zum Text. Ansichten färben ausdrücklich; nur durchlaufender Text wird nach Stichwörtern gefärbt.
 - Alle Befehle gibt es auch einzeln: `cotuner.cmd help`.
 
 ## 8. Quellen
@@ -161,6 +195,8 @@ Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 un
 - CoreCycler (github.com/sp00n/CoreCycler): Aufbau der y-cruncher-Konfiguration, Fehlerbilder im Protokoll,
   Hinweis auf wenig Wärme bei alten Binaries. Kein Code übernommen.
 - y-cruncher: numberworld.org/y-cruncher.
+- Curve Shaper, Wirkung der Taktbereiche: skatterbencher.com/amd-curve-shaper (Messung an einem Ryzen 9 9950X;
+  dort auch der Hinweis, dass die Bereiche nicht klar definiert sind).
 
 ## 9. Annahmen und offene Punkte
 
@@ -180,8 +216,10 @@ Auf Hardware nur an einem einzelnen Ryzen 9 9950X3D erprobt und dort nicht volls
   Curve-Shaper-Werte, die Wirkung der Taktgrenze auf das CCD mit V-Cache.
 - Nicht geprüft: ob die Kernnummern im UEFI den Nummern des Programms entsprechen; wie ein echtes
   WHEA-Ereignis oder ein echtes Fehlerprotokoll von y-cruncher aussieht (beides nur nach Beschreibung umgesetzt).
-- Unter Windows nicht geprüft: Farben, Leeren des Verlaufs in Windows Terminal, Fenstervergrösserung, Bau des
-  Programms.
+- Die Auswertung der Kernzuordnung ist an den Sensordateien eines echten Laufs über alle 16 Kerne
+  nachgerechnet; die Suche in 2er-Schritten und das neue Vorgehen beim Curve Shaper sind nur simuliert.
+- Unter Windows nicht geprüft: die feste Laufanzeige (Cursor-Positionierung, Sonderzeichen der Rahmen), Farben,
+  Leeren des Verlaufs in Windows Terminal, Fenstervergrösserung, Bau des Programms.
 
 Für eine spätere Version notiert: Laut CoreCycler-Anleitung zeigen die y-cruncher-Binaries `04-P4P` und
 `19-ZN2 ~ Kagari` auf Ryzen Fehler am schnellsten; die leichte Last verwendet bisher `05-A64 ~ Kasumi`.

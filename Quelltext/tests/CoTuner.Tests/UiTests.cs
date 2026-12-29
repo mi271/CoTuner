@@ -1,0 +1,216 @@
+using CoTuner.Cli;
+using CoTuner.Core;
+using CoTuner.Preflight;
+using Xunit;
+
+namespace CoTuner.Tests;
+
+/// <summary>Ansichten des Menüs und Anzeige des Suchlaufs: Inhalt, Breite und feste Farbvergabe. Alle Werte sind frei gewählt.</summary>
+public class UiTests
+{
+    private static string Text(IEnumerable<Span[]> lines) => string.Join("\n", lines.Select(l => string.Concat(l.Select(s => s.Text))));
+
+    private static void FitsWindow(IEnumerable<Span[]> lines, int rows)
+    {
+        var all = lines.ToList();
+        Assert.True(all.Count <= rows, $"{all.Count} Zeilen passen nicht in {rows}");
+        Assert.All(all, l => Assert.True(string.Concat(l.Select(s => s.Text)).Length <= Ui.Width - 1, string.Concat(l.Select(s => s.Text))));
+    }
+
+    private static SearchPlan Plan(bool platform) => SearchPlan.ForDescent(-18, -15, SmuSingleCoreWriter.HardFloor) with
+    {
+        Minutes = 12, FinalMinutes = 60, Step = 1, MeasureScatter = true, LoadStyle = LoadStyle.Mixed, PlatformPhases = platform,
+    };
+
+    [Fact]
+    public void Planuebersicht_nennt_Eingaben_Abschnitte_Dauer_Schreibzugriffe_und_Risiko_und_passt_ins_Fenster()
+    {
+        var lines = Ui.PlanLines(Plan(true), "runs/tune-x").ToList();
+        FitsWindow(lines, Ui.Rows - 5); // Titel (2), Tastenzeile (2), Eingabe (1)
+        var text = Text(lines);
+        foreach (var expected in new[] { "CCD0  -18", "CCD1  -15", "Kernzuordnung", "Messstreuung", "Phase 1: CO", "Phase 2: Curve Shaper", "Phase 3: Taktgrenze", "Schlussprüfung",
+                     "rund 6,6 bis 12,0 h", "rund 49 min", "WAS GESCHRIEBEN WIRD", "Offene Arbeit vorher speichern.", "Menüpunkt 3", "Strg+C" })
+            Assert.Contains(expected, text);
+        // Dieselben Zeiten wie im ausführlichen Plantext.
+        Assert.Contains("insgesamt rund 6.6 bis 12.0 Stunden", Plan(true).Describe());
+        Assert.Contains("rund 49 Minuten", Plan(true).Describe()); // gemessen: rund 61 s je Schritt, 48 Schritte
+        // Schreibende Abschnitte tragen die Bedeutung "schreibt", lesende "liest nur": fest vergeben, nicht aus dem Text erraten.
+        Assert.Contains(lines, l => l.Any(s => s.Text.Contains("Vorprüfung")) && l.Any(s => s.Tone == Tone.ReadOnly) && !l.Any(s => s.Tone == Tone.Writes));
+        Assert.Contains(lines, l => l.Any(s => s.Text.Contains("Phase 1: CO")) && l.Any(s => s.Tone == Tone.Writes));
+        var coOnly = Text(Ui.PlanLines(Plan(false), "runs/tune-x"));
+        Assert.DoesNotContain("Phase 2", coOnly);
+        Assert.Contains("Curve Shaper und Taktgrenze bleiben unberührt.", coOnly);
+    }
+
+    [Fact]
+    public void Erklaerungsseiten_passen_ins_Fenster_und_faerben_nur_nach_Gliederung()
+    {
+        foreach (var page in Program.ExplanationPages)
+            FitsWindow(Ui.ExplanationLines(page), Ui.Rows - 6);
+        var first = Ui.ExplanationLines(Program.ExplanationPages[0]).ToList();
+        Assert.Contains(first, l => l.Length == 1 && l[0].Tone == Tone.Setting && l[0].Text.Contains("EINSTELLUNGEN"));
+        Assert.Contains(first, l => l.Length == 1 && l[0].Tone == Tone.Installed && l[0].Text.Contains("INSTALLIERT"));
+        // Fehler aus 0.21.0: Die Zeile "Abbruch: ..." wurde wegen ihres ersten Worts teilweise gelb. Jetzt nur das Stichwort als Überschrift.
+        var third = Ui.ExplanationLines(Program.ExplanationPages[2]).ToList();
+        var abort = third.Single(l => l.Any(s => s.Text.Contains("Abbruch:")));
+        Assert.Equal(Tone.Heading, abort[0].Tone);
+        Assert.All(abort.Skip(1), s => Assert.Equal(Tone.None, s.Tone));
+        Assert.Equal(Tone.None, LineTone.Classify("Abbruch:   Strg+C beendet den laufenden Test; alle Werte werden zurückgestellt."));
+        // Die Palette kommt ohne Blau und Magenta aus.
+        foreach (Tone tone in Enum.GetValues<Tone>())
+            Assert.DoesNotContain(ColorConsole.ColorOf(tone), new ConsoleColor?[] { ConsoleColor.Blue, ConsoleColor.Magenta, ConsoleColor.DarkBlue, ConsoleColor.DarkMagenta });
+    }
+
+    [Fact]
+    public void Anzeige_des_Suchlaufs_zeigt_Kopf_Kerntabelle_und_hebt_Fehler_und_Entscheidungen_hervor()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var drawn = 0;
+        var view = new LiveRunView("Suchlauf", 8, 95, "runs/menue-ausgaben/x.txt", "rund 6,3 bis 11,7 h", () => "letzte Zeile", () => clock, _ => drawn++);
+        Assert.Contains("gerade keiner", Text(view.Render()));
+        Assert.Contains("letzte Zeile", Text(view.Render()));
+        int[] confirmed = [.. Enumerable.Repeat(-20, 16)];
+        var state = new TunerState { Validated = confirmed };
+        for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = c == 3 ? CoreStatus.Converged : CoreStatus.Active });
+        view.CoState(state);
+        view.Stage("Phase 1: Curve Optimizer je Kern");
+        int[] vector = [.. confirmed.Select((v, c) => c == 3 ? v : v - 1)];
+        var trial = new TrialSpec { Id = 7, Kind = TrialKind.Combo, Vector = vector, Minutes = 12 };
+        view.TestStarted(trial, "Rundentest aller Kerne mit den neuen Werten", 720);
+        view.Part("Lastwechsel");
+        clock = clock.AddSeconds(180);
+        view.Sample(new SensorSample(clock, 91.5, new SortedDictionary<int, double>(), 180, new SortedDictionary<int, double>(),
+            new SortedDictionary<int, double> { [0] = 5001 }, new SortedDictionary<int, double> { [0] = 100 }, new SortedDictionary<int, double>()));
+        var lines = view.Render();
+        FitsWindow(lines, Ui.Rows - 3);
+        var text = Text(lines);
+        foreach (var expected in new[] { "Phase 1: Curve Optimizer je Kern", "7  Rundentest aller Kerne", "Teil: Lastwechsel", "03:00 min von 12:00 min", "Rest rund 09:00 min",
+                     "91,5 \u00b0C", "Grenze 95", "CCD0", "CCD1", "CO bestätigt", "CO im Test", "fertig", "5001", "[Strg+C]", "x.txt" })
+            Assert.Contains(expected, text);
+        // 91,5 °C liegt weniger als 8 Grad unter der Grenze: Achtung, aber kein Fehler.
+        Assert.Contains(lines, l => l.Any(s => s.Text == "91,5 \u00b0C" && s.Tone == Tone.Warn));
+        // Ein nicht bestandener Test steht rot im Kopf und in der Liste, mit Testteil und Kern.
+        view.TestFinished(trial, new Observation(OutcomeKind.ComputeError, 3) { Part = "Lastwechsel", SuspectCores = [5] });
+        lines = view.Render();
+        Assert.Equal(2, lines.Count(l => l.Any(s => s.Tone == Tone.Bad && s.Text.Contains("Test 7: NICHT BESTANDEN, Rechenfehler im Testteil Lastwechsel, Kern 5"))));
+        Assert.Contains("seit diesem Start: 0 bestanden, 1 nicht bestanden", Text(lines));
+        // Die Zahl der im Lauf abgeschlossenen Tests kommt aus dem gespeicherten Stand, damit sie nach dem Fortsetzen stimmt.
+        state.TrialsRun = 42;
+        view.CoState(state);
+        view.PlatformState(new PlatformState { TrialsRun = 3, Co = confirmed, Shaper = [0, 0, -2, 0, 0], BoostLimitMHz = 5750 });
+        Assert.Contains("im Lauf 45 Tests abgeschlossen; seit diesem Start: 0 bestanden, 1 nicht bestanden", Text(view.Render()));
+        // Zwischen den CCDs steht eine Leerzeile.
+        var rendered = view.Render().ToList();
+        var ccd1 = rendered.FindIndex(l => l.Any(s => s.Text.StartsWith(" CCD1", StringComparison.Ordinal)));
+        Assert.Empty(rendered[ccd1 - 1]);
+        // Nebensächliches ist nicht dunkler als normaler Text (Dunkelgrau war zu schwach lesbar).
+        Assert.Equal(ConsoleColor.Gray, ColorConsole.ColorOf(Tone.Dim));
+        // Eine Unterbrechung wegen der Temperatur ist kein Stabilitätsergebnis und zählt nicht als Fehler.
+        view.TestFinished(trial, new Observation(OutcomeKind.ThermalAbort, 1, Detail: "95 °C erreicht"));
+        Assert.Contains("ohne Stabilitätsergebnis (Temperaturgrenze erreicht)", Text(view.Render()));
+        Assert.Contains("1 nicht bestanden", Text(view.Render()));
+        // Auch voll belegt (Phasen 2 und 3, vier Meldungen) bleibt die Anzeige unter der Fensterhöhe; ältere Meldungen stehen im Protokoll.
+        for (var n = 0; n < 9; n++) view.Message("Meldung " + n, Tone.None);
+        FitsWindow(view.Render(), Ui.Rows - 3);
+        Assert.DoesNotContain("Meldung 4", Text(view.Render()));
+        Assert.Contains("Meldung 8", Text(view.Render()));
+        Assert.Contains("Dauer laut Plan rund 6,3 bis 11,7 h", Text(view.Render()));
+        Assert.True(drawn > 0);
+    }
+
+    [Fact]
+    public void Stabilitaetstest_zeigt_in_der_Anzeige_aktive_Werte_ohne_die_Farbe_fuer_Schreibzugriffe()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Stabilitätstest", 8, 95, "x.txt", "", () => "", () => clock, _ => { }, readOnly: true);
+        view.Stage("Stabilitätstest, Zyklus 1 von 6");
+        view.TestStarted(new TrialSpec { Id = 1, Vector = [.. Enumerable.Repeat(-20, 16)] }, "Testteil Volllast", 360);
+        var lines = view.Render();
+        FitsWindow(lines, Ui.Rows - 1);
+        var text = Text(lines);
+        Assert.Contains("CO aktiv", text);
+        Assert.DoesNotContain("CO im Test", text);
+        Assert.Contains("dieser Test ändert keine Werte", text);
+        Assert.DoesNotContain("im Lauf", text); // ohne gespeicherten Suchstand keine Laufzählung
+        Assert.DoesNotContain(lines, l => l.Any(s => s.Tone == Tone.Writes));
+    }
+
+    [Fact]
+    public void Entscheidungen_des_Suchverfahrens_erreichen_die_Anzeige_und_das_Protokoll_bleibt_vollstaendig()
+    {
+        var inner = new MemoryLog();
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", "", () => "", () => new DateTime(2000, 1, 10, 0, 0, 0, DateTimeKind.Utc), _ => { });
+        var log = new ViewingEventLog(inner, view);
+        log.Write("candidate_failed", new { core = 5, value = -22, basis = "x", detail = "y", fallback = -21 });
+        log.Write("trial_started", new { trial = 1 });
+        log.Write("halted", new { reason = HaltReason.None, detail = "Zurücklesen weicht ab" });
+        Assert.Equal(["candidate_failed", "trial_started", "halted"], inner.Types);
+        var lines = view.Render();
+        Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Warn && s.Text == "Kern 5: -22 nicht bestanden, zurück auf -21"));
+        Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Bad && s.Text == "Der Lauf hält an: Zurücklesen weicht ab"));
+        Assert.Null(ViewingEventLog.Describe("trial_started", new { trial = 1 }));
+        // Ein Fehler in der Anzeige beendet den Lauf nicht und verhindert keinen Protokolleintrag.
+        var broken = new ViewingEventLog(inner, new ThrowingView());
+        broken.Write("halted", new { detail = "x" });
+        Assert.Equal(4, inner.Types.Count);
+        ((IRunView?)new ThrowingView()).Safe(v => v.Stage("x"));
+    }
+
+    [Fact]
+    public void Ergebnisansicht_nennt_Zustand_Werte_und_naechsten_Schritt_und_bei_Abbruch_die_letzten_Protokollzeilen()
+    {
+        int[] co = [.. Enumerable.Repeat(-24, 16)];
+        var result = new TuneResult(DateTime.UtcNow, "x", co, [.. co.Select(v => v + 2)], [-4, -6, -8, -5, -2], 5825);
+        var ok = Ui.ResultLines(true, result, 8, 3, true, true, "runs/tune-x", "x.txt", [], 5750).ToList();
+        FitsWindow(ok, Ui.Rows - 5);
+        var text = Text(ok);
+        foreach (var expected in new[] { "vollständig durchgelaufen", "alle Kerne wieder auf 0, zurückgelesen", "CO Satz A", "CO Satz B", "Minimum -4", "5825 MHz", "Boost Override +75 MHz",
+                     "Fehler während der Suche: 3", "Menüpunkt 6", "Menüpunkt 4", "beweist keine dauerhafte Stabilität" })
+            Assert.Contains(expected, text);
+        var failed = Ui.ResultLines(false, null, 8, 0, null, false, "runs/tune-x", "x.txt", ["Die Suche beginnt nicht: CO ist nicht 0."], null).ToList();
+        text = Text(failed);
+        Assert.Contains("NICHT regulär beendet", text);
+        Assert.Contains("NICHT nachgewiesen auf 0", text);          // nicht geprüft heisst nicht "in Ordnung"
+        Assert.Contains("NICHT nachgewiesen auf Startwerten", text);
+        Assert.Contains("Die Suche beginnt nicht: CO ist nicht 0.", text);
+        Assert.DoesNotContain("Satz A", text);
+        // Nach einem Abbruch mit gespeichertem Stand: zuletzt bestätigte CO-Werte je Kern und welcher Kern Fehler hatte.
+        FailureRecord Fail(int trial, int[]? cores) => new("Phase 1 (CO)", trial, "Rundentest", cores is null ? OutcomeKind.SystemCrash : OutcomeKind.ComputeError, co, null, null, cores, null, "Kern zurück");
+        var aborted = Ui.ResultLines(false, null, 8, 3, true, true, "runs/tune-x", "x.txt", [.. Enumerable.Range(1, 14).Select(i => "Zeile " + i)], null,
+            reached: [.. co.Select((v, c) => c == 5 ? -21 : v)], failureList: [Fail(38, [5]), Fail(40, null), Fail(41, [5])]).ToList();
+        FitsWindow(aborted, Ui.Rows - 5);
+        text = Text(aborted);
+        foreach (var expected in new[] { "STAND DER SUCHE BEI ABBRUCH", "auf der CPU steht jetzt wieder 0", "CO bestätigt", "-21", "Fehler bisher: 3, davon 1 ohne zuordenbaren Kern",
+                     "Letzter Fehler: Test 41, Rechenfehler, Kern 5: Kern zurück", "Zeile 14" })
+            Assert.Contains(expected, text);
+        Assert.DoesNotContain("Zeile 9\n", text + "\n"); // nur die letzten 5 Protokollzeilen, damit alles ins Fenster passt
+        var errorRow = aborted.First(l => l.Any(s => s.Text.StartsWith("Fehler", StringComparison.Ordinal) && s.Text.Trim() == "Fehler"));
+        Assert.Equal(["-", "-", "-", "-", "-", "2", "-", "-"], errorRow.Skip(2).Select(s => s.Text.Trim()));
+        // Die letzten Zeilen des Protokolls bleiben verfügbar, auch wenn nichts am Bildschirm stand.
+        Assert.Equal(["eins zwei", "drei"], Ui.Wrap("eins zwei drei", 9));
+        Assert.Equal(["ein Wort"], Ui.Wrap("ein Wort", 40));
+        var file = new StringWriter();
+        var tail = new TailWriter(file, keep: 2);
+        tail.WriteLine("eins"); tail.Write("zw"); tail.Write("ei" + Environment.NewLine); tail.WriteLine(); tail.WriteLine("drei");
+        Assert.Equal(["zwei", "drei"], tail.Lines);
+        Assert.Equal("eins" + Environment.NewLine + "zwei" + Environment.NewLine + Environment.NewLine + "drei" + Environment.NewLine, file.ToString());
+    }
+
+    private sealed class MemoryLog : IEventLog
+    {
+        public List<string> Types { get; } = [];
+        public void Write(string type, object data) => Types.Add(type);
+    }
+
+    private sealed class ThrowingView : IRunView
+    {
+        public void Stage(string title) => throw new InvalidOperationException();
+        public void TestStarted(TrialSpec trial, string description, int totalSeconds) => throw new InvalidOperationException();
+        public void Part(string part) => throw new InvalidOperationException();
+        public void Sample(SensorSample sample) => throw new InvalidOperationException();
+        public void TestFinished(TrialSpec trial, Observation observation) => throw new InvalidOperationException();
+        public void Message(string text, Tone tone) => throw new InvalidOperationException();
+        public void CoState(TunerState state) => throw new InvalidOperationException();
+        public void PlatformState(PlatformState state) => throw new InvalidOperationException();
+    }
+}

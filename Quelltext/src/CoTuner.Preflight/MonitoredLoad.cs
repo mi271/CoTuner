@@ -18,7 +18,7 @@ public sealed record LoadResult(Observation Observation, StressRunResult Run, Se
 /// </summary>
 public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor whea, ISensorSource sensors, double temperatureLimitC,
     string directory, TextWriter output, int coreCount = 16, int memoryMiBPerThread = 512, Func<DateTime>? utcNow = null,
-    TimeSpan? sensorInterval = null, int liveEverySamples = 15, Func<string?>? externalAbort = null, int coresPerCcd = 8, Action<TimeSpan>? pause = null, int millisecondsPerProfileSecond = 1000)
+    TimeSpan? sensorInterval = null, int liveEverySamples = 15, Func<string?>? externalAbort = null, int coresPerCcd = 8, Action<TimeSpan>? pause = null, int millisecondsPerProfileSecond = 1000, IRunView? view = null)
 {
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
     private readonly TimeSpan _interval = sensorInterval ?? TimeSpan.FromSeconds(2);
@@ -165,6 +165,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
         var recorder = new SensorRecorder(sensors, temperatureLimitC, _interval, csv, _now, (n, sample) =>
         {
             lock (samples) samples.Add(sample);
+            view.Safe(v => v.Sample(sample));
             if (liveEverySamples > 0 && n % liveEverySamples == 0)
                 output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"    {(sample.TimeUtc - stepStart).TotalSeconds,4:F0} s  {SensorView.Line(sample)}"));
         });
@@ -214,7 +215,7 @@ public enum LoadStyle
 /// Vor jedem Teil wird sein Name bis auf den Datenträger geschrieben, damit nach einem Einfrieren feststeht, in welchem
 /// Teil der Rechner stehen blieb.
 /// </summary>
-public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, LoadStyle style = LoadStyle.Steady, int coreCount = 16, int coresPerCcd = 8, string? markerPath = null) : IStressPort
+public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, LoadStyle style = LoadStyle.Steady, int coreCount = 16, int coresPerCcd = 8, string? markerPath = null, IRunView? view = null) : IStressPort
 {
     public const string PartSteady = "Volllast", PartChange = "Lastwechsel", PartIdle = "Leerlauf";
 
@@ -263,6 +264,15 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
                          (style == LoadStyle.Mixed ? $", danach {seconds - steady} s Lastwechsel mit schwerer und leichter Last" : "") +
                          (idle > 0 ? $", danach {idle} s Leerlauf mit kurzem Aufwecken" : ""));
         output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
+        view.Safe(v => { v.TestStarted(trial, Describe(trial), total); v.Part(PartSteady); });
+        var finished = RunParts(trial, single, total, idle, seconds, steady);
+        view.Safe(v => v.TestFinished(trial, finished));
+        return finished;
+    }
+
+    private Observation RunParts(TrialSpec trial, int? single, int total, int idle, int seconds, int steady)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
         Mark(trial.Id, PartSteady);
         var firstRun = load.Run(trial.Id, single, steady);
         var first = Tag(firstRun.Observation, PartSteady);
@@ -279,6 +289,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
             : LoadChangeProfile.StagesForAllCores(seconds - steady, coreCount, coresPerCcd, rotate: trial.Id);
         output.WriteLine($"  Lastwechsel:  {stages.Count} Stufenfolgen, {(single is { } k ? $"Kern {k} im Mittelpunkt" : "alle Kerne")}; erste Folge: Kerne unter Last {stages[0].Levels()}");
         Mark(trial.Id, PartChange);
+        view.Safe(v => v.Part(PartChange));
         var secondRun = load.RunStages(trial.Id, stages, firstAttempt: 2);
         var second = Tag(secondRun.Observation, PartChange);
         if (second.IsPass && single is null)
@@ -302,6 +313,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         var idleStages = LoadChangeProfile.IdleStages(idle, coreCount, firstCore: trial.Id % coreCount);
         output.WriteLine($"  Leerlauf:     {idle} s, alle {LoadChangeProfile.NominalSeconds(idleStages) / idleStages.Count} s ein kurzes Aufwecken auf einem Kern (reihum)");
         Mark(trial.Id, PartIdle);
+        view.Safe(v => v.Part(PartIdle));
         var third = Tag(load.RunStages(trial.Id, idleStages, firstAttempt: 2 + stages.Sum(s => s.Layers.Count), suffix: "-leerlauf").Observation, PartIdle);
         return third.IsPass
             ? result with { ElapsedMinutes = result.ElapsedMinutes + third.ElapsedMinutes }
