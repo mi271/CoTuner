@@ -451,7 +451,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             else
             {
                 Save(MappingFilePath, new MappingFile("begonnen", null));
-                view.Safe(v => v.Stage("Vorlauf: Prüfung der Kernzuordnung (schreibt je Kern kurz einen Wert)"));
+                view.Safe(v => v.Stage("Vorlauf: Kernzuordnung (setzt je Kern kurz CO)"));
                 var result = new CoreMappingCheck(smu, loadFactory(), output, cfg.CoreCount).Run(plan.Cores, plan.MappingProbeOffset, plan.MappingSeconds);
                 mapping = new MappingFile(result.Outcome.ToString(), result.Reason);
                 Save(MappingFilePath, mapping);

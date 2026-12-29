@@ -68,7 +68,7 @@ public static class Ui
     public static void Pair(string label, string value, Tone tone = Tone.None) =>
         Line(new Span("   " + label.PadRight(LabelWidth), Tone.Dim), new Span(value, tone));
 
-    /// <summary>Unterer Rand mit den möglichen Eingaben, zum Beispiel ("ja", "starten"), ("z", "zurück").</summary>
+    /// <summary>Unterer Rand mit den möglichen Eingaben, zum Beispiel ("ja", "starten"), ("Esc", "zurück").</summary>
     public static void Keys(params (string Key, string What)[] keys)
     {
         Line(new Span(" " + Rule(), Tone.Dim));
@@ -225,12 +225,12 @@ public static class Ui
         yield return [];
         yield return [new(" ZUSTAND DER CPU JETZT", Tone.Heading)];
         yield return coRestored == true
-            ? [new("   CO:                    "), new("alle Kerne wieder auf 0, zurückgelesen", Tone.Good)]
+            ? [new("   CO:                    "), new("alle Kerne stehen wieder auf 0 (geprüft)", Tone.Good)]
             : [new("   CO:                    "), new("NICHT nachgewiesen auf 0. Abhilfe: PC ausschalten und neu starten.", Tone.Bad)];
         if (platformRestored is { } p)
         {
             yield return p
-                ? [new("   Curve Shaper, Takt:    "), new("wieder auf den Werten vom Start, zurückgelesen", Tone.Good)]
+                ? [new("   Curve Shaper, Takt:    "), new("wieder auf den Werten vom Start (geprüft)", Tone.Good)]
                 : [new("   Curve Shaper, Takt:    "), new("NICHT nachgewiesen auf Startwerten.", Tone.Bad)];
             if (!p) yield return [new("                          "), new("Keinen Lasttest starten; PC ausschalten und wieder einschalten.", Tone.Bad)];
         }

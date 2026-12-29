@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.22.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.22.1 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -146,8 +146,8 @@ public static partial class Program
                        (Standard 5 Messpunkte im Abstand von 2 s). Mit "--raw ja" zusätzlich alle Rohwerte
                        der Bibliothek. Nur lesend. Erfordert PawnIO und eine Administrator-Sitzung.
               write-test [--root <hauptordner>] [--core <n>] [--start ja]
-                       Schreibtest an EINEM Kern (Standard Kern 0): von CO 0 auf -1, zurücklesen, wieder
-                       auf 0, zurücklesen. Ohne Last. Einziger Befehl, der einen CO-Wert schreibt, und nur
+                       Schreibtest an EINEM Kern (Standard Kern 0): von CO 0 auf -1, Wert prüfen, wieder
+                       auf 0, Wert prüfen. Ohne Last. Einziger Befehl, der einen CO-Wert schreibt, und nur
                        die Werte 0 und -1. Läuft nur, wenn alle Kerne auf 0 stehen. Ohne "--start ja" wird
                        nur der Plan angezeigt.
               zen-read [--start ja]
@@ -476,12 +476,12 @@ public static partial class Program
         if (which != "takt")
         {
             Console.WriteLine("  Schritt shaper: lesen; Curve Shaper, Taktbereich Mittel, niedrige Temperatur von 0 auf -1 setzen (Befehl 0xA6);");
-            Console.WriteLine("                  zurücklesen; wieder auf 0 setzen; zurücklesen.");
+            Console.WriteLine("                  erneut lesen; wieder auf 0 setzen; erneut lesen.");
         }
         if (which != "shaper")
         {
-            Console.WriteLine("  Schritt takt:   lesen; Taktgrenze von 5750 auf 5775 MHz setzen (Befehl 0x70); zurücklesen;");
-            Console.WriteLine("                  wieder auf 5750 MHz setzen; zurücklesen. Läuft nur, wenn der Curve Shaper überall auf 0 steht.");
+            Console.WriteLine("  Schritt takt:   lesen; Taktgrenze von 5750 auf 5775 MHz setzen (Befehl 0x70); erneut lesen;");
+            Console.WriteLine("                  wieder auf 5750 MHz setzen; erneut lesen. Läuft nur, wenn der Curve Shaper überall auf 0 steht.");
         }
         Console.WriteLine("Geschrieben wird nur, wenn vorher die Taktgrenze auf 5750 MHz und der Curve Shaper überall auf 0 steht.");
         Console.WriteLine("Andere Werte als die genannten lehnt das Programm ab. Kein Lasttest, keine Sensorabfrage.");
@@ -606,9 +606,9 @@ public static partial class Program
         Console.WriteLine("Plan:");
         Console.WriteLine("  1. Version und CO-Werte lesen. Nur wenn alle 16 Kerne auf 0 stehen, geht es weiter.");
         Console.WriteLine($"  2. Kern {core} auf -1 setzen (ryzen-smu-cli --offset {core}:-1).");
-        Console.WriteLine($"  3. Zurücklesen: genau Kern {core} muss auf -1 stehen, alle anderen auf 0.");
+        Console.WriteLine($"  3. Erneut lesen: genau Kern {core} muss auf -1 stehen, alle anderen auf 0.");
         Console.WriteLine($"  4. Kern {core} auf 0 zurückstellen (ryzen-smu-cli --offset {core}:0).");
-        Console.WriteLine("  5. Zurücklesen: alle Kerne müssen wieder auf 0 stehen.");
+        Console.WriteLine("  5. Erneut lesen: alle Kerne müssen wieder auf 0 stehen.");
         Console.WriteLine("Kein Lasttest, keine Sensorabfrage.");
         Console.WriteLine("Falls der PC dabei hängt: ausschalten und neu starten; mit UEFI-Standard ist danach wieder CO 0 aktiv.");
         if (opt.GetValueOrDefault("start") != "ja")
@@ -964,7 +964,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.22.0";
+    public const string Version = "0.22.1";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1283,7 +1283,7 @@ public static partial class Program
                    Taktgrenze. y-cruncher erzeugt die Last und meldet Rechenfehler. LibreHardwareMonitor
                    liest Temperatur, Takt und Leistung. PawnIO ist der Treiber dafür. Windows liefert das
                    WHEA-Fehlerprotokoll.
-        Schutz:    Jeder gesetzte Wert wird zurückgelesen. Ab 95 °C wird unterbrochen. Friert der Rechner
+        Schutz:    Jeder gesetzte Wert wird danach geprüft. Ab 95 °C wird unterbrochen. Friert der Rechner
                    ein: aus- und einschalten; Menüpunkt 3 setzt fort, der Test gilt als nicht bestanden.
         Ergebnis:  Im UEFI ändert das Programm nichts, am Ende stellt es alle Werte zurück. Du erhältst ein
                    Blatt mit den Werten und trägst sie selbst ein.

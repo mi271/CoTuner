@@ -746,7 +746,7 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
         if (ok) return true;
         state.InFlight = null;
         state.Phase = PlatformPhase.Halted;
-        state.HaltDetail = $"Zurückgelesene Werte weichen ab ({purpose}).";
+        state.HaltDetail = $"Die nach dem Setzen gelesenen Werte weichen ab ({purpose}).";
         log.Write("platform_halted", new { detail = state.HaltDetail });
         store.Save(state);
         return false;

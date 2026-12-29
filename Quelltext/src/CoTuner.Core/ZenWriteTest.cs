@@ -109,9 +109,9 @@ public sealed class ZenWriteTest(IZenTestPort port, Action<string> emit)
     private ZenWriteStepResult Finish(ZenWriteStep step, bool written, bool applied, bool restored)
     {
         var summary = !restored ? "ZURÜCKSTELLEN NICHT BESTÄTIGT. Siehe Hinweise unten."
-            : written && applied ? "bestanden: gesetzt, zurückgelesen, zurückgestellt"
+            : written && applied ? "bestanden: gesetzt, geprüft, zurückgestellt"
             : !written ? "Schreibbefehl vom Treiber oder der CPU abgelehnt; Ausgangszustand bestätigt"
-            : "Schreibbefehl angenommen, Wert aber nicht wie erwartet zurückgelesen; Ausgangszustand bestätigt";
+            : "Schreibbefehl angenommen, danach aber ein anderer Wert gelesen; Ausgangszustand bestätigt";
         emit("Ergebnis: " + summary);
         return new ZenWriteStepResult(step, true, written, applied, restored, summary);
     }

@@ -123,11 +123,14 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             var now = _now();
             var lines = new List<Span[]>();
             lines.AddRange(Ui.TitleLines(title, "läuft seit " + Ui.Clock((now - _started).TotalSeconds)));
-            lines.Add([new("   Abschnitt       ", Tone.Dim), new(_stage, Tone.Strong), new(planned.Length > 0 ? "      Dauer laut Plan " + planned : "", Tone.Dim)]);
+            // Die Dauer steht rechts und bleibt immer ganz sichtbar; ist die Zeile zu lang, wird der Abschnittstext gekürzt.
+            var plannedText = planned.Length > 0 ? "   laut Plan " + planned : "";
+            var stageRoom = Math.Max(10, Ui.Width - 1 - 19 - plannedText.Length);
+            lines.Add([new("   Abschnitt       ", Tone.Dim), new(_stage.Length <= stageRoom ? _stage : _stage[..(stageRoom - 3)] + "...", Tone.Strong), new(plannedText, Tone.Dim)]);
             if (_trial is { } t)
             {
                 var elapsed = Math.Min((now - _trialStart).TotalSeconds, _totalSeconds);
-                lines.Add([new("   Test            ", Tone.Dim), new(string.Create(inv, $"{t.Id}  "), Tone.Strong), new(_description), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)]);
+                lines.Add(Fit([new("   Test            ", Tone.Dim), new(string.Create(inv, $"{t.Id}  "), Tone.Strong), new(_description), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 2));
                 lines.Add([new("   Fortschritt     ", Tone.Dim), new(Ui.Bar(elapsed / Math.Max(1, _totalSeconds), 28), Tone.Heading),
                     new(string.Create(inv, $"  {Ui.Clock(elapsed)} von {Ui.Clock(_totalSeconds)}")), new("   Rest rund " + Ui.Clock(_totalSeconds - elapsed), Tone.Dim)]);
             }
@@ -145,11 +148,11 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                     new(_sample.PackageW is { } w ? string.Create(inv, $"      Leistung {w:F0} W") : "", Tone.Dim)]);
             }
             else lines.Add([new("   Temperatur      ", Tone.Dim), new("noch kein Messwert", Tone.Dim)]);
-            lines.Add([new("   Letztes Ergebnis", Tone.Dim), new(" " + _last.Text, _last.Tone)]);
+            lines.Add(Fit([new("   Letztes Ergebnis", Tone.Dim), new(" " + _last.Text, _last.Tone)], 1));
             // Die Zähler gelten seit diesem Programmstart; die Zahl der im Lauf abgeschlossenen Tests kommt aus dem gespeicherten
             // Stand und stimmt deshalb auch nach dem Fortsetzen.
             lines.Add([new("   Bisher          ", Tone.Dim),
-                new(_hasState ? string.Create(inv, $"im Lauf {_coTrials + _platformTrials} Tests abgeschlossen; ") : ""), new("seit diesem Start: "),
+                new(_hasState ? string.Create(inv, $"im Lauf {_coTrials + _platformTrials} Tests fertig; ") : ""), new("seit diesem Start: "),
                 new(string.Create(inv, $"{_passed} bestanden"), _passed > 0 ? Tone.Good : Tone.Dim), new(", "),
                 new(string.Create(inv, $"{_failed} nicht bestanden"), _failed > 0 ? Tone.Warn : Tone.Dim)]);
             lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
@@ -195,6 +198,21 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             lines.Add([new("  Vollständiges Protokoll: " + ShortPath(logPath), Tone.Dim)]);
             return lines;
         }
+    }
+
+    /// <summary>
+    /// Kürzt genau einen Teil einer Zeile (den frei formulierten Text) so, dass die ganze Zeile ins Fenster passt. Was rechts
+    /// davon steht, bleibt vollständig sichtbar.
+    /// </summary>
+    public static Span[] Fit(Span[] line, int flexible)
+    {
+        var over = line.Sum(s => s.Text.Length) - (Ui.Width - 1);
+        if (over <= 0) return line;
+        var text = line[flexible].Text;
+        var keep = Math.Max(0, text.Length - over - 3);
+        var result = (Span[])line.Clone();
+        result[flexible] = line[flexible] with { Text = text[..keep] + "..." };
+        return result;
     }
 
     private static string ShortPath(string path)

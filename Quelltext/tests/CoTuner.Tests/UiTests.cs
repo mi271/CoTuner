@@ -98,7 +98,7 @@ public class UiTests
         state.TrialsRun = 42;
         view.CoState(state);
         view.PlatformState(new PlatformState { TrialsRun = 3, Co = confirmed, Shaper = [0, 0, -2, 0, 0], BoostLimitMHz = 5750 });
-        Assert.Contains("im Lauf 45 Tests abgeschlossen; seit diesem Start: 0 bestanden, 1 nicht bestanden", Text(view.Render()));
+        Assert.Contains("im Lauf 45 Tests fertig; seit diesem Start: 0 bestanden, 1 nicht bestanden", Text(view.Render()));
         // Zwischen den CCDs steht eine Leerzeile.
         var rendered = view.Render().ToList();
         var ccd1 = rendered.FindIndex(l => l.Any(s => s.Text.StartsWith(" CCD1", StringComparison.Ordinal)));
@@ -114,7 +114,19 @@ public class UiTests
         FitsWindow(view.Render(), Ui.Rows - 3);
         Assert.DoesNotContain("Meldung 4", Text(view.Render()));
         Assert.Contains("Meldung 8", Text(view.Render()));
-        Assert.Contains("Dauer laut Plan rund 6,3 bis 11,7 h", Text(view.Render()));
+        Assert.Contains("laut Plan rund 6,3 bis 11,7 h", Text(view.Render()));
+        // Fehler aus 0.22.0: Bei langem Abschnittstext wurde die Dauer rechts abgeschnitten. Lange Texte werden jetzt selbst
+        // gekürzt; was rechts davon steht (Dauer, Testteil), bleibt ganz sichtbar, und keine Zeile ist breiter als das Fenster.
+        view.Stage("Vorlauf: ein sehr langer Abschnittstext, der allein schon fast die ganze Zeile füllen würde, und noch etwas mehr");
+        view.TestStarted(trial, "Zuordnung, Phase B für Kern 10: Last auf Kern 10, 30 s, SMU-Kern 10 auf -10, und noch eine längere Ergänzung dazu", 61);
+        view.Part("Lastwechsel");
+        view.TestFinished(trial, new Observation(OutcomeKind.ComputeError, 1, Detail: new string('x', 150)));
+        view.TestStarted(trial, "Zuordnung, Phase B für Kern 10: Last auf Kern 10, 30 s, SMU-Kern 10 auf -10, und noch eine längere Ergänzung dazu", 61);
+        view.Part("Lastwechsel");
+        var wide = view.Render();
+        Assert.All(wide, l => Assert.True(l.Sum(s => s.Text.Length) <= Ui.Width - 1, string.Concat(l.Select(s => s.Text))));
+        Assert.Contains("...   laut Plan rund 6,3 bis 11,7 h", Text(wide));
+        Assert.Contains("...   Teil: Lastwechsel", Text(wide));
         Assert.True(drawn > 0);
     }
 
@@ -143,11 +155,11 @@ public class UiTests
         var log = new ViewingEventLog(inner, view);
         log.Write("candidate_failed", new { core = 5, value = -22, basis = "x", detail = "y", fallback = -21 });
         log.Write("trial_started", new { trial = 1 });
-        log.Write("halted", new { reason = HaltReason.None, detail = "Zurücklesen weicht ab" });
+        log.Write("halted", new { reason = HaltReason.None, detail = "gelesene Werte weichen ab" });
         Assert.Equal(["candidate_failed", "trial_started", "halted"], inner.Types);
         var lines = view.Render();
         Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Warn && s.Text == "Kern 5: -22 nicht bestanden, zurück auf -21"));
-        Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Bad && s.Text == "Der Lauf hält an: Zurücklesen weicht ab"));
+        Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Bad && s.Text == "Der Lauf hält an: gelesene Werte weichen ab"));
         Assert.Null(ViewingEventLog.Describe("trial_started", new { trial = 1 }));
         // Ein Fehler in der Anzeige beendet den Lauf nicht und verhindert keinen Protokolleintrag.
         var broken = new ViewingEventLog(inner, new ThrowingView());
@@ -164,7 +176,7 @@ public class UiTests
         var ok = Ui.ResultLines(true, result, 8, 3, true, true, "runs/tune-x", "x.txt", [], 5750).ToList();
         FitsWindow(ok, Ui.Rows - 5);
         var text = Text(ok);
-        foreach (var expected in new[] { "vollständig durchgelaufen", "alle Kerne wieder auf 0, zurückgelesen", "CO Satz A", "CO Satz B", "Minimum -4", "5825 MHz", "Boost Override +75 MHz",
+        foreach (var expected in new[] { "vollständig durchgelaufen", "alle Kerne stehen wieder auf 0 (geprüft)", "CO Satz A", "CO Satz B", "Minimum -4", "5825 MHz", "Boost Override +75 MHz",
                      "Fehler während der Suche: 3", "Menüpunkt 6", "Menüpunkt 4", "beweist keine dauerhafte Stabilität" })
             Assert.Contains(expected, text);
         var failed = Ui.ResultLines(false, null, 8, 0, null, false, "runs/tune-x", "x.txt", ["Die Suche beginnt nicht: CO ist nicht 0."], null).ToList();

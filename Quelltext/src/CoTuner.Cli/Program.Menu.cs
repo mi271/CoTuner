@@ -124,14 +124,41 @@ public static partial class Program
         if (hint.Length > 0) ColorConsole.Write(" " + hint, Tone.Dim);
         ColorConsole.Write(": ", Tone.Strong);
         Console.Out.Flush();
-        var answer = Console.ReadLine()?.Trim();
-        ColorConsole.Transcript?.WriteLine(answer ?? ""); // Eingaben stehen sonst nicht in der Mitschrift
+        var answer = ReadLineOrEscape()?.Trim();
+        ColorConsole.Transcript?.WriteLine(answer ?? "[Esc]"); // Eingaben stehen sonst nicht in der Mitschrift
         return answer;
     }
 
-    private static bool IsBack(string? answer) => answer is null || answer.Equals("z", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Liest eine Zeile Taste für Taste. Esc bricht die Eingabe sofort ab, auch mitten in einer Zahl; das Ergebnis ist dann
+    /// null und bedeutet überall "zurück". Bei umgeleiteter Eingabe gilt eine Zeile mit dem Zeichen Esc oder das Ende der Eingabe als Esc.
+    /// </summary>
+    internal static string? ReadLineOrEscape()
+    {
+        if (Console.IsInputRedirected) return Console.ReadLine() is { } line && !line.Contains('\u001b') ? line : null;
+        var text = new System.Text.StringBuilder();
+        while (true)
+        {
+            var key = Console.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.Escape) { ColorConsole.WriteRaw(Environment.NewLine, Tone.None); return null; }
+            if (key.Key == ConsoleKey.Enter) { ColorConsole.WriteRaw(Environment.NewLine, Tone.None); return text.ToString(); }
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (text.Length == 0) continue;
+                text.Length--;
+                ColorConsole.WriteRaw("\b \b", Tone.None);
+            }
+            else if (!char.IsControl(key.KeyChar) && text.Length < 40)
+            {
+                text.Append(key.KeyChar);
+                ColorConsole.WriteRaw(key.KeyChar.ToString(), Tone.None);
+            }
+        }
+    }
 
-    /// <summary>Fragt, bis die Eingabe gültig ist oder "z" eingegeben wird. Eine leere Eingabe nimmt die Vorgabe, falls es eine gibt.</summary>
+    private static bool IsBack(string? answer) => answer is null;
+
+    /// <summary>Fragt, bis die Eingabe gültig ist oder Esc gedrückt wird. Eine leere Eingabe nimmt die Vorgabe, falls es eine gibt.</summary>
     private static string? AskValid(string prompt, string hint, string? fallback, Func<string, bool> valid, string error)
     {
         while (true)
@@ -197,14 +224,14 @@ public static partial class Program
         foreach (var line in Ui.ExplanationLines(ExplanationPages[page])) Ui.Line(line);
         if (page == 0)
             Ui.Line(new Span("   Farben: ", Tone.Dim), new Span("\u25aa selbst einzustellen", Tone.Setting), new Span("   "), new Span("\u25aa muss installiert sein", Tone.Installed));
-        Ui.Keys(page + 1 < ExplanationPages.Length ? ("Eingabetaste", "nächste Seite") : ("Eingabetaste", "zurück zum Menü"), ("z", "zurück zum Menü"));
+        Ui.Keys(page + 1 < ExplanationPages.Length ? ("Eingabetaste", "nächste Seite") : ("Eingabetaste", "zurück zum Menü"), ("Esc", "zurück zum Menü"));
     }
 
     internal static void DrawPlan(SearchPlan plan, string root)
     {
         Ui.Title("Suchlauf starten: Plan", "schreibt auf die CPU");
         foreach (var line in Ui.PlanLines(plan, Path.Combine(root, "runs", "tune-<Datum-Uhrzeit>"))) Ui.Line(line);
-        Ui.Keys(("ja", "Suchlauf starten"), ("d", "Einzelheiten zum Ablauf"), ("z", "zurück zum Menü"));
+        Ui.Keys(("ja", "Suchlauf starten"), ("d", "Einzelheiten zum Ablauf"), ("Esc", "zurück zum Menü"));
     }
 
     /// <summary>
@@ -220,7 +247,7 @@ public static partial class Program
         var inv = CultureInfo.InvariantCulture;
         bool ConfirmStart(string what)
         {
-            Ui.Keys(("ja", what), ("z", "zurück zum Menü, nichts starten"));
+            Ui.Keys(("ja", what), ("Esc", "zurück zum Menü, nichts starten"));
             if (Ask("Eingabe") == "ja") return true;
             Ui.Text("Es wurde nichts gestartet.", Tone.Dim);
             return false;
@@ -236,13 +263,14 @@ public static partial class Program
             if (error is not null) Ui.Line(new Span("  \u2588 ", Tone.Bad), new Span(error, Tone.Bad));
             error = null;
             var choice = Ask("Auswahl", "(Ziffer und Eingabetaste)");
-            if (choice is null or "0") return 0;
+            if (choice is null) continue; // Esc auf der Startseite beendet nichts; beendet wird mit 0
+            if (choice == "0") return 0;
             if (choice == "1")
             {
                 for (var page = 0; page < ExplanationPages.Length; page++)
                 {
                     DrawExplanation(page);
-                    if (Ask("Eingabe") is { } a && a.Equals("z", StringComparison.OrdinalIgnoreCase)) break;
+                    if (Ask("Eingabe") is null) break;
                 }
                 continue;
             }
@@ -264,11 +292,11 @@ public static partial class Program
                         OpenView("Suchlauf starten", true,
                             "Sucht je Kern den tiefsten stabilen CO-Wert, danach Curve Shaper und Taktgrenze. Du gibst den",
                             "Umfang und einen CO-Startwert je CCD an. Danach erscheint der Plan mit der geschätzten Dauer.",
-                            "Gestartet wird erst, wenn du dort \"ja\" eingibst. Mit \"z\" geht es jederzeit zurück zum Menü.");
+                            "Gestartet wird erst, wenn du dort \"ja\" eingibst. Mit Esc geht es jederzeit zurück zum Menü.");
                         Ui.Section("UMFANG");
                         Ui.Text("[1] alle Phasen: CO, danach Curve Shaper und Taktgrenze");
                         Ui.Text("[2] nur die CO-Suche");
-                        var scope = AskValid("Umfang", "(Eingabetaste = 1, z = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
+                        var scope = AskValid("Umfang", "(Eingabetaste = 1, Esc = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
                         if (scope is null) { leftEarly = true; break; }
                         Ui.Blank();
                         Ui.Section("CO-STARTWERT JE CCD");
@@ -276,9 +304,9 @@ public static partial class Program
                                 "Zeit; 0 ist immer möglich, dauert aber am längsten. Erlaubt: ganze Zahl von -50 bis 0.");
                         bool Start(string a) => int.TryParse(a, NumberStyles.AllowLeadingSign, inv, out var v) && v is >= SmuSingleCoreWriter.HardFloor and <= 0;
                         var error2 = $"Bitte eine ganze Zahl von {SmuSingleCoreWriter.HardFloor} bis 0 eingeben, zum Beispiel -15.";
-                        var ccd0 = AskValid($"Startwert CCD0, Kerne 0 bis {CoresPerCcd - 1}", "(z = zurück)", null, Start, error2);
+                        var ccd0 = AskValid($"Startwert CCD0, Kerne 0 bis {CoresPerCcd - 1}", "(Esc = zurück)", null, Start, error2);
                         if (ccd0 is null) { leftEarly = true; break; }
-                        var ccd1 = AskValid($"Startwert CCD1, Kerne {CoresPerCcd} bis {2 * CoresPerCcd - 1}", $"(Eingabetaste = {ccd0}, z = zurück)", ccd0, Start, error2);
+                        var ccd1 = AskValid($"Startwert CCD1, Kerne {CoresPerCcd} bis {2 * CoresPerCcd - 1}", $"(Eingabetaste = {ccd0}, Esc = zurück)", ccd0, Start, error2);
                         if (ccd1 is null) { leftEarly = true; break; }
                         string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle");
                         var plan = BuildTunePlan(ParseOptions(command[1..]));
@@ -291,7 +319,7 @@ public static partial class Program
                             {
                                 Ui.Title("Suchlauf starten: Einzelheiten zum Ablauf");
                                 Console.Write(plan.Describe());
-                                Ui.Keys(("Eingabetaste", "zurück zum Plan"));
+                                Ui.Keys(("Eingabetaste oder Esc", "zurück zum Plan"));
                                 Ask("Eingabe");
                                 continue;
                             }
@@ -317,7 +345,7 @@ public static partial class Program
                         OpenView("Stabilitätstest", false,
                             "Prüft unter Last die Werte, die du ins UEFI eingetragen hast. Das Programm setzt dabei selbst nichts.",
                             "Der Test läuft in Zyklen von 20 Minuten: Volllast, Lastwechsel, Leerlauf.");
-                        var minutes = AskValid("Dauer in Minuten, 20 bis 1440", "(Eingabetaste = 120, z = zurück)", "120",
+                        var minutes = AskValid("Dauer in Minuten, 20 bis 1440", "(Eingabetaste = 120, Esc = zurück)", "120",
                             a => int.TryParse(a, NumberStyles.None, inv, out var v) && v is >= 20 and <= 1440, "Bitte eine ganze Zahl von 20 bis 1440 eingeben.");
                         if (minutes is null) { leftEarly = true; break; }
                         Ui.Blank();
@@ -362,7 +390,7 @@ public static partial class Program
             Ui.Blank();
             if (transcriptPath is not null) Ui.Pair("Gespeichert in", transcriptPath);
             else Ui.Line(new Span("   \u2588 ACHTUNG  ", Tone.Bad), new Span("Diese Ausgabe konnte nicht gespeichert werden (" + transcriptNote + "). Bitte vor dem Weitergehen kopieren."));
-            Ui.Keys(("Eingabetaste", "zurück zum Menü (das Fenster wird dann geleert)"));
+            Ui.Keys(("Eingabetaste oder Esc", "zurück zum Menü (das Fenster wird dann geleert)"));
             Ask("Eingabe");
         }
     }
@@ -497,7 +525,7 @@ public static partial class Program
                 FailureRecord[] demoFailures = [Demo(38, 5, "Kern 5 zurück auf -21, fertig"), Demo(44, null, "Auslöser gesucht"), Demo(51, 12, "Kern 12 zurück auf -20, fertig")];
                 foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, 3, true, true, Path.Combine("runs", "tune-20000110-000000"),
                              Path.Combine("runs", "menue-ausgaben", "20000110-000000-suchlauf.txt"), last, 5750, ok ? null : co, demoFailures)) Ui.Line(line);
-                Ui.Keys(("Eingabetaste", "zurück zum Menü (das Fenster wird dann geleert)"));
+                Ui.Keys(("Eingabetaste oder Esc", "zurück zum Menü (das Fenster wird dann geleert)"));
                 break;
             }
             default: return Fail("--ansicht erwartet start, erklaerung, plan, test, fehler, stabilitaet, ergebnis oder ergebnis-fehler.");

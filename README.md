@@ -1,4 +1,4 @@
-# CoTuner 0.22.0
+# CoTuner 0.22.1
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
@@ -58,7 +58,7 @@ Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 8, 7, dann 2. Ein voller Suchla
 Schätzung steht im Plan vor dem Start.
 
 Jeder Menüpunkt öffnet eine eigene Ansicht auf geleertem Fenster, mit Titel, kurzer Erklärung und einer Zeile
-der möglichen Eingaben. "z" führt zurück; eine ungültige Eingabe wird gemeldet und neu abgefragt.
+der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in einer Eingabe; eine ungültige Eingabe wird gemeldet und neu abgefragt.
 
 ## So sucht das Programm
 

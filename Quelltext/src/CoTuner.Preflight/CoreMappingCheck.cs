@@ -56,7 +56,7 @@ public sealed class CoreMappingCheck(ISmuPort smu, MonitoredLoad load, TextWrite
                     output.WriteLine();
                     output.WriteLine($"Zuordnung, Phase {labels[p]} für Kern {core}: Last auf Kern {core}, {seconds} s, " +
                                      (p == 1 ? $"SMU-Kern {core} auf {probeOffset}" : "alle Werte 0"));
-                    if (!Set(vector)) { abort = "CO-Werte liessen sich nicht wie verlangt setzen (Zurücklesen weicht ab)."; break; }
+                    if (!Set(vector)) { abort = "CO-Werte liessen sich nicht wie verlangt setzen (der danach gelesene Wert weicht ab)."; break; }
                     var r = load.Run(id++, core, seconds);
                     var summary = r.Summary.Cores.FirstOrDefault(c => c.Core == core);
                     // Nur Messpunkte, in denen der Kern wirklich unter Last stand; daraus das obere Niveau.

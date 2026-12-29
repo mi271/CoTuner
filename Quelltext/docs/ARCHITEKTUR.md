@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.22.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.22.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -150,7 +150,7 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 |---|---|---|
 | Ein einziger Schreibweg für CO | `SmuSingleCoreWriter`: je Aufruf ein Kern, Kern 0 bis 15, Wert -50 bis 0 | Quelltext-Test prüft den Wortlaut der Schranke und dass kein anderer Code Prozesse startet |
 | Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
-| Jeder gesetzte Wert wird zurückgelesen | Runner und Ports | Tests mit nachgebildeter SMU, die falsch antwortet |
+| Jeder gesetzte Wert wird danach gelesen und verglichen | Runner und Ports | Tests mit nachgebildeter SMU, die falsch antwortet |
 | Start nur nach ausdrücklicher Eingabe | Befehle zeigen ohne `--start ja` nur den Plan; das Menü fragt nach "ja" | Tests je Befehl |
 | Kein Start auf unpassendem Rechner | `SystemRequirements`: AMD, Familie 26, 32 logische Prozessoren, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
 | Kein Start ohne Überwachung | Sensoren und Ereignisprotokoll müssen lesbar sein | Tests |

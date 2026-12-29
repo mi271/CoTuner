@@ -49,7 +49,7 @@ public sealed class SmuWriteTest(ICommandRunner reader, ISmuSingleCoreWriter wri
 
         // 3. Zurücklesen und einordnen.
         var after = Read();
-        output.WriteLine("3. Zurückgelesen:                  " + Show(after));
+        output.WriteLine("3. Danach gelesen:                 " + Show(after));
         var expected = Enumerable.Repeat(0, coreCount).ToArray();
         expected[core] = -1;
         if (after is null)
