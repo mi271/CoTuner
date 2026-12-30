@@ -122,7 +122,7 @@ public sealed class StressCheck(YCruncherStressAdapter adapter, ICommandRunner s
                 return false;
             }
             output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"Sensoren:     {sensors.Description}; vor dem Test {idle:F1} °C; Abbruch ab {temperatureLimitC:F0} °C in {SensorRecorder.TripSamples} Messpunkten in Folge."));
+                $"Sensoren:     {sensors.Description}; vor dem Test {idle:F1} °C; Abbruch, wenn {temperatureLimitC:F0} °C über zwei Messabstände durchgehend erreicht sind."));
         }
         var allPassed = true;
         for (var i = 0; i < steps.Count; i++)

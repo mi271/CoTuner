@@ -95,13 +95,13 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.22.1 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.23.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
             Taktgrenze liest "zen-read --start ja". Geschrieben werden sie von "zen-write-test --start ja" (nur die Werte des
             Schreibtests) und von "tune --start ja" in den Phasen 2 und 3 (Curve Shaper -50 bis 0, in den Taktbereichen Minimum
-            und Niedrig bis +15, Taktgrenze 5750 bis 5950 MHz). "stability-test" und "show" schreiben nichts.
+            und Niedrig bis +15, im Taktbereich Maximum nur im Anhebungsversuch bis +3, Taktgrenze 5750 bis 5950 MHz). "stability-test" und "show" schreiben nichts.
             Ohne Parameter bedienen: Doppelklick auf "CoTuner.exe" im Hauptordner (fragt nach Administratorrechten, zeigt das
             Auswahlmenü; entspricht "cotuner menu"). Ersatzweg: "CoTuner starten.cmd" (öffnet PowerShell 7, sonst 5.1). Farben im Fenster sind Zusatz und lassen sich mit der Umgebungsvariable NO_COLOR abschalten.
             Scalar und Leistungsgrenzen fasst das Programm nicht an. "dry-run", "compare" und "phase-sim" sind Simulation.
@@ -208,7 +208,9 @@ public static partial class Program
                        allen Kernen und stellt am Ende alle Kerne auf 0. Ohne "--start ja" nur der Plan.
                        Danach (Standard "--phasen alle") Phase 2: Curve Shaper in den Taktbereichen Mittel, Hoch
                        und Maximum tiefer (erst 1 Punkt, dann 2er-Schritte), solange der Test besteht und ein Gewinn
-                       messbar ist; Minimum und Niedrig werden nur nach einem Einfrieren im Leerlauf angehoben; Phase 3: Taktgrenze in 25-MHz-Schritten
+                       messbar ist; Minimum und Niedrig werden nur nach einem Einfrieren im Leerlauf angehoben. Ist ein Kern
+                       in Phase 1 nur durch ein Einfrieren gebremst worden, wird davor einmal versucht, ob er mit angehobenem
+                       Curve Shaper (erst Minimum und Niedrig um 3, sonst Maximum bis +3) den eingefrorenen Wert besteht; Phase 3: Taktgrenze in 25-MHz-Schritten
                        höher, übernommen nur bei bestandenem Test und gemessenem Taktgewinn, mit CO-Rücknahme am
                        betroffenen Kern; dann eine Schlussprüfung. Mit "--phasen co" endet der Lauf nach Phase 1.
                        Am Ende stehen CO 0 und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
@@ -964,7 +966,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.22.1";
+    public const string Version = "0.23.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =

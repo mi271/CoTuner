@@ -203,6 +203,10 @@ public class PlatformSearchTests
         Assert.True(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(1, 15));
         Assert.False(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(1, 16));
         Assert.False(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(5, 0));
+        // Der Bereich Maximum darf für den Anhebungsversuch bis +3 gesetzt werden, kein anderer oberer Bereich über 0.
+        Assert.True(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(4, 3));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(4, 4));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(3, 1));
         Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5750));
         Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5950));
         Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5975));
@@ -560,7 +564,7 @@ public class PlatformSearchTests
         Assert.Equal(2, Count(search, "SMU_MSG_Set"));
         Assert.Contains("SendRsmuCommand(ids.SMU_MSG_SetCurveShaperMargin, ref args)", search);
         Assert.Contains("SendRsmuCommand(ids.SMU_MSG_SetBoostLimitFrequencyAllCores, ref args)", search);
-        Assert.Contains("public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : 0);", search);
+        Assert.Contains("public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : tier == 4 ? 3 : 0);", search);
         Assert.Contains("public static bool IsBoostAllowed(int mhz) => mhz is >= 5750 and <= 5950 && mhz % 25 == 0;", search);
         Assert.True(search.IndexOf("if (!IsBoostAllowed(settings.BoostLimitMHz)) throw", StringComparison.Ordinal) is var a and > 0 && a < search.IndexOf("ZenStatesReader.Open()", search.IndexOf("public void Write", StringComparison.Ordinal), StringComparison.Ordinal));
         Assert.Contains("if (!IsShaperAllowed(tier, settings.Shaper[tier]))", search);

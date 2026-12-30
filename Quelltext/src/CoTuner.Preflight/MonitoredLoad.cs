@@ -22,6 +22,26 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
 {
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
     private readonly TimeSpan _interval = sensorInterval ?? TimeSpan.FromSeconds(2);
+    private volatile SensorRecorder? _recorder;
+
+    /// <summary>Schnelle Messung beginnt so lange vor dem geplanten Lastende und läuft so lange über das tatsächliche hinaus.</summary>
+    public const double FastLeadSeconds = 1, FastLingerSeconds = 2;
+    /// <summary>Endet eine Last später als geplant, wird höchstens so lange über das geplante Ende hinaus schnell gemessen.</summary>
+    public const double FastMaxOverrunSeconds = 8;
+
+    private TimeSpan Profile(double seconds) => TimeSpan.FromMilliseconds(seconds * millisecondsPerProfileSecond);
+
+    /// <summary>
+    /// Führt eine Last aus und lässt rund um ihr Ende schnell messen: ab kurz vor dem geplanten Ende bis kurz nach dem
+    /// tatsächlichen. Liest nur Sensoren; an der Last selbst ändert sich nichts.
+    /// </summary>
+    private StressRunResult AroundEnd(int plannedSeconds, Func<StressRunResult> run)
+    {
+        var recorder = _recorder;
+        var window = recorder?.Fast(Profile(Math.Max(0, plannedSeconds - FastLeadSeconds)), Profile(FastLeadSeconds + FastMaxOverrunSeconds + FastLingerSeconds));
+        try { return run(); }
+        finally { recorder?.EndFast(window, Profile(FastLingerSeconds)); }
+    }
 
     public static StressRequest Request(int? singleCore, int seconds, int coreCount, int memoryMiBPerThread)
     {
@@ -40,7 +60,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
     public LoadResult Run(int id, int? singleCore, int seconds)
     {
         var request = Request(singleCore, seconds, coreCount, memoryMiBPerThread);
-        return Measure(id, "", singleCore, abort => adapter.Run(id, 1, request, abort));
+        return Measure(id, "", singleCore, abort => AroundEnd(seconds, () => adapter.Run(id, 1, request, abort)));
     }
 
     /// <summary>
@@ -94,7 +114,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
                                 TotalMemoryBytes = (long)memoryMiBPerThread * 1024 * 1024 * cpus.Length, Light = layer.Light,
                             };
                             var from = _now();
-                            var r = adapter.Run(id, number, request, Stop, sibling: true);
+                            var r = AroundEnd(layer.Seconds, () => adapter.Run(id, number, request, Stop, sibling: true));
                             results[i] = r;
                             if (r.Observation.IsPass) lock (windows) windows.Add(new LoadWindow(layer.Cores.ToArray(), layer.Light, from.AddMilliseconds(LoadChangeProfile.SettleSeconds * (double)millisecondsPerProfileSecond), _now()) { LaunchUtc = from });
                             if (!r.Observation.IsPass) Interlocked.CompareExchange(ref siblingFailed, "andere Lastschicht nicht bestanden", null);
@@ -170,15 +190,19 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
                 output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"    {(sample.TimeUtc - stepStart).TotalSeconds,4:F0} s  {SensorView.Line(sample)}"));
         });
         recorder.Start();
+        _recorder = recorder;
         var startTicks = Environment.TickCount64;
         StressRunResult run;
         SensorSummary summary;
         try
         {
             run = execute(() => externalAbort?.Invoke() ?? recorder.AbortReason);
+            // Nach dem letzten Lastende noch kurz weitermessen, damit auch dieser Lastabfall schnell erfasst ist.
+            if (recorder.FastEnabled && run.Observation.IsPass) (pause ?? Thread.Sleep)(Profile(FastLingerSeconds));
         }
         finally
         {
+            _recorder = null;
             summary = recorder.Stop(); // danach läuft kein Sensorzugriff mehr
         }
         // Erwartete Messpunkte aus der tatsächlichen Dauer der Aufzeichnung, mindestens die Hälfte davon muss vorliegen.
@@ -189,7 +213,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
         output.WriteLine($"  Ergebnis:     {(o.IsPass ? "BESTANDEN" : "NICHT BESTANDEN: " + o.Kind)}{(string.IsNullOrEmpty(o.Detail) ? "" : " (" + o.Detail + ")")}");
         output.WriteLine(string.Create(inv, $"  Laufzeit:     {run.ElapsedSeconds:F1} s, Exit-Code {run.ExitCode?.ToString(inv) ?? "keiner"}, {(bindingNote is not null ? (o.IsPass ? bindingNote : "Lastwechsel nicht vollständig") : "gerechnet auf " + (run.AllocatedCpus.Count == 0 ? "unbekannt" : "[" + string.Join(" ", run.AllocatedCpus) + "]"))}"));
         output.WriteLine($"  WHEA:         {wheaLine}");
-        output.WriteLine($"  Sensoren:     {summary.Describe()}");
+        output.WriteLine($"  Sensoren:     {summary.Describe()}{(recorder.FastSamples > 0 ? string.Create(inv, $"; dazu {recorder.FastSamples} schnelle Messpunkte rund um Lastenden (nur in der CSV-Datei)") : "")}");
         if (singleCore is { } c && summary.Cores.FirstOrDefault(x => x.Core == c) is { } cs)
             output.WriteLine(string.Create(inv, $"  Kern {c}:       effektiv im Mittel {cs.AvgEffectiveMHz:F0} MHz, höchstens {cs.MaxEffectiveMHz:F0} MHz, Last {cs.AvgLoadPct:F0} %, {cs.AvgPowerW:F1} W; aktivster Kern laut Sensoren: {summary.BusiestCore?.ToString(inv) ?? "unbekannt"}"));
         else

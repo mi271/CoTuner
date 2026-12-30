@@ -14,7 +14,11 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     Func<DateTime>? utcNow = null, Action<IReadOnlyList<Span[]>>? draw = null, bool readOnly = false) : IRunView
 {
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
+    /// <summary>Zeichen des Lebenszeichens; reine ASCII-Zeichen, damit jede Konsolenschrift sie darstellt.</summary>
+    public const string Alive = "|/-\\";
     private readonly object _sync = new();
+    private Timer? _ticker;
+    private bool _closed;
     private readonly List<(DateTime At, string Text, Tone Tone)> _messages = [];
     private readonly DateTime _started = (utcNow ?? (() => DateTime.UtcNow))();
     private string _stage = "Vorprüfung";
@@ -122,7 +126,11 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         {
             var now = _now();
             var lines = new List<Span[]>();
-            lines.AddRange(Ui.TitleLines(title, "läuft seit " + Ui.Clock((now - _started).TotalSeconds)));
+            // Lebenszeichen: Das Zeichen wechselt jede Sekunde, daneben steht die Uhrzeit mit Sekunden. Beides zeichnet das
+            // Programm selbst; bleibt es stehen, arbeitet das Programm nicht mehr.
+            var local = now.ToLocalTime();
+            var alive = Alive[(int)(local.Ticks / TimeSpan.TicksPerSecond % Alive.Length)] + " " + local.ToString("HH:mm:ss", inv);
+            lines.AddRange(Ui.TitleLines(title, alive + "   läuft seit " + Ui.Clock((now - _started).TotalSeconds)));
             // Die Dauer steht rechts und bleibt immer ganz sichtbar; ist die Zeile zu lang, wird der Abschnittstext gekürzt.
             var plannedText = planned.Length > 0 ? "   laut Plan " + planned : "";
             var stageRoom = Math.Max(10, Ui.Width - 1 - 19 - plannedText.Length);
@@ -165,8 +173,8 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                 if (_confirmed is { } conf && conf.Length == count)
                     rows.Add(("CO bestätigt", c => new Span(conf[c].ToString(inv), Tone.Strong)));
                 if (_trial?.Vector is { Length: > 0 } test && test.Length == count)
-                    rows.Add((readOnly ? "CO aktiv" : "CO im Test", c => _confirmed is { } cf && cf.Length == count && cf[c] == test[c] ? new Span("=", Tone.Dim)
-                        : new Span(test[c].ToString(inv), readOnly ? Tone.Strong : Tone.Writes)));
+                    rows.Add((readOnly ? "CO aktiv" : "CO im Test", c => new Span(test[c].ToString(inv),
+                        readOnly ? Tone.Strong : _confirmed is { } cf && cf.Length == count && cf[c] == test[c] ? Tone.None : Tone.Writes)));
                 if (_status is { } st && st.Length == count)
                     rows.Add(("Stand", c => st[c] switch
                     {
@@ -235,6 +243,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         if (draw is not null) { draw(lines); return; }
         lock (_sync)
         {
+            if (_closed) return; // nach dem Ende zeichnet das Lebenszeichen nicht mehr über die Ergebnisansicht
             try
             {
                 Console.CursorVisible = false;
@@ -262,8 +271,20 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         }
     }
 
+    /// <summary>
+    /// Zeichnet ab jetzt jede Sekunde neu, auch wenn kein Messwert und kein Ereignis eintrifft. Daran ist auf einen Blick
+    /// zu erkennen, dass das Programm arbeitet. Liest und schreibt nichts ausser dem Fensterinhalt.
+    /// </summary>
+    public void StartTicker()
+    {
+        lock (_sync) _ticker ??= new Timer(_ => { try { Redraw(force: true); } catch (Exception ex) when (ex is not OutOfMemoryException) { /* Anzeige darf den Lauf nie stören */ } }, null, 1000, 1000);
+    }
+
     public void Close()
     {
+        Timer? ticker;
+        lock (_sync) { ticker = _ticker; _ticker = null; _closed = true; }
+        ticker?.Dispose();
         try { Console.CursorVisible = true; } catch (Exception ex) when (ex is IOException or PlatformNotSupportedException) { /* ohne Folgen */ }
     }
 }

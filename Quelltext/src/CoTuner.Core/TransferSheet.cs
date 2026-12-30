@@ -17,6 +17,7 @@ public static class FailureOverview
                 PlatformTrialKind.Baseline => ("Phase 2 (Curve Shaper)", "Eingangstest"),
                 PlatformTrialKind.Shaper => ("Phase 2 (Curve Shaper)", $"Taktbereich {(h.Region is { } r && r < ZenReadout.Tiers.Length ? ZenReadout.Tiers[r] : h.Region?.ToString(CultureInfo.InvariantCulture))}"),
                 PlatformTrialKind.Boost => ("Phase 3 (Taktgrenze)", $"Taktgrenze {h.BoostLimitMHz} MHz"),
+                PlatformTrialKind.Lift => ("Phase 2 (Curve Shaper)", "Anhebung für gebremste Kerne"),
                 _ => ("Schlussprüfung", "Schlussprüfung"),
             };
             list.Add(new FailureRecord(phase, h.Trial, test, h.Outcome, h.Co, h.Shaper, h.BoostLimitMHz, h.SuspectCores, h.Detail, h.Decision));

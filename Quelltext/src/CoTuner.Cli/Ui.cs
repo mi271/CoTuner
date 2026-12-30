@@ -160,7 +160,7 @@ public static class Ui
         yield return [new(string.Create(inv, $"   Annahme: 10 Punkte Abstieg in Phase 1, keine Fehlersuche, kein Einfrieren. Je Test {plan.Minutes:0.#} min."), Tone.Dim)];
         yield return [];
         yield return [new(" WAS GESCHRIEBEN WIRD", Tone.Heading)];
-        yield return [new("   CO je Kern bis höchstens "), new(plan.Floor.ToString(inv), Tone.Strong), new(plan.PlatformPhases ? ", Curve Shaper -50 bis 0 (unten bis +15), Taktgrenze bis 5950 MHz." : ". Curve Shaper und Taktgrenze bleiben unberührt.")];
+        yield return [new("   CO je Kern bis "), new(plan.Floor.ToString(inv), Tone.Strong), new(plan.PlatformPhases ? ", Curve Shaper -50 bis 0 (unten bis +15, Maximum bis +3), Takt bis 5950 MHz." : ". Curve Shaper und Taktgrenze bleiben unberührt.")];
         yield return [new("   Nur flüchtig über die SMU, nichts im UEFI. Am Ende und bei Abbruch wird zurückgestellt.")];
         yield return [];
         yield return [new(" RISIKO", Tone.Warn)];

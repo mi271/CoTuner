@@ -64,7 +64,9 @@ public static partial class Program
             code = inner(opt, (limit, runDir, planned) =>
             {
                 Screen.Reset();
-                return live = new LiveRunView(title, CoresPerCcd, limit, logPath, planned, () => tail.Last, readOnly: readOnly);
+                live = new LiveRunView(title, CoresPerCcd, limit, logPath, planned, () => tail.Last, readOnly: readOnly);
+                live.StartTicker();
+                return live;
             });
         }
         catch (Exception ex) when (ex is TunerStartException or GuardViolationException or ArgumentException or PlatformNotSupportedException or InvalidOperationException

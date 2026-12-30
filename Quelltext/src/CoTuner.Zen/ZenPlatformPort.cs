@@ -12,7 +12,7 @@ namespace CoTuner.Zen;
 /// </summary>
 public sealed class ZenPlatformPort : IPlatformPort
 {
-    public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : 0);
+    public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : tier == 4 ? 3 : 0);
 
     public static bool IsBoostAllowed(int mhz) => mhz is >= 5750 and <= 5950 && mhz % 25 == 0;
 

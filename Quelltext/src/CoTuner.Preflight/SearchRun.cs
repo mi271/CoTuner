@@ -197,6 +197,12 @@ public sealed record SearchPlan
                  Für alle drei Temperaturstufen gleich, höchstens bis -50. Ein Bereich endet auch, wenn {GainWindow} Schritte in Folge
                  weniger als {threshold} Gewinn messen (Takt unter schwerer Last auf 2 Kernen, Mittel aller Kerne); die Schritte ohne
                  Gewinn werden dann zurückgenommen. CO bleibt unverändert.
+                 Anhebungsversuch, nur wenn ein Kern in Phase 1 an einem Einfrieren gescheitert ist (nicht an einem Rechenfehler):
+                 Nach dem Eingangstest werden Minimum und Niedrig um 3 Punkte angehoben und diese Kerne mit dem Wert getestet, bei
+                 dem sie eingefroren sind. Besteht der Test nicht, wird zurückgestellt und dasselbe mit dem Taktbereich Maximum
+                 versucht (höchstens +3). Behalten wird ein Versuch nur, wenn der Test besteht und der Takt nicht messbar sinkt;
+                 sonst bleibt alles beim Ergebnis der Phase 1. Nimmt die CPU den angehobenen Wert nicht an, wird der Versuch
+                 übersprungen und im Bericht genannt. Das sind höchstens 2 zusätzliche Tests, in denen der Rechner einfrieren kann.
                  Ab hier enthält jeder Test am Ende eine Leerlaufphase ({Minutes * 0.2 * 60:0} s, in der Schlussprüfung {FinalMinutes * 0.25:0.#} min): Leerlauf, alle
                  15 s wird ein Kern kurz geweckt. Friert der Rechner in dieser Phase ein, werden nach dem Fortsetzen zuerst die
                  Taktbereiche Minimum und Niedrig um 3 Punkte angehoben (mehr Spannung bei niedrigem Takt) und derselbe Test läuft
@@ -215,7 +221,8 @@ public sealed record SearchPlan
             Zeitbedarf Phasen 2 und 3: mindestens Eingangstest, je abgesenktem Taktbereich ein Test, ein Taktschritt und die Schlussprüfung,
             also rund {(PlatformTests.Min * Minutes + FinalMinutes) / 60:F1} Stunden. Bringt jeder abgesenkte Bereich 5 Punkte und die Taktgrenze 3 Schritte, sind es rund {(PlatformTests.Example * Minutes + FinalMinutes) / 60:F1} Stunden.
             Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: {PlatformTests.Max} Tests. Schreibbar in diesen Phasen: Curve Shaper -50 bis 0
-            (Minimum und Niedrig bis +15), Taktgrenze 5750 bis 5950 MHz, CO nur zwischen dem Ergebnis der Phase 1 und 0.
+            (Minimum und Niedrig bis +15, Maximum nur im Anhebungsversuch bis +3), Taktgrenze 5750 bis 5950 MHz, CO nur zwischen dem
+            Ergebnis der Phase 1 und 0; einzige Ausnahme sind die Kerne des Anhebungsversuchs mit ihrem in Phase 1 eingefrorenen Wert.
 
             """);
         var prelude = Cores.Length * 3 * MappingStepSeconds / 60.0 + (MeasureScatter ? measureSeconds / 60.0 : 0);
@@ -507,6 +514,16 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 platformConfig = plan.ToPlatformConfig(phaseOne, state.NextTrialId);
                 if (plan.MeasureScatter)
                     platformConfig = platformConfig with { MinGainMHz = scatter?.Scatter.MeanGainMHz ?? 0, BoostMinGainMHz = scatter?.Scatter.CcdTopGainMHz ?? 0 };
+                // Kerne, die in Phase 1 nur durch ein Einfrieren gebremst wurden, bekommen einen Anhebungsversuch.
+                var lift = PlatformLift.From(state, phaseOne);
+                var existing = File.Exists(PlatformCheckpointPath) ? new FileStateStore<PlatformState>(PlatformCheckpointPath).Load() : null;
+                if (lift is not null && existing is not null && existing.ConfigHash == platformConfig.Hash())
+                    output.WriteLine("  Die Phasen 2 und 3 wurden mit einer älteren Version begonnen; sie laufen ohne den Anhebungsversuch des Curve Shapers weiter.");
+                else if (lift is not null)
+                {
+                    platformConfig = platformConfig with { Lift = lift };
+                    output.WriteLine("  Anhebungsversuch des Curve Shapers für " + string.Join(", ", lift.Cores.Select(c => $"Kern {c} (in Phase 1 bei {lift.ProbeCo[c]} eingefroren)")) + ".");
+                }
                 view.Safe(v => v.Stage("Phasen 2 und 3: Curve Shaper und Taktgrenze"));
                 IStateStore<PlatformState> platformStore = new FileStateStore<PlatformState>(PlatformCheckpointPath);
                 if (view is not null) platformStore = new ViewingPlatformStore(platformStore, view);

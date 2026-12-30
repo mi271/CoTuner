@@ -131,6 +131,36 @@ public class UiTests
     }
 
     [Fact]
+    public void Anzeige_zeigt_Lebenszeichen_mit_Uhrzeit_und_CO_im_Test_immer_als_Zahl()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", "", () => "", () => clock, _ => { });
+        int[] confirmed = [.. Enumerable.Repeat(-20, 16)];
+        var state = new TunerState { Validated = confirmed };
+        for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = CoreStatus.Active });
+        view.CoState(state);
+        int[] test = [.. confirmed];
+        test[5] = -22;
+        view.TestStarted(new TrialSpec { Id = 3, Vector = test }, "Testteil Volllast", 360);
+        var first = view.Render();
+        FitsWindow(first, Ui.Rows - 1);
+        var head = string.Concat(first[0].Select(s => s.Text));
+        Assert.Contains(clock.ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), head);
+        // Die Zeile "CO im Test" nennt für jeden Kern die Zahl, auch wenn sie dem bestätigten Wert entspricht.
+        var row = first.Where(l => l.Any(s => s.Text.Contains("CO im Test"))).SelectMany(l => l).ToArray();
+        Assert.DoesNotContain(row, s => s.Text.Trim() == "=");
+        Assert.Equal(15, row.Count(s => s.Text.Trim() == "-20"));
+        Assert.Single(row, s => s.Text.Trim() == "-22" && s.Tone == Tone.Writes);
+        // Eine Sekunde später steht ein anderes Zeichen und eine andere Uhrzeit im Kopf.
+        clock = clock.AddSeconds(1);
+        var later = string.Concat(view.Render()[0].Select(s => s.Text));
+        Assert.NotEqual(head, later);
+        var marks = new HashSet<char>();
+        for (var i = 0; i < 4; i++) { clock = clock.AddSeconds(1); var h = string.Concat(view.Render()[0].Select(s => s.Text)); marks.Add(h[h.IndexOf(':') - 4]); }
+        Assert.Equal(4, marks.Count);
+    }
+
+    [Fact]
     public void Stabilitaetstest_zeigt_in_der_Anzeige_aktive_Werte_ohne_die_Farbe_fuer_Schreibzugriffe()
     {
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);

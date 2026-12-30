@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.22.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.23.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -88,6 +88,28 @@ Risiko im Leerlauf. AMD nennt keine Grenzen der Bereiche; die Annahme stützt si
 Messung an einem Ryzen 9 9950X (siehe Quellen), nach der der Bereich Niedrig oberhalb von rund 4700 MHz nicht
 mehr wirkt. Auf anderer Hardware ist das nicht nachgemessen.
 
+**Anhebungsversuch** (`PlatformLift`, Phase `Lift` zwischen Eingangstest und Absenken). Er findet nur statt,
+wenn in Phase 1 bei mindestens einem Kern der Wert direkt unter seinem Ergebnis geprüft wurde und laut
+Fehlerliste an einem Einfrieren oder Neustart gescheitert ist (`PlatformLift.From`, liest nur den gespeicherten
+Stand). Ablauf:
+
+1. Minimum und Niedrig um 3 Punkte anheben (innerhalb der Leerlauf-Obergrenze) und die gebremsten Kerne mit dem
+   eingefrorenen Wert testen, alle anderen mit ihrem Ergebnis der Phase 1.
+2. Besteht der Test nicht: zurückstellen und dasselbe mit dem Taktbereich Maximum versuchen, höchstens +3.
+3. Behalten wird ein Versuch nur, wenn der Test besteht und der gemessene Takt nicht um die Messschwelle oder mehr
+   sinkt. Ein Gewinn von einem CO-Punkt an einzelnen Kernen liegt unter der Messstreuung; verlangt wird deshalb
+   "kein messbarer Verlust", nicht "messbarer Gewinn". Ein behaltener Bereich Maximum wird danach nicht abgesenkt.
+4. Sonst bleibt alles beim Ergebnis der Phase 1. Ein Einfrieren im Versuch zählt als nicht bestanden, ist
+   fortsetzbar und löst weder eine Leerlauf-Anhebung noch eine CO-Rücknahme aus.
+5. Liest das Programm nach dem Setzen einen anderen Curve-Shaper-Wert, als es gesetzt hat, hat die CPU den Wert
+   nicht angenommen: Der Versuch wird übersprungen und im Bericht genannt. Das ist kein Stabilitätsergebnis.
+6. Scheitert später die Schlussprüfung, gehen nach der Taktgrenze zuerst die gebremsten Kerne auf das Ergebnis der
+   Phase 1 zurück (und ein angehobener Bereich Maximum auf den Startwert).
+
+Ohne gebremste Kerne enthält die gespeicherte Konfiguration keinen Eintrag `Lift`; ihr Prüfwert ist dann derselbe
+wie vor Einführung des Schritts. Ein mit einer älteren Version begonnener Stand der Phasen 2 und 3 läuft ohne den
+Versuch weiter.
+
 Friert der Rechner im Leerlauf ein, hebt das Programm Minimum und Niedrig an (bis höchstens +15), danach
 notfalls alle CO-Werte um einen Punkt.
 
@@ -123,6 +145,20 @@ Messintervall. Gewertet werden deshalb nur Intervalle, die ganz in einem Lastfen
 Anlaufzeit), in denen keine andere Lastart läuft und der Kern zu mindestens 90 % rechnet; der Wert wird auf die
 rechnende Zeit umgerechnet. Mindestens drei Messpunkte, sonst gibt es keinen Wert.
 
+**Messraster und schnelle Messung.** Sensoren werden alle 2 s gelesen (festes Raster). Rund um jedes Lastende
+kommt eine schnelle Messung alle 100 ms dazu: ab 1 s vor dem geplanten Ende einer Last bis 2 s nach ihrem
+tatsächlichen Ende, höchstens 8 s über das geplante Ende hinaus (`MonitoredLoad.AroundEnd`,
+`SensorRecorder.Fast`). Die schnellen Messpunkte stehen nur in der Sensordatei (Spalte `art` = `schnell`) und
+werden wie alle Messpunkte sofort bis auf den Datenträger geschrieben, damit sie ein Einfrieren überstehen. Alle
+Auswertungen (Takt, Kernzuordnung, Zusammenfassung, Anzeige) verwenden nur das Raster. Einschränkungen: Der
+Sensor "Effective" misst seit der vorigen Abfrage; ein Rasterpunkt direkt nach schnellen Messpunkten deckt
+deshalb nur rund 100 ms statt 2 s ab und streut stärker. Die dichtere Abfrage belastet in diesen Sekunden einen
+Thread zusätzlich. Das geplante Lastende ist nur ungefähr bekannt, weil y-cruncher seine Laufzeit selbst zählt.
+
+**Temperaturschutz.** Abgebrochen wird, wenn die höchste gelesene Temperatur über zwei Messabstände hinweg (4 s)
+durchgehend und in mindestens drei Messpunkten in Folge bei oder über der Grenze liegt. Die Regel hängt an der
+Zeit, damit die schnelle Messung sie weder verschärft noch verzögert.
+
 **Protokollauswertung.** Dateien werden mit Wiederholungen gelesen; eine gesperrte oder abgeschnittene Datei
 ist ein eigener Befund ("unvollständig"), nie "bestanden" und nie "Rechenfehler". Welche Zeilen ein
 y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCruncherLogs.cs`.
@@ -149,7 +185,7 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 | Regel | Umsetzung | Nachweis |
 |---|---|---|
 | Ein einziger Schreibweg für CO | `SmuSingleCoreWriter`: je Aufruf ein Kern, Kern 0 bis 15, Wert -50 bis 0 | Quelltext-Test prüft den Wortlaut der Schranke und dass kein anderer Code Prozesse startet |
-| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
+| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15, Bereich Maximum bis +3; `PlatformGuard` lässt Maximum nur im Anhebungsversuch über den Startwert), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
 | Jeder gesetzte Wert wird danach gelesen und verglichen | Runner und Ports | Tests mit nachgebildeter SMU, die falsch antwortet |
 | Start nur nach ausdrücklicher Eingabe | Befehle zeigen ohne `--start ja` nur den Plan; das Menü fragt nach "ja" | Tests je Befehl |
 | Kein Start auf unpassendem Rechner | `SystemRequirements`: AMD, Familie 26, 32 logische Prozessoren, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
@@ -176,7 +212,9 @@ Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 un
   (`Preflight/RunView.cs`) Abschnitt, Test, Messpunkte und Ergebnisse. `Cli/LiveRunView.cs` zeichnet daraus
   eine feste Anzeige, die sich an Ort und Stelle aktualisiert. Sie ist nur mit `--anzeige tafel` aktiv (so ruft
   das Menü auf); der vollständige Text geht dann in die Mitschrift. Ohne die Option läuft der Text wie bisher
-  durch. Fehler der Anzeige werden abgefangen und beeinflussen den Lauf nicht.
+  durch. Fehler der Anzeige werden abgefangen und beeinflussen den Lauf nicht. Ein Zeitgeber zeichnet jede
+  Sekunde neu; im Kopf stehen ein wechselndes Zeichen und die Uhrzeit mit Sekunden als Lebenszeichen. Die Zeile
+  "CO im Test" nennt für jeden Kern die Zahl.
 - Ergebnisansicht nach dem Lauf; nach einem vorzeitigen Ende je Kern der zuletzt bestätigte CO-Wert und die
   Zahl der Fehler.
 - `ui-demo --ansicht ...` zeigt jede Ansicht mit künstlichen, so beschrifteten Werten; es startet, liest und
@@ -204,7 +242,7 @@ Feste Annahmen im Quelltext (für das spätere Ziel "alle Zen-5-Desktopmodelle" 
 
 - 16 Kerne, SMT an, zwei CCDs mit je 8 Kernen; Kern k hat die logischen Prozessoren 2k und 2k+1.
 - Taktgrenze im Ausgangszustand 5750 MHz, Schreibbereich 5750 bis 5950 MHz.
-- Wertebereich des Curve Optimizer -50 bis 0, des Curve Shaper -50 bis 0 (unten bis +15).
+- Wertebereich des Curve Optimizer -50 bis 0, des Curve Shaper -50 bis 0 (unten bis +15, Maximum im Anhebungsversuch bis +3).
 - y-cruncher-Binary für Zen 5; 512 MiB je Thread.
 
 Auf Hardware nur an einem einzelnen Ryzen 9 9950X3D erprobt und dort nicht vollständig:
@@ -218,6 +256,9 @@ Auf Hardware nur an einem einzelnen Ryzen 9 9950X3D erprobt und dort nicht volls
   WHEA-Ereignis oder ein echtes Fehlerprotokoll von y-cruncher aussieht (beides nur nach Beschreibung umgesetzt).
 - Die Auswertung der Kernzuordnung ist an den Sensordateien eines echten Laufs über alle 16 Kerne
   nachgerechnet; die Suche in 2er-Schritten und das neue Vorgehen beim Curve Shaper sind nur simuliert.
+- Der Anhebungsversuch und die schnelle Messung rund um Lastenden sind nur mit Nachbildungen getestet. Ob die
+  CPU positive Curve-Shaper-Werte annimmt, zeigt erst der Lauf; nimmt sie sie nicht an, wird der Versuch
+  übersprungen. Ob eine Anhebung einem eingefrorenen Kern hilft, ist eine Vermutung, die der Versuch prüft.
 - Unter Windows nicht geprüft: die feste Laufanzeige (Cursor-Positionierung, Sonderzeichen der Rahmen), Farben,
   Leeren des Verlaufs in Windows Terminal, Fenstervergrösserung, Bau des Programms.
 

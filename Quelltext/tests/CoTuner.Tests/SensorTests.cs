@@ -193,9 +193,9 @@ public sealed class SensorTests : IDisposable
         Assert.False(summary.ThermalTrip);
         Assert.True(summary.Usable(5));
         var lines = File.ReadAllLines(csv);
-        Assert.Equal("zeit_utc;tctl_c;ccd_c;leistung_w;takt_mhz;takt_effektiv_mhz;last_prozent;kernleistung_w;vid_v", lines[0]);
+        Assert.Equal("zeit_utc;tctl_c;ccd_c;leistung_w;takt_mhz;takt_effektiv_mhz;last_prozent;kernleistung_w;vid_v;art", lines[0]);
         Assert.Equal(summary.Samples, lines.Length - 1);
-        Assert.EndsWith(";61.0;0=60.0 1=55.0;180.5;0=5200.0 8=5650.0;0=5100.0 8=4900.0;;0=9.0;0=1.200", lines[1]);
+        Assert.EndsWith(";61.0;0=60.0 1=55.0;180.5;0=5200.0 8=5650.0;0=5100.0 8=4900.0;;0=9.0;0=1.200;raster", lines[1]);
         Assert.Contains("Tctl/Tdie max. 70.0 °C, CCD0 max. 60.0 °C, CCD1 max. 55.0 °C; Leistung max. 18", summary.Describe());
     }
 
@@ -218,6 +218,43 @@ public sealed class SensorTests : IDisposable
         Assert.Contains("95 °C", r2.AbortReason);
         Assert.True(hot.Reads >= 7);
         Assert.True(r2.Stop().ThermalTrip);
+    }
+
+    [Fact]
+    public void Schnelle_Messung_im_angemeldeten_Fenster_steht_nur_in_der_CSV_und_aendert_Raster_und_Temperaturschutz_nicht()
+    {
+        var csv = Path.Combine(_dir, "schnell.csv");
+        var source = new FakeSensors(_ => Raw(96)); // durchgehend über dem Grenzwert
+        var seen = 0;
+        var r = new SensorRecorder(source, 95, TimeSpan.FromMilliseconds(1000), csv, onSample: (_, _) => Interlocked.Increment(ref seen));
+        Assert.True(r.FastEnabled);
+        r.Start();
+        var window = r.Fast(TimeSpan.Zero, TimeSpan.FromSeconds(30));
+        // Nach gut einer halben Sekunde liegen mehrere schnelle Messpunkte vor, alle heiss, aber die Zeitregel (zwei
+        // Messabstände = 2 s) ist noch nicht erfüllt: kein Abbruch allein durch die dichtere Messung.
+        for (var i = 0; i < 400 && r.FastSamples < 4; i++) Thread.Sleep(5);
+        Assert.True(r.FastSamples >= 4);
+        Assert.Null(r.AbortReason);
+        r.EndFast(window, TimeSpan.Zero);
+        var fastAtEnd = r.FastSamples;
+        // Die Zeitregel greift wie bisher nach zwei Messabständen.
+        for (var i = 0; i < 1000 && r.AbortReason is null; i++) Thread.Sleep(5);
+        Assert.Contains("2 s durchgehend bei oder über 95 °C", r.AbortReason);
+        var summary = r.Stop();
+        Assert.True(summary.ThermalTrip);
+        Assert.True(r.FastSamples <= fastAtEnd + 1); // nach dem Fensterende wird nicht mehr schnell gemessen
+        var lines = File.ReadAllLines(csv).Skip(1).ToArray();
+        Assert.Equal(summary.Samples, lines.Count(l => l.EndsWith(";raster", StringComparison.Ordinal)));
+        Assert.Equal(r.FastSamples, lines.Count(l => l.EndsWith(";schnell", StringComparison.Ordinal)));
+        Assert.Equal(summary.Samples, seen); // Anzeige und Auswertung sehen nur das Raster
+        Assert.InRange(summary.Samples, 3, 5);
+        // Die Nachrechnung der Zuordnung liest aus der Datei ebenfalls nur das Raster.
+        Assert.Equal(summary.Samples, CoreMappingCheck.ReadCsv(csv).Count);
+
+        // Ist das Raster selbst schon fein, gibt es keine schnelle Messung.
+        var fine = new SensorRecorder(new FakeSensors(_ => Raw(60)), 95, TimeSpan.FromMilliseconds(50), null);
+        Assert.False(fine.FastEnabled);
+        Assert.Null(fine.Fast(TimeSpan.Zero, TimeSpan.FromSeconds(1)));
     }
 
     [Fact]

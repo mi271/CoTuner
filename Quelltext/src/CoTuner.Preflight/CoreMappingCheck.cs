@@ -195,12 +195,15 @@ public sealed class CoreMappingCheck(ISmuPort smu, MonitoredLoad load, TextWrite
         if (lines.Length == 0) return [];
         var head = lines[0].Split(';');
         int time = Array.IndexOf(head, "zeit_utc"), eff = Array.IndexOf(head, "takt_effektiv_mhz"), load = Array.IndexOf(head, "last_prozent");
+        var kind = Array.IndexOf(head, "art");
         if (time < 0 || eff < 0 || load < 0) throw new InvalidDataException($"'{path}': Spalten zeit_utc, takt_effektiv_mhz oder last_prozent fehlen.");
         var list = new List<SensorSample>();
         foreach (var line in lines.Skip(1))
         {
             var f = line.Split(';');
             if (f.Length <= Math.Max(time, Math.Max(eff, load))) continue;
+            // Zusätzliche schnelle Messpunkte rund um ein Lastende gehören nicht zum festen Raster der Auswertung.
+            if (kind >= 0 && f.Length > kind && f[kind] == SensorRecorder.FastMark) continue;
             if (!DateTime.TryParse(f[time], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)) continue;
             var none = new SortedDictionary<int, double>();
             list.Add(new SensorSample(t, null, none, null, none, Map(f[eff]), Map(f[load]), none));

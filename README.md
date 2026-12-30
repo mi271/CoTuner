@@ -1,4 +1,4 @@
-# CoTuner 0.22.1
+# CoTuner 0.23.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
@@ -69,12 +69,19 @@ der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in e
 2. **Curve Shaper:** Nur die Taktbereiche Mittel, Hoch und Maximum werden abgesenkt: erst 1 Punkt, danach in
    2er-Schritten, bei einem Fehler wird der Wert dazwischen geprüft. Minimum und Niedrig bleiben auf ihrem
    Ausgangswert und werden nur angehoben, falls der Rechner im Leerlauf einfriert.
+   Anhebungsversuch: Ist ein Kern in Phase 1 nur an einem Einfrieren gescheitert (nicht an einem Rechenfehler),
+   werden zuerst Minimum und Niedrig um 3 Punkte angehoben und dieser Kern mit dem eingefrorenen Wert getestet.
+   Hilft das nicht, wird zurückgestellt und dasselbe mit dem Taktbereich Maximum versucht (höchstens +3).
+   Behalten wird ein Versuch nur, wenn der Test besteht und der Takt nicht messbar sinkt. Sonst bleibt es beim
+   Ergebnis der CO-Suche.
 3. **Taktgrenze:** in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
 4. **Schlussprüfung** des Gesamtergebnisses.
 
 Während Suchlauf, Stabilitätstest und Probelauf zeigt das Fenster eine feste Anzeige, die sich an Ort und Stelle
 aktualisiert: Abschnitt, laufender Test mit Fortschritt, Temperatur, je Kern der bestätigte und der gerade
-getestete CO-Wert, Takt und Last, dazu die letzten Meldungen. Das vollständige Protokoll steht in der Mitschrift.
+getestete CO-Wert, Takt und Last, dazu die letzten Meldungen. Oben rechts stehen ein Zeichen, das jede Sekunde
+wechselt, und die Uhrzeit mit Sekunden: Bleiben beide stehen, arbeitet das Programm nicht mehr oder der Rechner
+ist eingefroren. Das vollständige Protokoll steht in der Mitschrift.
 Danach folgt eine Ergebnisansicht. Endet ein Suchlauf vorzeitig, zeigt sie je Kern den zuletzt bestätigten
 CO-Wert und welche Kerne Fehler hatten.
 
