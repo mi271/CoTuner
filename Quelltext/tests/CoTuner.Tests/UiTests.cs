@@ -116,8 +116,15 @@ public class UiTests
         Assert.Contains("voller Test mit -21 ohne Ergebnis (Temperaturgrenze", Text(view.Render()));
         Assert.Contains("ohne Stabilitätsergebnis: 95 °C erreicht", Text(view.Render()));
         Assert.DoesNotContain(view.Render(), l => l.Any(s => s.Text.Trim() is "Fehler" or "bestanden"));
+        // Die Werte aller Kopfzeilen beginnen in derselben Spalte: jede Beschriftung ist gleich breit, auch die längste.
+        var labels = view.Render().Where(l => l.Length > 1 && new[] { "Abschnitt", "Test", "Fortschritt", "Temperatur", "Letztes Ergebnis", "Aktuell" }.Contains(l[0].Text.Trim())).ToList();
+        Assert.True(labels.Count >= 5);
+        Assert.All(labels, l => { Assert.Equal(LiveRunView.LabelWidth, l[0].Text.Length); Assert.EndsWith(" ", l[0].Text); Assert.False(l[1].Text.StartsWith(' ')); });
         // Auch voll belegt (Phasen 2 und 3, vier Meldungen) bleibt die Anzeige unter der Fensterhöhe; ältere Meldungen stehen im Protokoll.
         for (var n = 0; n < 9; n++) view.Message("Meldung " + n, Tone.None);
+        // Die Liste zeigt Fehler und Entscheidungen; ihre Überschrift nennt beides neutral.
+        Assert.Contains(view.Render(), l => l.Length > 0 && l[0].Text == " LETZTE EREIGNISSE");
+        Assert.DoesNotContain("ENTSCHEIDUNGEN UND FEHLER", Text(view.Render()));
         FitsWindow(view.Render(), Ui.Rows - 3);
         Assert.DoesNotContain("Meldung 4", Text(view.Render()));
         Assert.Contains("Meldung 8", Text(view.Render()));
@@ -133,7 +140,7 @@ public class UiTests
         view.Part("Lastwechsel");
         var wide = view.Render();
         Assert.All(wide, l => Assert.True(l.Sum(s => s.Text.Length) <= Ui.Width - 1, string.Concat(l.Select(s => s.Text))));
-        Assert.Contains("Abschnitt       Vorlauf: ein sehr langer Abschnittstext", Text(wide));
+        Assert.Contains("Abschnitt        Vorlauf: ein sehr langer Abschnittstext", Text(wide));
         Assert.DoesNotContain("laut Plan", Text(wide));
         Assert.Contains("...   Teil: Lastwechsel", Text(wide));
         Assert.True(drawn > 0);

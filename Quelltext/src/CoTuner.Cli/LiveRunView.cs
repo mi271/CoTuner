@@ -6,7 +6,7 @@ namespace CoTuner.Cli;
 
 /// <summary>
 /// Anzeige während eines Suchlaufs: fester Kopf (Abschnitt, Test, Fortschritt, Temperatur gegen die Grenze, letztes
-/// Ergebnis), darunter die Werte je Kern nach CCD und die letzten Entscheidungen. Das Fenster wird an Ort und Stelle
+/// Ergebnis), darunter die Werte je Kern nach CCD und die letzten Ereignisse. Das Fenster wird an Ort und Stelle
 /// überschrieben, nichts läuft durch. Das vollständige Protokoll steht unabhängig davon in der Datei.
 /// Die Anzeige liest und zeigt nur; sie schreibt nichts auf die CPU und entscheidet nichts.
 /// </summary>
@@ -180,33 +180,33 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             lines.AddRange(Ui.TitleLines(title, alive + "   läuft seit " + Ui.Clock((now - _started).TotalSeconds)));
             // Ist die Zeile zu lang, wird der Abschnittstext gekürzt. Eine Dauer laut Plan steht hier bewusst nicht: sie galt
             // dem ganzen Lauf und las sich neben dem Abschnitt wie dessen Dauer.
-            var stageRoom = Math.Max(10, Ui.Width - 1 - 19);
-            lines.Add([new("   Abschnitt       ", Tone.Dim), new(_stage.Length <= stageRoom ? _stage : _stage[..(stageRoom - 3)] + "...", Tone.Strong)]);
+            var stageRoom = Math.Max(10, Ui.Width - 1 - LabelWidth);
+            lines.Add([Label("Abschnitt"), new(_stage.Length <= stageRoom ? _stage : _stage[..(stageRoom - 3)] + "...", Tone.Strong)]);
             if (_trial is { } t)
             {
                 var elapsed = Math.Min((now - _trialStart).TotalSeconds, _totalSeconds);
-                lines.Add(Fit([new("   Test            ", Tone.Dim), new(_description, Tone.Strong), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 1));
-                lines.Add([new("   Fortschritt     ", Tone.Dim), new(Ui.Bar(elapsed / Math.Max(1, _totalSeconds), 28), Tone.Heading),
+                lines.Add(Fit([Label("Test"), new(_description, Tone.Strong), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 1));
+                lines.Add([Label("Fortschritt"), new(Ui.Bar(elapsed / Math.Max(1, _totalSeconds), 28), Tone.Heading),
                     new(string.Create(inv, $"  {Ui.Clock(elapsed)} von {Ui.Clock(_totalSeconds)}")), new("   Rest rund " + Ui.Clock(_totalSeconds - elapsed), Tone.Dim)]);
             }
             else
             {
-                lines.Add([new("   Test            ", Tone.Dim), new("gerade keiner", Tone.Dim)]);
+                lines.Add([Label("Test"), new("gerade keiner", Tone.Dim)]);
                 var text = lastLogLine();
-                lines.Add([new("   Aktuell         ", Tone.Dim), new(text.Length <= Ui.Width - 21 ? text : text[..(Ui.Width - 24)] + "...")]);
+                lines.Add([Label("Aktuell"), new(text.Length <= Ui.Width - 2 - LabelWidth ? text : text[..(Ui.Width - 5 - LabelWidth)] + "...")]);
             }
             if (_sample?.MaxTemperatureC is { } temp)
             {
                 // Aktueller Wert und Höchstwert dieses Tests, jeder nach seiner eigenen Höhe gefärbt: ab 8 Grad unter der Grenze gelb, ab 3 Grad rot.
                 Tone ToneOf(double t) => t >= temperatureLimitC - 3 ? Tone.Bad : t >= temperatureLimitC - 8 ? Tone.Warn : Tone.Good;
                 var peak = _peak ?? temp;
-                lines.Add([new("   Temperatur      ", Tone.Dim), new(Ui.One(temp) + " \u00b0C", ToneOf(temp)),
+                lines.Add([Label("Temperatur"), new(Ui.One(temp) + " \u00b0C", ToneOf(temp)),
                     new("   Max ", Tone.Dim), new(Ui.One(peak) + " \u00b0C", ToneOf(peak)),
                     new(string.Create(inv, $"   Grenze {temperatureLimitC:0.#} \u00b0C"), Tone.Dim),
                     new(_sample.PackageW is { } w ? string.Create(inv, $"      Leistung {w:F0} W") : "", Tone.Dim)]);
             }
-            else lines.Add([new("   Temperatur      ", Tone.Dim), new("noch kein Messwert", Tone.Dim)]);
-            lines.Add(Fit([new("   Letztes Ergebnis", Tone.Dim), new(" " + _last.Text, _last.Tone)], 1));
+            else lines.Add([Label("Temperatur"), new("noch kein Messwert", Tone.Dim)]);
+            lines.Add(Fit([Label("Letztes Ergebnis"), new(_last.Text, _last.Tone)], 1));
             lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
 
             var vector = _trial?.Vector is { Length: > 0 } v ? v : _platformCo ?? _confirmed;
@@ -245,7 +245,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                         new("    Taktgrenze ", Tone.Dim), new(_boost is { } b ? b.ToString(inv) + " MHz" : "-", Tone.Strong)]);
                 lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
             }
-            lines.Add([new(" ENTSCHEIDUNGEN UND FEHLER", Tone.Heading), new("   (neueste unten; alles Weitere im Protokoll)", Tone.Dim)]);
+            lines.Add([new(" LETZTE EREIGNISSE", Tone.Heading), new("   (neueste unten; alles Weitere im Protokoll)", Tone.Dim)]);
             if (_messages.Count == 0) lines.Add([new("   noch keine", Tone.Dim)]);
             foreach (var (at, text, tone) in _messages)
             {
@@ -264,6 +264,12 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     /// Kürzt genau einen Teil einer Zeile (den frei formulierten Text) so, dass die ganze Zeile ins Fenster passt. Was rechts
     /// davon steht, bleibt vollständig sichtbar.
     /// </summary>
+    /// <summary>Breite des Beschriftungsfelds im Kopf: drei Zeichen Einzug, die längste Beschriftung ("Letztes Ergebnis") und ein Leerzeichen.</summary>
+    public const int LabelWidth = 20;
+
+    /// <summary>Beschriftung einer Kopfzeile, immer gleich breit, damit die Werte aller Zeilen in derselben Spalte beginnen.</summary>
+    private static Span Label(string name) => new(("   " + name).PadRight(LabelWidth), Tone.Dim);
+
     public static Span[] Fit(Span[] line, int flexible)
     {
         var over = line.Sum(s => s.Text.Length) - (Ui.Width - 1);
