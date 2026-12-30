@@ -109,6 +109,12 @@ public sealed record PlatformConfig
     /// Nicht Teil des Prüfwerts.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool NoFinalRelaxationLimit { get; init; }
+    /// <summary>
+    /// Ergebnisse ohne klare Aussage (Lastprogramm hängt wiederholt, Gegentest mit bestätigten Werten scheitert, Hilfsprogramm
+    /// oder Messung versagt wiederholt) unterbrechen den Lauf fortsetzbar, statt ihn zu beenden; Werte ändern sich dadurch
+    /// nie. Nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool PauseWhenUnclear { get; init; }
     /// <summary>Wie oft ein Test ohne Stabilitätsergebnis (Fehler des Testwerkzeugs) unverändert wiederholt wird.</summary>
     public int MaxToolErrorRetries { get; init; } = 2;
     /// <summary>Nummer des ersten Tests; im Suchlauf schliesst sie an Phase 1 an, damit Protokolldateien eindeutig bleiben.</summary>
@@ -272,6 +278,12 @@ public sealed class PlatformState
     public string? PausedDetail { get; set; }
     /// <summary>Wie oft die unteren Taktbereiche des Curve Shapers nach einem Einfrieren im Leerlauf angehoben wurden.</summary>
     public int IdleReliefs { get; set; }
+    /// <summary>Curve-Shaper-Werte vor einer Anhebung nach einem Einfrieren im Leerlauf, solange die CPU sie noch nicht angenommen hat.</summary>
+    public int[]? IdleRaiseFrom { get; set; }
+    /// <summary>Die CPU hat eine solche Anhebung nicht angenommen: Der Leerlauf wird danach nur noch über CO entschärft.</summary>
+    public bool IdleRaiseRefused { get; set; }
+    /// <summary>Test, in dem das Lastprogramm zuletzt nicht mehr reagierte; hängt derselbe Test gleich noch einmal, wird der Lauf unterbrochen.</summary>
+    public string? HungTest { get; set; }
     /// <summary>Wie oft nach einem Einfrieren im Leerlauf alle CO-Werte um einen Punkt zurückgenommen wurden (wenn der Curve Shaper ausgeschöpft war).</summary>
     public int IdleCoReliefs { get; set; }
     /// <summary>Takt unter leichter Last je CCD beim letzten bestandenen Test; Messgrösse für die Taktgrenze.</summary>
@@ -463,6 +475,17 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             // Kein Stabilitätsergebnis: Der Stand bleibt, derselbe Test wird neu angesetzt.
             decision = $"kein Stabilitätsergebnis ({o.Detail}), Test wird wiederholt";
         }
+        else if (o.Kind == OutcomeKind.ToolError && cfg.PauseWhenUnclear)
+            decision = Pause(s, t, PauseText.Tool(t.Id, s.ToolErrorRetries, o.Detail));
+        else if (o.Kind == OutcomeKind.Hang && cfg.PauseWhenUnclear && t.Kind is PlatformTrialKind.Baseline or PlatformTrialKind.Final)
+        {
+            // Kein klares Ergebnis und kein Kandidat, der sich verwerfen liesse: einmal wiederholen, dann fortsetzbar unterbrechen.
+            var test = $"{t.Kind}|{t.BoostLimitMHz}|{string.Join(',', t.Shaper)}|{string.Join(',', t.Co)}";
+            var again = s.HungTest == test;
+            decision = again ? Pause(s, t, PauseText.Hang(t.Id, t.Kind == PlatformTrialKind.Final ? "Schlussprüfung" : "Eingangstest vor dem Curve Shaper"))
+                : "Lastprogramm reagierte nicht mehr: kein Ergebnis, Test wird einmal wiederholt";
+            s.HungTest = again ? null : test;
+        }
         else if (o.IsInfrastructure)
         {
             decision = "kein Stabilitätsergebnis, Lauf angehalten";
@@ -490,8 +513,17 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             };
         }
         if (o.Kind != OutcomeKind.ToolError) s.ToolErrorRetries = 0;
+        if (o.Kind != OutcomeKind.Hang) s.HungTest = null;
         s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, o.Kind, o.PerformanceMHz, light, decision) { SuspectCores = o.SuspectCores, Detail = o.Detail, TopMHzPerCcd = TopPerCcd(o) });
         log.Write("platform_trial_finished", new { trial = t.Id, kind = t.Kind, outcome = o.Kind, fullLoadMHz = o.PerformanceMHz, lightLoadMHz = light, decision });
+    }
+
+    private string Pause(PlatformState s, PlatformTrial t, string detail)
+    {
+        s.PausedDetail = detail;
+        s.ToolErrorRetries = 0;
+        log.Write("platform_paused", new { trial = t.Id, detail });
+        return "kein Ergebnis, Lauf fortsetzbar unterbrochen";
     }
 
     /// <summary>Wie <see cref="Optimizer.ApplyUnconfirmedStart"/>, für die Phasen 2 und 3.</summary>
@@ -512,6 +544,8 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
     /// </summary>
     private string? IdleRelief(PlatformState s)
     {
+        if (s.IdleRaiseRefused) return null;
+        var before = (int[])s.Shaper.Clone();
         var changed = false;
         for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, s.Shaper.Length); r++)
         {
@@ -524,6 +558,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             changed = true;
         }
         if (!changed) return null;
+        s.IdleRaiseFrom ??= before;
         s.IdleReliefs++;
         log.Write("idle_relief", new { shaper = s.Shaper, count = s.IdleReliefs });
         return $"Einfrieren im Leerlauf: untere Taktbereiche des Curve Shapers angehoben auf [{string.Join(" ", s.Shaper.Take(PlatformConfig.IdleRegions))}], gleicher Test wird wiederholt";
@@ -559,12 +594,10 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
 
     /// <summary>
     /// Eingangstest nicht bestanden, Regel wie bei der Endprüfung der CO-Suche: Ein eindeutiger Kern geht einen Punkt zurück,
-    /// sonst alle in Frage kommenden; danach läuft der Eingangstest erneut. Ein erster Hänger wird nur wiederholt.
+    /// sonst alle in Frage kommenden; danach läuft der Eingangstest erneut.
     /// </summary>
     private string RelaxAfterBaseline(PlatformState s, Observation o)
     {
-        if (o.Kind == OutcomeKind.Hang && !(s.History.LastOrDefault() is { Kind: PlatformTrialKind.Baseline, Outcome: OutcomeKind.Hang } h && h.Co.SequenceEqual(s.Co) && h.Shaper.SequenceEqual(s.Shaper)))
-            return "Eingangstest: Lastprogramm reagierte nicht mehr, Test wird einmal wiederholt";
         var lowered = Enumerable.Range(0, s.Co.Length).Where(c => s.Co[c] < cfg.CoReference).ToArray();
         if (lowered.Length == 0)
         {
@@ -604,6 +637,33 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             s.Phase = PlatformPhase.Shaper;
         }
         return "Ausgangspunkt bestätigt";
+    }
+
+    /// <summary>
+    /// Der Curve Shaper hat eine Anhebung nach einem Einfrieren im Leerlauf nicht angenommen (nach dem Schreiben anders
+    /// gelesen). Das Einfrieren selbst ist belegt: Statt der Anhebung gehen alle CO-Werte einen Punkt zurück. False, wenn die
+    /// Abweichung nicht von dieser Anhebung stammt; dann hält der Lauf wie bei jeder anderen Abweichung an.
+    /// </summary>
+    public bool ReplaceRefusedIdleRaise(PlatformState s, PlatformTrial t, PlatformSettings back)
+    {
+        if (s.IdleRaiseFrom is not { } from || back.BoostLimitMHz != t.BoostLimitMHz || back.Shaper.Length != t.Shaper.Length) return false;
+        for (var r = 0; r < t.Shaper.Length; r++)
+            if (back.Shaper[r] != t.Shaper[r] && (r >= PlatformConfig.IdleRegions || t.Shaper[r] <= from[r])) return false;
+        for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, s.Shaper.Length); r++)
+        {
+            if (s.Shaper[r] <= from[r]) continue;
+            s.Shaper[r] = from[r];
+            s.RegionResult[r] = "Anhebung nach Einfrieren im Leerlauf von der CPU nicht angenommen";
+        }
+        s.IdleRaiseFrom = null;
+        s.IdleRaiseRefused = true;
+        var lowered = s.Co.Any(v => v < cfg.CoReference);
+        if (lowered) { RelaxAllCo(s); s.CoTrial = null; s.IdleCoReliefs++; }
+        var decision = "Einfrieren im Leerlauf: Die CPU hat die Anhebung des Curve Shapers nicht angenommen" + (lowered ? $"; stattdessen CO aller Kerne einen Punkt zurück auf [{string.Join(" ", s.Co)}], Test wird wiederholt" : ", Test wird ohne sie wiederholt");
+        s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, OutcomeKind.ToolError, null, null, decision)
+            { Detail = $"Gesetzt Curve Shaper [{string.Join(" ", t.Shaper)}], gelesen [{string.Join(" ", back.Shaper)}]. Kein Test gelaufen." });
+        log.Write("idle_raise_refused", new { trial = t.Id, shaper = t.Shaper, readback = back.Shaper, co = s.Co });
+        return true;
     }
 
     private static string LiftName(int stage) => stage == 0 ? "Taktbereiche Minimum und Niedrig" : "Taktbereich Maximum";
@@ -950,7 +1010,7 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
             if (state.Phase is not (PlatformPhase.Halted or PlatformPhase.Done) && _optimizer.ApplyGainRule(state)) store.Save(state);
         }
 
-        while (state.Phase is not (PlatformPhase.Done or PlatformPhase.Halted))
+        while (state.PausedDetail is null && state.Phase is not (PlatformPhase.Done or PlatformPhase.Halted))
         {
             var trial = _optimizer.Next(state);
             if (trial is null) break;
@@ -969,7 +1029,20 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
                 store.Save(state);
                 continue;
             }
-            if (!WriteAndVerify(state, trial.Co, trial.Settings, "trial")) break;
+            if (state.IdleRaiseFrom is not null && trial.Kind != PlatformTrialKind.Lift)
+            {
+                var raised = Write(trial.Co, trial.Settings, state, "trial");
+                if (!raised.Ok && raised.CoOk && _optimizer.ReplaceRefusedIdleRaise(state, trial, raised.Back))
+                {
+                    state.InFlight = null;
+                    if (!WriteAndVerify(state, state.Co, state.Validated, "confirmed")) break;
+                    store.Save(state);
+                    continue;
+                }
+                if (!raised.Ok) { HaltOnMismatch(state, "trial"); break; }
+                state.IdleRaiseFrom = null;
+            }
+            else if (!WriteAndVerify(state, trial.Co, trial.Settings, "trial")) break;
             // Ab hier zählt ein Absturz für die Testwerte.
             state.InFlightWritten = true;
             state.UnconfirmedStart = null;
@@ -988,6 +1061,13 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
             catch (Exception ex) when (ex is not ProcessDeathSimulation)
             {
                 state.InFlight = null;
+                if (cfg.PauseWhenUnclear)
+                {
+                    state.PausedDetail = PauseText.Error(trial.Id, ex);
+                    log.Write("platform_paused", new { trial = trial.Id, detail = state.PausedDetail });
+                    store.Save(state);
+                    break;
+                }
                 state.Phase = PlatformPhase.Halted;
                 state.HaltDetail = $"{ex.GetType().Name}: {ex.Message}";
                 log.Write("platform_halted", new { detail = state.HaltDetail, trial = trial.Id });
@@ -1073,12 +1153,17 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
     private bool WriteAndVerify(PlatformState state, int[] co, PlatformSettings settings, string purpose)
     {
         if (Write(co, settings, state, purpose).Ok) return true;
+        HaltOnMismatch(state, purpose);
+        return false;
+    }
+
+    private void HaltOnMismatch(PlatformState state, string purpose)
+    {
         state.InFlight = null;
         state.Phase = PlatformPhase.Halted;
         state.HaltDetail = $"Die nach dem Setzen gelesenen Werte weichen ab ({purpose}).";
         log.Write("platform_halted", new { detail = state.HaltDetail });
         store.Save(state);
-        return false;
     }
 
     private void Finish(PlatformState state)

@@ -112,6 +112,8 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
             "paused" or "platform_paused" => ($"Unterbrochen ohne Stabilitätsergebnis: {S("detail")}", Tone.Warn),
             "done" => ("Phase 1 abgeschlossen: CO je Kern gefunden", Tone.Good),
             "idle_relief" => ($"Einfrieren im Leerlauf: untere Taktbereiche des Curve Shaper angehoben ({S("shaper")})", Tone.Warn),
+            "idle_raise_refused" => ("Curve-Shaper-Anhebung von der CPU nicht angenommen: stattdessen CO einen Punkt zurück", Tone.Warn),
+            "baseline_relaxed" => null,
             "idle_co_relief" => ("Einfrieren im Leerlauf: alle CO-Werte einen Punkt zurück", Tone.Warn),
             "shaper_region_closed" => ($"Curve Shaper, Taktbereich {S("region")}: fertig bei {S("value")} ({S("reason")})", Tone.Strong),
             "boost_closed" => ($"Taktgrenze: fertig bei {S("limit")} MHz ({S("reason")})", Tone.Strong),

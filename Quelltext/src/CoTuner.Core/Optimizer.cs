@@ -237,7 +237,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
         }
         if (o.Kind == OutcomeKind.ToolError)
         {
-            if (++s.ToolErrorRetries > cfg.MaxToolErrorRetries) Halt(s, HaltReason.ToolError, o.Detail);
+            if (++s.ToolErrorRetries > cfg.MaxToolErrorRetries && !Pause(s, t, PauseText.Tool(t.Id, s.ToolErrorRetries, o.Detail))) Halt(s, HaltReason.ToolError, o.Detail);
             return; // Test wird unverändert neu angesetzt; kein Stabilitätsergebnis.
         }
         s.ToolErrorRetries = 0;
@@ -253,6 +253,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
                 log.Write("timeout_confirmed", new { trial = original.Id, kind = original.Kind, core = original.Core, candidate = original.Candidate });
                 ApplyResult(s, original, new Observation(OutcomeKind.Hang, 0, Detail: "Timeout zweimal, Gegentest bestanden"));
             }
+            else if (Pause(s, t, PauseText.CounterTest(t.Id, o.Kind))) { }
             else if (o.Kind == OutcomeKind.Hang)
                 Halt(s, HaltReason.TimeoutNotAttributable,
                     "Auch der Gegentest mit bestätigten Werten überschreitet das Zeitlimit; Ursache vermutlich nicht der CO-Wert.");
@@ -294,7 +295,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
             s.TimeoutProbe = null;
             if (t.Kind == TrialKind.Baseline)
                 Halt(s, HaltReason.TimeoutNotAttributable, "Startvektor überschreitet das Zeitlimit zweimal; er gilt nicht als bestätigt.");
-            else
+            else if (!Pause(s, t, PauseText.Hang(t.Id, "Endprüfung")))
                 Halt(s, HaltReason.FinalValidationFailed, "Endvalidierung überschreitet das Zeitlimit zweimal; keine Empfehlung.");
             return;
         }
@@ -658,6 +659,16 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
 
     public int[] FinalVector(TunerState s) =>
         s.Cores.Select(c => Math.Min(c.Current + cfg.SafetyMargin, cfg.ReferenceOffset)).ToArray();
+
+    /// <summary>Unterbricht den Lauf fortsetzbar, ohne einen Wert zu ändern; der Test wird beim Fortsetzen neu angesetzt. False = Regel nicht aktiv.</summary>
+    private bool Pause(TunerState s, TrialSpec t, string detail)
+    {
+        if (!cfg.PauseWhenUnclear) return false;
+        s.PausedDetail = detail;
+        s.ToolErrorRetries = 0;
+        log.Write("paused", new { trial = t.Id, detail });
+        return true;
+    }
 
     private void Halt(TunerState s, HaltReason reason, string? detail)
     {

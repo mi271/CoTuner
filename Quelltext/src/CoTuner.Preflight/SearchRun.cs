@@ -77,7 +77,7 @@ public sealed record SearchPlan
         StartCo = phaseOneResult, CoReference = 0, ShaperStep = Step >= 2 ? 2 : 1, ShaperFirstStep = 1, ShaperFirstRegion = Step >= 2 ? PlatformConfig.IdleRegions : 0,
         GainWindow = GainWindow, ShaperFloor = PlatformConfig.HardShaperFloor,
         BoostStepMHz = 25, MaxBoostRaiseMHz = PlatformConfig.HardMaxBoostRaiseMHz,
-        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true, NoFinalRelaxationLimit = true, NoGainStop = !StopAtNoGain,
+        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true, NoFinalRelaxationLimit = true, PauseWhenUnclear = true, NoGainStop = !StopAtNoGain,
         IdleMinutes = Math.Round(Minutes * 0.2, 2), FinalIdleMinutes = Math.Round(FinalMinutes * 0.25, 2),
     };
 
@@ -132,7 +132,7 @@ public sealed record SearchPlan
             BaselineMinutes = Minutes, PerCoreMinutes = Minutes, ComboMinutes = Minutes, FinalValidationMinutes = FinalMinutes,
             MaxTrials = 2000, MaxRuntimeHours = 96, MaxSystemCrashes = 20, MaxFailuresPerCore = 8,
             // Keine Absturzgrenze und keine Grenze der Rücknahmen in der Endprüfung. Die Zahlenwerte bleiben nur stehen, damit ältere Läufe fortsetzbar sind.
-            NoCrashLimit = true, NoFinalRelaxationLimit = true,
+            NoCrashLimit = true, NoFinalRelaxationLimit = true, PauseWhenUnclear = true,
             // Kerne einzeln kurz vortesten, damit ein Einfrieren sofort einem Kern zuzuordnen ist.
             SingleCorePretest = true, NoGainStop = !StopAtNoGain, PretestMinutes = PretestSeconds / 60.0,
         }
@@ -226,6 +226,9 @@ public sealed record SearchPlan
                  Taktbereiche Minimum und Niedrig um 3 Punkte angehoben (mehr Spannung bei niedrigem Takt) und derselbe Test läuft
                  erneut. Obergrenze: +15, und nie höher, als dass Curve Shaper plus CO bei jedem Kern höchstens 0 ergibt. Ist das
                  ausgeschöpft, gehen alle CO-Werte einen Punkt zurück (höchstens 3 mal); danach gilt die Regel des jeweiligen Tests.
+                 Nimmt die CPU die Anhebung nicht an, geht stattdessen sofort CO auf allen Kernen einen Punkt zurück.
+                 Unklare Ergebnisse (Lastprogramm hängt wiederholt, Hilfsprogramm oder Messung versagt wiederholt) ändern keinen
+                 Wert: Der Lauf wird unterbrochen, nennt den Grund und lässt sich mit Menüpunkt 3 fortsetzen.
                  Besteht der Eingangstest nicht, geht der betroffene Kern einen CO-Punkt zurück, ohne eindeutigen Kern alle
                  abgesenkten; dann läuft er erneut, notfalls bis CO 0. Der Anhebungsversuch entfällt in diesem Fall.
               7. Phase 3, Taktgrenze: in Schritten von 25 MHz über den gelesenen Wert, höchstens +200 MHz. Ein Schritt wird nur

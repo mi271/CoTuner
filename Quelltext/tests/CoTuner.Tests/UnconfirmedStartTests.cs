@@ -250,18 +250,13 @@ public class UnconfirmedStartTests
         }
 
         var (opt, s) = New();
-        // Eindeutiger Kern: nur dieser. Gruppe: nur sie. Einfrieren oder Volllast: alle. Hänger: erst beim zweiten Mal.
+        // Eindeutiger Kern: nur dieser. Gruppe: nur sie. Einfrieren oder Volllast: alle.
         Step(opt, s, new Observation(OutcomeKind.ComputeError, 5) { SuspectCores = [2] });
         Assert.Equal([-20, weakest, -14, -12], s.Co);
         Step(opt, s, new Observation(OutcomeKind.ComputeError, 5) { SuspectCores = [0, 3] });
         Assert.Equal([-19, weakest, -14, -11], s.Co);
         Step(opt, s, new Observation(OutcomeKind.SystemCrash, 5) { Part = "Lastwechsel" });
         Assert.Equal([-18, weakest + 1, -13, -10], s.Co);
-        Step(opt, s, new Observation(OutcomeKind.Hang, 5));
-        Assert.Equal([-18, weakest + 1, -13, -10], s.Co);
-        Step(opt, s, new Observation(OutcomeKind.Hang, 5));
-        Assert.Equal([-17, weakest + 2, -12, -9], s.Co);
-        Assert.Contains("wiederholt", s.History[^1].Decision);
         Step(opt, s, new Observation(OutcomeKind.Pass, 12));
         // Kein tieferer Versuch mit Werten, die schon ohne ihn nicht bestanden haben.
         Assert.Equal(PlatformTrialKind.Shaper, Step(opt, s, new Observation(OutcomeKind.Pass, 12)).Kind);

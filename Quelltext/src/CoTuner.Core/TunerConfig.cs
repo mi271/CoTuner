@@ -72,6 +72,12 @@ public sealed record TunerConfig
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool NoFinalRelaxationLimit { get; init; }
     /// <summary>
+    /// Ergebnisse ohne klare Aussage (Lastprogramm hängt wiederholt, Gegentest mit bestätigten Werten scheitert, Hilfsprogramm
+    /// oder Messung versagt wiederholt) unterbrechen den Lauf fortsetzbar, statt ihn zu beenden; Werte ändern sich dadurch
+    /// nie. Nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool PauseWhenUnclear { get; init; }
+    /// <summary>
     /// Nur Descent: Der Abstieg endet für einen Kern, wenn sein bester Takt bei geringer Last aus den letzten
     /// <see cref="GainWindow"/> Runden den besten davor um weniger als diesen Wert übertrifft. 0 = Kriterium aus.
     /// </summary>

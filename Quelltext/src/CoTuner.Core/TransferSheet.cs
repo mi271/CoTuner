@@ -97,7 +97,7 @@ public static class TransferSheet
             sb.AppendLine();
             sb.AppendLine("Der Lauf ist nicht mit bestandener Schlussprüfung beendet. Es gibt deshalb keinen Wertesatz zum Übertragen.");
             if ((co.PausedDetail ?? platform?.PausedDetail) is { } paused)
-                sb.AppendLine("Der Lauf wurde ohne Stabilitätsergebnis unterbrochen (Temperaturgrenze oder Abbruch) und kann fortgesetzt werden: " + paused);
+                sb.AppendLine("Der Lauf wurde ohne Stabilitätsergebnis unterbrochen und kann fortgesetzt werden: " + paused);
             sb.AppendLine("Stand: " + (co.Phase != Phase.Done ? $"Phase 1 (CO) {co.Phase}{(co.HaltDetail is null ? "" : ": " + co.HaltDetail)}"
                 : platform is null ? "Phase 1 abgeschlossen, Phasen 2 und 3 nicht begonnen"
                 : $"Phasen 2 und 3 {platform.Phase}{(platform.HaltDetail is null ? "" : ": " + platform.HaltDetail)}"));

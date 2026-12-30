@@ -134,7 +134,8 @@ public static partial class Program
 
         Hänger:      Reagiert in der CO-Suche das Lastprogramm nicht mehr, wird der Test einmal
                      wiederholt. Hängt er wieder, folgt ein Gegentest mit bestätigten Werten. Besteht
-                     dieser, gilt der neue Wert als instabil.
+                     dieser, gilt der neue Wert als instabil. Bleibt die Ursache unklar, ändert sich
+                     kein Wert: Der Lauf pausiert, nennt den Grund und geht mit Menüpunkt 3 weiter.
 
         Grenze:      Ein bestandener Lauf beweist keine dauerhafte Stabilität. Er zeigt nur, dass diese
                      Tests in dieser Zeit fehlerfrei liefen.

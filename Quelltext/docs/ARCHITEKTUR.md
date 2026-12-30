@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.29.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.29.2. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -139,7 +139,7 @@ mehr wirkt. Auf anderer Hardware ist das nicht nachgemessen.
 
 **Eingangstest nicht bestanden** (`RelaxAfterBaseline`): Regel wie bei der Endprüfung der CO-Suche. Ein eindeutiger
 Kern geht einen CO-Punkt zurück, sonst alle abgesenkten; dann läuft der Eingangstest erneut. Schluss ist erst bei CO 0.
-Ein erster Hänger wird nur wiederholt. Wurden Werte zurückgenommen, entfällt der Anhebungsversuch.
+Wurden Werte zurückgenommen, entfällt der Anhebungsversuch.
 
 **Anhebungsversuch** (`PlatformLift`, Phase `Lift` zwischen Eingangstest und Absenken). Er findet nur statt,
 wenn in Phase 1 bei mindestens einem Kern der Wert direkt unter seinem Ergebnis geprüft wurde und laut
@@ -194,6 +194,15 @@ Ein Test dauert in der Voreinstellung 12 Minuten und besteht aus:
 Bestanden ist ein Test nur ohne Rechenfehler, ohne Absturz oder Hänger des Lastprogramms, ohne neues
 WHEA-Ereignis und mit vollständig auswertbarem Protokoll. Alles Unklare gilt als nicht bestanden und führt zu
 keiner Korrektur.
+
+**Fortsetzbare Unterbrechung** (`PauseWhenUnclear`). Bleibt ein Ergebnis unklar, ändert der Lauf keinen Wert, sondern
+unterbricht mit Grund und Hinweis (`PausedDetail`, Ereignisse `paused`/`platform_paused`); Menüpunkt 3 setzt den Test neu an:
+Endprüfung, Eingangstest oder Schlussprüfung hängt zweimal hintereinander; der Gegentest mit bestätigten Werten scheitert;
+Hilfsprogramm oder Messung versagt dreimal hintereinander oder mit einer Ausnahme. Endgültig hält der Lauf nur noch bei CO 0
+ohne bestandenen Test und bei Werten, die anders zurückgelesen werden als gesetzt.
+
+**Anhebung nach Leerlauf-Freeze abgelehnt** (`ReplaceRefusedIdleRaise`). Liest sich nur die Anhebung der unteren Taktbereiche
+anders zurück als gesetzt, geht stattdessen CO auf allen Kernen einen Punkt zurück; weitere Anhebungen entfallen.
 
 **Absturz vor Testbeginn.** Stürzt der Rechner ab, bevor das Setzen der Testwerte durch Zurücklesen bestätigt ist, hat
 der Test nicht begonnen. Das Fortsetzen wertet ihn als "ohne Ergebnis": keine Rücknahme, kein ausgeschlossener Wert, derselbe

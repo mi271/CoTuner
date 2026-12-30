@@ -194,6 +194,17 @@ public sealed class TimeoutProbe
     public TrialSpec? Original { get; set; }
 }
 
+/// <summary>Meldungen für fortsetzbar unterbrochene Läufe: was geschah und was der Benutzer tun kann.</summary>
+public static class PauseText
+{
+    private const string Again = "Kein Ergebnis, es wurde nichts zurückgenommen. Menüpunkt 3 wiederholt den Test. ";
+    private const string Check = "Tritt es wieder auf: mit CO 0 im UEFI den Stabilitätstest (Menüpunkt 5) laufen lassen. Scheitert auch er, liegt die Ursache nicht an den gesuchten Werten, sondern zum Beispiel an RAM oder Kühlung.";
+    public static string Hang(int trial, string test) => $"Test {trial} ({test}): Das Lastprogramm hat zweimal hintereinander nicht mehr reagiert. {Again}{Check}";
+    public static string CounterTest(int trial, OutcomeKind kind) => $"Test {trial}: Auch der Gegentest mit bereits bestätigten Werten ist gescheitert ({(kind == OutcomeKind.Hang ? "Lastprogramm reagierte nicht" : kind switch { OutcomeKind.ComputeError => "Rechenfehler", OutcomeKind.SystemCrash => "Einfrieren oder Neustart", OutcomeKind.WheaError => "WHEA-Hardwarefehler", _ => "Lastprogramm abgestürzt" })}). {Again}{Check}";
+    public static string Tool(int trial, int times, string? detail) => $"Test {trial}: Ein Hilfsprogramm oder die Messung hat {times}-mal hintereinander versagt ({detail}). {Again}Vorher den Rechner neu starten und mit Menüpunkt 9 die Programme prüfen.";
+    public static string Error(int trial, Exception ex) => $"Test {trial}: Fehler im Programm oder in der Messung ({ex.GetType().Name}: {ex.Message}). {Again}Vorher den Rechner neu starten und mit Menüpunkt 9 die Programme prüfen.";
+}
+
 /// <summary>
 /// Regel für Abstürze, bevor das Setzen der Testwerte bestätigt ist: Der Test hat nicht begonnen, also gibt es kein Ergebnis.
 /// Derselbe Test wird wiederholt. Erst der dritte Absturz in Folge an derselben Stelle mit denselben Werten zählt als nicht

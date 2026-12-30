@@ -40,7 +40,7 @@ public sealed class TunerRunner(
             else if (_optimizer.ReopenNoGainCores(state)) store.Save(state);
         }
 
-        while (state.Phase is not (Phase.Done or Phase.Halted))
+        while (state.PausedDetail is null && state.Phase is not (Phase.Done or Phase.Halted))
         {
             var trial = _optimizer.Next(state);
             if (trial is null) break;
@@ -72,6 +72,13 @@ public sealed class TunerRunner(
                 // Ein Fehler im Tool oder Testadapter darf den Lauf nie unkontrolliert beenden und sagt
                 // nichts über den Kandidaten aus: anhalten, bestätigten Stand sichern, Referenz wiederherstellen.
                 state.InFlight = null;
+                if (cfg.PauseWhenUnclear)
+                {
+                    state.PausedDetail = PauseText.Error(trial.Id, ex);
+                    log.Write("paused", new { trial = trial.Id, detail = state.PausedDetail });
+                    store.Save(state);
+                    break;
+                }
                 state.Phase = Phase.Halted;
                 state.HaltReason = HaltReason.InternalError;
                 state.HaltDetail = $"{ex.GetType().Name}: {ex.Message}";

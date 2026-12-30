@@ -92,6 +92,7 @@ public static partial class Program
         var failures = 0;
         int? boostStart = null;
         int[]? reached = null;
+        string? paused = null;
         IReadOnlyList<FailureRecord> failureList = [];
         var runDir = LastTune?.RunDir ?? "(kein Laufordner angelegt)";
         try
@@ -109,6 +110,7 @@ public static partial class Program
                 // Zuletzt bestätigter Stand: in den Phasen 2 und 3 deren CO-Werte, sonst die der CO-Suche.
                 reached = platform?.Co is { Length: > 0 } pc ? pc : co?.Validated is { Length: > 0 } cv ? cv : null;
                 boostStart = platform?.BoostStartMHz;
+                paused = platform?.PausedDetail ?? co?.PausedDetail;
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException or TunerStartException)
@@ -117,7 +119,7 @@ public static partial class Program
         }
         Ui.Title("Ergebnis des Suchlaufs");
         Ui.Blank();
-        foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, failures, LastTune?.CoRestored, LastTune?.PlatformRestored, runDir, logPath, lastLines, boostStart, reached, failureList)) Ui.Line(line);
+        foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, failures, LastTune?.CoRestored, LastTune?.PlatformRestored, runDir, logPath, lastLines, boostStart, reached, failureList, paused)) Ui.Line(line);
     }
 
     private static string? Ask(string prompt, string hint = "")

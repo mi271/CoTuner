@@ -224,7 +224,7 @@ public static class Ui
 
     /// <summary>Ergebnisansicht nach einem Suchlauf.</summary>
     public static IEnumerable<Span[]> ResultLines(bool ok, TuneResult? result, int coresPerCcd, int failures, bool? coRestored, bool? platformRestored,
-        string runDir, string logPath, IReadOnlyList<string> lastLogLines, int? boostStartMHz = null, int[]? reached = null, IReadOnlyList<FailureRecord>? failureList = null)
+        string runDir, string logPath, IReadOnlyList<string> lastLogLines, int? boostStartMHz = null, int[]? reached = null, IReadOnlyList<FailureRecord>? failureList = null, string? paused = null)
     {
         var inv = CultureInfo.InvariantCulture;
         failureList ??= [];
@@ -237,6 +237,8 @@ public static class Ui
         var unassigned = failureList.Count(f => f.SuspectCores is not { Length: > 0 });
         yield return ok
             ? [new("   \u2588 ", Tone.Good), new("Der Suchlauf ist vollständig durchgelaufen.", Tone.Good)]
+            : paused is not null
+            ? [new("   \u2588 ", Tone.Warn), new("Der Suchlauf ist unterbrochen und lässt sich fortsetzen.", Tone.Warn)]
             : [new("   \u2588 ", Tone.Bad), new("Der Suchlauf wurde NICHT regulär beendet.", Tone.Bad)];
         yield return [];
         yield return [new(" ZUSTAND DER CPU JETZT", Tone.Heading)];
@@ -293,6 +295,18 @@ public static class Ui
                 }
                 yield return [];
                 lastLogLines = [.. lastLogLines.TakeLast(5)];
+            }
+            if (paused is not null)
+            {
+                yield return [new(" GRUND", Tone.Heading)];
+                foreach (var l in Wrap(ViewingEventLog.SingleLine(paused), Width - 6)) yield return [new("   " + l)];
+                yield return [];
+                yield return [new(" NÄCHSTER SCHRITT", Tone.Heading)];
+                yield return [new("   "), new("Menüpunkt 3", Tone.Strong), new(" setzt den Lauf mit dem gespeicherten Stand fort.")];
+                yield return [];
+                yield return [new("   Ordner des Laufs: ", Tone.Dim), new(runDir, Tone.Dim)];
+                yield return [new("   Protokoll:        ", Tone.Dim), new(logPath, Tone.Dim)];
+                yield break;
             }
             yield return [new(" WAS ZULETZT GESCHAH", Tone.Heading), new("   (letzte Zeilen des Protokolls)", Tone.Dim)];
             foreach (var l in lastLogLines) yield return [new("   " + (l.Length <= Width - 5 ? l : l[..(Width - 8)] + "..."))];
