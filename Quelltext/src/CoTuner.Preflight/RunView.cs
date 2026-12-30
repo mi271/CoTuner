@@ -22,6 +22,11 @@ public interface IRunView
     /// laufende Laststufe, nicht ein Messwert: Hintergrundlast und kurze Messlücken ändern daran nichts.
     /// </summary>
     void Loaded(IReadOnlyCollection<int> cores) { }
+    /// <summary>
+    /// Das Suchverfahren hat einen Fehler einem Kern zugeordnet (auch nach einem Einfrieren, beim Fortsetzen): Dieser Kern hat
+    /// den Wert nicht bestanden. Fehler ohne eindeutigen Kern werden hier nicht gemeldet.
+    /// </summary>
+    void CoreFailed(int core, int value) { }
     void TestFinished(TrialSpec trial, Observation observation);
     /// <summary>Entscheidung oder Ereignis des Suchverfahrens in einem Satz.</summary>
     void Message(string text, Tone tone);
@@ -73,6 +78,10 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
         inner.Write(type, data);
         try
         {
+            if (type == "candidate_failed" && JsonSerializer.SerializeToElement(data, Json.Options) is { ValueKind: JsonValueKind.Object } failed
+                && failed.TryGetProperty("core", out var failedCore) && failedCore.TryGetInt32(out var core)
+                && failed.TryGetProperty("value", out var failedValue) && failedValue.TryGetInt32(out var value))
+                view.CoreFailed(core, value);
             if (Describe(type, data) is { } message) view.Message(message.Text, message.Tone);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { /* Anzeige darf den Lauf nie stören */ }
@@ -97,7 +106,7 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
             "finished_early" => ("CO-Suche auf Wunsch vorzeitig abgeschlossen", Tone.Strong),
             "isolation_started" => ($"Fehler ohne eindeutigen Kern: Auslöser wird gesucht unter Kern {S("suspects")}", Tone.Warn),
             "final_relaxed" => ($"Schlussprüfung nicht bestanden: Kern {S("cores")} geht einen Punkt zurück", Tone.Warn),
-            "timeout_inconclusive" => ($"Test {S("trial")} ohne klares Ergebnis: {S("action")}", Tone.Warn),
+            "timeout_inconclusive" => ($"Test ohne klares Ergebnis: {S("action")}", Tone.Warn),
             "halted" or "platform_halted" => ($"Der Lauf hält an: {S("detail")}", Tone.Bad),
             "paused" or "platform_paused" => ($"Unterbrochen ohne Stabilitätsergebnis: {S("detail")}", Tone.Warn),
             "done" => ("Phase 1 abgeschlossen: CO je Kern gefunden", Tone.Good),

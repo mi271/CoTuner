@@ -192,7 +192,7 @@ public static class Ui
 
     public static IEnumerable<Span[]> CoreTable(int coreCount, int coresPerCcd, params (string Label, Func<int, Span> Cell)[] rows)
     {
-        const int cell = 7;
+        const int cell = 10; // breit genug für "bestanden" mit Abstand; 20 + 8 x 10 = 100 Zeichen
         for (var first = 0; first < coreCount; first += coresPerCcd)
         {
             if (first > 0) yield return [];

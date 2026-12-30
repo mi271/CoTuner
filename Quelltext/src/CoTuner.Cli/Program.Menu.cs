@@ -517,6 +517,13 @@ public static partial class Program
                 state.TrialsRun = 41;
                 view.CoState(state);
                 int[] vector = [.. confirmed.Select((v, c) => c is 2 or 5 or 12 ? v : v - 1)];
+                // Davor liefen die Vortests: Kern 0 bis 3 haben ihren neuen Wert einzeln bestanden.
+                foreach (var pre in new[] { 0, 1, 3 })
+                {
+                    var preTest = new TrialSpec { Id = 41, Kind = TrialKind.PreTest, Core = pre, Candidate = vector[pre], Minutes = 2, Vector = [.. confirmed.Select((v, c) => c == pre ? vector[pre] : v)] };
+                    view.TestStarted(preTest, $"Vortest, nur Kern {pre} auf {vector[pre]}", 104);
+                    view.TestFinished(preTest, new Observation(OutcomeKind.Pass, 1.7));
+                }
                 var trial = new TrialSpec { Id = 42, Kind = TrialKind.Combo, Vector = vector, Minutes = 12 };
                 view.TestStarted(trial, "Rundentest aller Kerne mit den neuen Werten", 720);
                 view.Part("Lastwechsel"); view.Loaded([6, 7]);

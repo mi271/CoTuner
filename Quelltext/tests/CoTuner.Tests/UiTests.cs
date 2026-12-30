@@ -85,7 +85,7 @@ public class UiTests
         var lines = view.Render();
         FitsWindow(lines, Ui.Rows - 3);
         var text = Text(lines);
-        foreach (var expected in new[] { "Phase 1: Curve Optimizer je Kern", "7  Rundentest aller Kerne", "Teil: Lastwechsel", "03:00 min von 12:00 min", "Rest rund 09:00 min",
+        foreach (var expected in new[] { "Phase 1: Curve Optimizer je Kern", "Rundentest aller Kerne", "Teil: Lastwechsel", "03:00 min von 12:00 min", "Rest rund 09:00 min",
                      "91,5 \u00b0C", "Grenze 95", "CCD0", "CCD1", "CO bestätigt", "CO im Test", "fertig", "5001", "[Strg+C]", "x.txt" })
             Assert.Contains(expected, text);
         // 91,5 °C liegt weniger als 8 Grad unter der Grenze: Achtung, aber kein Fehler.
@@ -93,13 +93,18 @@ public class UiTests
         // Ein nicht bestandener Test steht rot im Kopf und in der Liste, mit Testteil und Kern.
         view.TestFinished(trial, new Observation(OutcomeKind.ComputeError, 3) { Part = "Lastwechsel", SuspectCores = [5] });
         lines = view.Render();
-        Assert.Equal(2, lines.Count(l => l.Any(s => s.Tone == Tone.Bad && s.Text.Contains("Test 7: NICHT BESTANDEN, Rechenfehler im Testteil Lastwechsel, Kern 5"))));
-        Assert.Contains("seit diesem Start: 0 bestanden, 1 nicht bestanden", Text(lines));
-        // Die Zahl der im Lauf abgeschlossenen Tests kommt aus dem gespeicherten Stand, damit sie nach dem Fortsetzen stimmt.
-        state.TrialsRun = 42;
-        view.CoState(state);
+        // Ohne Testnummer, dafür mit den geprüften Kernen. Bei mehreren geprüften Kernen ist der Auslöser offen: kein Kern zeigt "Fehler".
+        Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Bad && s.Text.Contains("15 Kerne: voller Test mit -21 NICHT BESTANDEN, Auslöser noch offen")));
+        Assert.Contains(lines, l => l.Any(s => s.Tone == Tone.Bad && s.Text == "15 Kerne mit -21 NICHT BESTANDEN: Rechenfehler im Lastwechsel, Last auf Kern 5"));
+        Assert.Equal("0 bis 2, 4 bis 15", LiveRunView.CoreList([0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]));
+        Assert.Equal("8, 9, 12", LiveRunView.CoreList([8, 9, 12]));
+        Assert.Equal("3", LiveRunView.CoreList([3]));
+        Assert.DoesNotContain("Test 7", Text(lines));
+        Assert.DoesNotContain(lines, l => l.Any(s => s.Text.Trim() == "Fehler"));
+        // Die Zählerzeile gibt es nicht mehr.
+        Assert.DoesNotContain("Bisher", Text(lines));
+        Assert.DoesNotContain("seit diesem Start", Text(lines));
         view.PlatformState(new PlatformState { TrialsRun = 3, Co = confirmed, Shaper = [0, 0, -2, 0, 0], BoostLimitMHz = 5750 });
-        Assert.Contains("im Lauf 45 Tests fertig; seit diesem Start: 0 bestanden, 1 nicht bestanden", Text(view.Render()));
         // Zwischen den CCDs steht eine Leerzeile.
         var rendered = view.Render().ToList();
         var ccd1 = rendered.FindIndex(l => l.Any(s => s.Text.StartsWith(" CCD1", StringComparison.Ordinal)));
@@ -108,8 +113,9 @@ public class UiTests
         Assert.Equal(ConsoleColor.Gray, ColorConsole.ColorOf(Tone.Dim));
         // Eine Unterbrechung wegen der Temperatur ist kein Stabilitätsergebnis und zählt nicht als Fehler.
         view.TestFinished(trial, new Observation(OutcomeKind.ThermalAbort, 1, Detail: "95 °C erreicht"));
-        Assert.Contains("ohne Stabilitätsergebnis (Temperaturgrenze erreicht)", Text(view.Render()));
-        Assert.Contains("1 nicht bestanden", Text(view.Render()));
+        Assert.Contains("voller Test mit -21 ohne Ergebnis (Temperaturgrenze", Text(view.Render()));
+        Assert.Contains("ohne Stabilitätsergebnis: 95 °C erreicht", Text(view.Render()));
+        Assert.DoesNotContain(view.Render(), l => l.Any(s => s.Text.Trim() is "Fehler" or "bestanden"));
         // Auch voll belegt (Phasen 2 und 3, vier Meldungen) bleibt die Anzeige unter der Fensterhöhe; ältere Meldungen stehen im Protokoll.
         for (var n = 0; n < 9; n++) view.Message("Meldung " + n, Tone.None);
         FitsWindow(view.Render(), Ui.Rows - 3);
@@ -246,6 +252,73 @@ public class UiTests
         public List<string> Types { get; } = [];
         public void Write(string type, object data) => Types.Add(type);
     }
+
+    [Fact]
+    public void Zeile_Stand_zeigt_nach_dem_Test_bestanden_oder_Fehler_beim_geprueften_Kern_und_Letztes_Ergebnis_nennt_Kern_und_Wert()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => clock, _ => { });
+        int[] confirmed = [.. Enumerable.Repeat(-28, 16)];
+        var state = new TunerState { Validated = confirmed };
+        for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = c == 12 ? CoreStatus.Converged : CoreStatus.Active });
+        view.CoState(state);
+        string Stand(int core) { var t = view.Render().Where(l => l.Any(s => s.Text.StartsWith("Stand", StringComparison.Ordinal))).ToList()[core / 8]; return t[2 + core % 8].Text.Trim(); }
+        Tone ToneOf(int core) => view.Render().Where(l => l.Any(s => s.Text.StartsWith("Stand", StringComparison.Ordinal))).ToList()[core / 8][2 + core % 8].Tone;
+        TrialSpec Pre(int id, int core, int value) => new() { Id = id, Kind = TrialKind.PreTest, Core = core, Candidate = value, Minutes = 2,
+            Vector = [.. confirmed.Select((v, c) => c == core ? value : v)] };
+
+        // Vortest Kern 3 auf -30: währenddessen "testet" (hier meldet die Laststufe Kern 3 und 11), danach "bestanden" nur bei Kern 3.
+        var first = Pre(57, 3, -30);
+        view.TestStarted(first, "Vortest, nur Kern 3 auf -30", 104);
+        view.Loaded([3, 11]);
+        Assert.Equal("testet", Stand(3));
+        view.Loaded([]);
+        view.TestFinished(first, new Observation(OutcomeKind.Pass, 2));
+        Assert.Equal("bestanden", Stand(3));
+        Assert.Equal(Tone.Good, ToneOf(3));
+        Assert.Equal("idle", Stand(11)); // nur mitbelastet: kein Ergebnis
+        Assert.Contains("Letztes Ergebnis Kern 3: Vortest mit -30 bestanden", Text(view.Render()));
+        Assert.DoesNotContain("57", Text(view.Render()));
+
+        // Vortest Kern 4 auf -30 scheitert und wird Kern 4 zugeordnet: "Fehler" rot bei Kern 4; Kern 3 behält "bestanden".
+        var second = Pre(58, 4, -30);
+        view.TestStarted(second, "Vortest, nur Kern 4 auf -30", 104);
+        view.TestFinished(second, new Observation(OutcomeKind.ComputeError, 1) { Part = "Lastwechsel" });
+        Assert.Equal("idle", Stand(4)); // erst die Zuordnung des Suchverfahrens setzt "Fehler"
+        new ViewingEventLog(new NullLog(), view).Write("candidate_failed", new { core = 4, value = -30, basis = "SingleVariable", detail = "", fallback = -29 });
+        Assert.Equal("Fehler", Stand(4));
+        Assert.Equal(Tone.Bad, ToneOf(4));
+        Assert.Equal("bestanden", Stand(3));
+        Assert.Contains("Letztes Ergebnis Kern 4: Vortest mit -30 NICHT BESTANDEN, Rechenfehler im Testteil Lastwechsel", Text(view.Render()));
+
+        // Kern 4 wird mit dem Zwischenwert -29 geprüft: das alte Ergebnis gilt nicht mehr. Ohne Stabilitätsergebnis bleibt es leer.
+        var third = Pre(59, 4, -29);
+        view.TestStarted(third, "Vortest, nur Kern 4 auf -29", 104);
+        Assert.Equal("idle", Stand(4));
+        view.TestFinished(third, new Observation(OutcomeKind.ThermalAbort, 1, Detail: "95 °C erreicht"));
+        Assert.Equal("idle", Stand(4));
+        Assert.Contains("Letztes Ergebnis Kern 4: Vortest mit -29 ohne Ergebnis (Temperaturgrenze erreicht)", Text(view.Render()));
+
+        // Voller Test aller abgesenkten Kerne besteht: alle geprüften zeigen "bestanden", der fertige Kern 12 bleibt "fertig".
+        var round = new TrialSpec { Id = 60, Kind = TrialKind.Combo, Minutes = 12, Vector = [.. confirmed.Select((v, c) => c is 12 or >= 8 ? v : -30)] };
+        view.TestStarted(round, "Rundentest aller Kerne mit den neuen Werten", 720);
+        view.TestFinished(round, new Observation(OutcomeKind.Pass, 12) { PerformanceMHz = 4700 });
+        Assert.Equal("bestanden", Stand(0));
+        Assert.Equal("bestanden", Stand(7));
+        Assert.Equal("fertig", Stand(12));
+        Assert.Equal("idle", Stand(9));
+        Assert.Contains("Kern 0 bis 7: voller Test mit -30 bestanden, Volllast-Takt 4700 MHz", Text(view.Render()));
+
+        // Nach einem Einfrieren beginnt die Anzeige leer; die Zuordnung beim Fortsetzen setzt den ausgeschlossenen Kern auf "Fehler".
+        var resumed = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => clock, _ => { });
+        resumed.CoState(state);
+        new ViewingEventLog(new NullLog(), resumed).Write("candidate_failed", new { core = 9, value = -30, basis = "SingleVariable", detail = "", fallback = -28 });
+        view = resumed;
+        Assert.Equal("Fehler", Stand(9));
+        Assert.All(view.Render(), l => Assert.True(l.Sum(s => s.Text.Length) <= Ui.Width - 1));
+    }
+
+    private sealed class NullLog : IEventLog { public void Write(string type, object data) { } }
 
     [Fact]
     public void Zeile_Temperatur_zeigt_Max_mit_Einheit_und_faerbt_ihn_nach_seiner_eigenen_Hoehe()

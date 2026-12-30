@@ -29,23 +29,62 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     private SensorSample? _sample;
     private double? _peak;
     private (string Text, Tone Tone) _last = ("noch kein Test abgeschlossen", Tone.Dim);
-    private int _passed, _failed, _drawnRows;
+    private int _drawnRows;
+    /// <summary>Kerne, die der laufende Test prüft: Ihr Wert weicht vom bestätigten ab. Mitbelastete Kerne gehören nicht dazu.</summary>
+    private int[] _tested = [];
+    /// <summary>Letztes Ergebnis je geprüftem Kern; bleibt stehen, bis derselbe Kern mit einem anderen Wert geprüft wird.</summary>
+    private readonly Dictionary<int, (int Value, bool Passed)> _results = [];
     private int[]? _confirmed, _platformCo, _shaper;
     private CoreStatus[]? _status;
     private HashSet<int> _loaded = [];
     private int? _boost;
-    private int _coTrials, _platformTrials;
-    private bool _hasState;
 
     public void Stage(string stage) { lock (_sync) { _stage = stage; _trial = null; } Redraw(force: true); }
 
     public void TestStarted(TrialSpec trial, string description, int totalSeconds)
     {
-        lock (_sync) { _trial = trial; _description = description; _totalSeconds = totalSeconds; _trialStart = _now(); _peak = null; _part = ""; }
+        lock (_sync)
+        {
+            _trial = trial; _description = description; _totalSeconds = totalSeconds; _trialStart = _now(); _peak = null; _part = "";
+            // Nur in Phase 1 gibt es geprüfte Einzelkerne: dort weicht der Testwert vom bestätigten Wert ab.
+            _tested = _shaper is null && !readOnly && _confirmed is { } conf && trial.Vector is { } v && v.Length == conf.Length
+                ? [.. Enumerable.Range(0, v.Length).Where(c => v[c] != conf[c])] : [];
+            foreach (var c in _tested)
+                if (_results.TryGetValue(c, out var old) && old.Value != trial.Vector[c]) _results.Remove(c);
+        }
         Redraw(force: true);
     }
 
     public void Loaded(IReadOnlyCollection<int> cores) { lock (_sync) _loaded = [.. cores]; Redraw(force: true); }
+
+    public void CoreFailed(int core, int value) { lock (_sync) _results[core] = (value, false); Redraw(force: true); }
+
+    /// <summary>Kernliste in Worten, aufsteigend; drei oder mehr aufeinanderfolgende Kerne als Bereich: "3", "0 bis 7", "0 bis 2, 4 bis 15", "8, 9, 12".</summary>
+    public static string CoreList(IReadOnlyList<int> cores)
+    {
+        var parts = new List<string>();
+        for (var i = 0; i < cores.Count;)
+        {
+            var j = i;
+            while (j + 1 < cores.Count && cores[j + 1] == cores[j] + 1) j++;
+            if (j - i >= 2) parts.Add($"{cores[i]} bis {cores[j]}");
+            else for (var k = i; k <= j; k++) parts.Add(cores[k].ToString(CultureInfo.InvariantCulture));
+            i = j + 1;
+        }
+        return string.Join(", ", parts);
+    }
+
+    /// <summary>Wer und was geprüft wurde, ohne Testnummer: "Kern 3: Vortest mit -30", "Kern 0 bis 7: voller Test", sonst die Beschreibung des Tests.</summary>
+    private string Subject(TrialSpec trial)
+    {
+        if (_tested.Length == 0) return _description.Length > 0 ? _description : "Test";
+        var what = trial.Kind == TrialKind.PreTest ? "Vortest" : "voller Test";
+        var values = _tested.Select(c => trial.Vector[c]).Distinct().ToList();
+        return $"{Who()}: {what}{(values.Count == 1 ? " mit " + values[0].ToString(CultureInfo.InvariantCulture) : "")}";
+    }
+
+    /// <summary>"Kern 3", "Kern 0 bis 7"; eine lange, lückenhafte Liste wird zur Zahl ("12 Kerne"), welche es sind, zeigt die Zeile "CO im Test".</summary>
+    private string Who() => CoreList(_tested) is { Length: <= 16 } list ? "Kern " + list : $"{_tested.Length} Kerne";
 
     public void Part(string part) { lock (_sync) _part = part; Redraw(force: true); }
 
@@ -64,22 +103,29 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         var inv = CultureInfo.InvariantCulture;
         lock (_sync)
         {
+            var subject = Subject(trial);
             if (o.IsPass)
             {
-                _passed++;
-                _last = (string.Create(inv, $"Test {trial.Id}: BESTANDEN{(o.PerformanceMHz is { } mhz ? $", Takt unter Volllast im Mittel {mhz:F0} MHz" : "")}"), Tone.Good);
+                foreach (var c in _tested) _results[c] = (trial.Vector[c], true);
+                _last = (string.Create(inv, $"{subject} bestanden{(o.PerformanceMHz is { } mhz ? $", Volllast-Takt {mhz:F0} MHz" : "")}"), Tone.Good);
             }
             else if (o.IsInfrastructure)
             {
-                _last = ($"Test {trial.Id}: ohne Stabilitätsergebnis ({Kind(o.Kind)})", Tone.Warn);
-                Add($"Test {trial.Id} ohne Stabilitätsergebnis: {o.Detail}", Tone.Warn);
+                // Kein Stabilitätsergebnis: weder bestanden noch Fehler, bei keinem Kern.
+                _last = ($"{subject} ohne Ergebnis ({Kind(o.Kind)})", Tone.Warn);
+                Add($"{subject} ohne Stabilitätsergebnis: {o.Detail}", Tone.Warn);
             }
             else
             {
-                _failed++;
-                var where = o.SuspectCores is { Length: > 0 } s ? ", Kern " + string.Join(", ", s) : "";
-                _last = ($"Test {trial.Id}: NICHT BESTANDEN, {Kind(o.Kind)}{(o.Part is null ? "" : " im Testteil " + o.Part)}{where}", Tone.Bad);
-                Add(_last.Text, Tone.Bad);
+                // "Fehler" bekommt nur ein Kern, dem das Suchverfahren den Fehler zuordnet (CoreFailed). Hier steht nur der Text:
+                // bei mehreren geprüften Kernen ist der Auslöser noch offen.
+                var cause = $"{Kind(o.Kind)}{(o.Part is null ? "" : " im Testteil " + o.Part)}";
+                _last = (_tested.Length > 1 ? $"{subject} NICHT BESTANDEN, Auslöser noch offen" : $"{subject} NICHT BESTANDEN, {cause}", Tone.Bad);
+                // In der Liste knapper, damit Ursache und zuletzt belastete Kerne in die Zeile passen.
+                var where = o.SuspectCores is { Length: > 0 } s ? ", Last auf Kern " + string.Join(", ", s) : "";
+                var values = _tested.Select(c => trial.Vector[c]).Distinct().ToList();
+                var who = _tested.Length == 0 ? subject : $"{Who()}{(values.Count == 1 ? " mit " + values[0].ToString(inv) : "")}";
+                Add($"{who} NICHT BESTANDEN: {Kind(o.Kind)}{(o.Part is null ? "" : " im " + o.Part)}{where}", Tone.Bad);
             }
         }
         Redraw(force: true);
@@ -93,14 +139,12 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         {
             _confirmed = [.. state.Validated];
             _status = [.. state.Cores.Select(c => c.Status)];
-            _coTrials = state.TrialsRun;
-            _hasState = true;
         }
     }
 
     public void PlatformState(PlatformState state)
     {
-        lock (_sync) { _platformCo = [.. state.Co]; _shaper = [.. state.Shaper]; _boost = state.BoostLimitMHz; _platformTrials = state.TrialsRun; _hasState = true; }
+        lock (_sync) { _platformCo = [.. state.Co]; _shaper = [.. state.Shaper]; _boost = state.BoostLimitMHz; }
     }
 
     private void Add(string text, Tone tone)
@@ -141,7 +185,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             if (_trial is { } t)
             {
                 var elapsed = Math.Min((now - _trialStart).TotalSeconds, _totalSeconds);
-                lines.Add(Fit([new("   Test            ", Tone.Dim), new(string.Create(inv, $"{t.Id}  "), Tone.Strong), new(_description), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 2));
+                lines.Add(Fit([new("   Test            ", Tone.Dim), new(_description, Tone.Strong), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 1));
                 lines.Add([new("   Fortschritt     ", Tone.Dim), new(Ui.Bar(elapsed / Math.Max(1, _totalSeconds), 28), Tone.Heading),
                     new(string.Create(inv, $"  {Ui.Clock(elapsed)} von {Ui.Clock(_totalSeconds)}")), new("   Rest rund " + Ui.Clock(_totalSeconds - elapsed), Tone.Dim)]);
             }
@@ -163,12 +207,6 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             }
             else lines.Add([new("   Temperatur      ", Tone.Dim), new("noch kein Messwert", Tone.Dim)]);
             lines.Add(Fit([new("   Letztes Ergebnis", Tone.Dim), new(" " + _last.Text, _last.Tone)], 1));
-            // Die Zähler gelten seit diesem Programmstart; die Zahl der im Lauf abgeschlossenen Tests kommt aus dem gespeicherten
-            // Stand und stimmt deshalb auch nach dem Fortsetzen.
-            lines.Add([new("   Bisher          ", Tone.Dim),
-                new(_hasState ? string.Create(inv, $"im Lauf {_coTrials + _platformTrials} Tests fertig; ") : ""), new("seit diesem Start: "),
-                new(string.Create(inv, $"{_passed} bestanden"), _passed > 0 ? Tone.Good : Tone.Dim), new(", "),
-                new(string.Create(inv, $"{_failed} nicht bestanden"), _failed > 0 ? Tone.Warn : Tone.Dim)]);
             lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
 
             var vector = _trial?.Vector is { Length: > 0 } v ? v : _platformCo ?? _confirmed;
@@ -185,13 +223,15 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                 {
                     // Augenblicklicher Zustand je Kern. In Phase 1 hat "fertig" Vorrang (der CO-Wert dieses Kerns steht fest, auch
                     // wenn er gerade mitbelastet wird). In den Phasen 2 und 3 wird an allen Kernen gemeinsam weitergesucht: dort
-                    // zeigt die Zeile nur, ob auf dem Kern gerade Last läuft.
+                    // zeigt die Zeile nur, ob auf dem Kern gerade Last läuft. Läuft keine Last, steht beim zuletzt geprüften Kern
+                    // sein Ergebnis: "bestanden" oder, wenn ihm das Suchverfahren einen Fehler zugeordnet hat, "Fehler".
                     var platform = _shaper is not null;
                     var loaded = _trial is null ? [] : _loaded;
                     rows.Add(("Stand", c =>
                         !platform && st[c] == CoreStatus.FloorReached ? new Span("Grenze", Tone.Good)
                         : !platform && st[c] != CoreStatus.Active ? new Span("fertig", Tone.Good)
                         : loaded.Contains(c) ? new Span("testet", Tone.Writes)
+                        : !platform && _results.TryGetValue(c, out var r) ? r.Passed ? new Span("bestanden", Tone.Good) : new Span("Fehler", Tone.Bad)
                         : new Span("idle", Tone.Dim)));
                 }
                 if (_sample is { } smp)

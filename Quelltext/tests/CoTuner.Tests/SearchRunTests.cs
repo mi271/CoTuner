@@ -169,7 +169,7 @@ public sealed class SearchRunTests : IDisposable
             : "<Events><Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Service Control Manager'/><EventID>7036</EventID><Level>4</Level><TimeCreated SystemTime='2000-01-10T06:00:00.1234567Z'/><Channel>System</Channel></System><EventData></EventData></Event></Events>", "");
     }
 
-    private (bool Ok, string Output) Execute(World w, SearchPlan? plan, string? dir = null, bool? stopAtNoGain = null)
+    private (bool Ok, string Output) Execute(World w, SearchPlan? plan, string? dir = null, bool? stopAtNoGain = null, IRunView? view = null)
     {
         dir ??= Path.Combine(_dir, "lauf");
         var output = new StringWriter();
@@ -178,7 +178,7 @@ public sealed class SearchRunTests : IDisposable
         var n = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.cfg").Length : 0;
         var run = new SearchRun(dir, smu, () => new MonitoredLoad(
             new YCruncherStressAdapter(w, "x", dir, "t" + n, sleep: _ => { }, lightBinaryPath: "leicht"), whea, w, 95, dir, output,
-            sensorInterval: TimeSpan.FromMilliseconds(15), liveEverySamples: 0, externalAbort: () => w.Cancel, pause: _ => Thread.Sleep(1), millisecondsPerProfileSecond: w.MsPerSecond > 0 ? w.MsPerSecond : 1), whea, w, output, "test", platform: w);
+            sensorInterval: TimeSpan.FromMilliseconds(15), liveEverySamples: 0, externalAbort: () => w.Cancel, pause: _ => Thread.Sleep(1), millisecondsPerProfileSecond: w.MsPerSecond > 0 ? w.MsPerSecond : 1), whea, w, output, "test", platform: w, view: view);
         var ok = run.Execute(plan, stopAtNoGain: stopAtNoGain);
         return (ok, output.ToString());
     }
@@ -197,6 +197,8 @@ public sealed class SearchRunTests : IDisposable
         public void CoState(TunerState state) { }
         public void PlatformState(PlatformState state) { }
         public void Loaded(IReadOnlyCollection<int> cores) { lock (Seen) Seen.Add(string.Join(",", cores)); }
+        public readonly List<string> Failed = [];
+        public void CoreFailed(int core, int value) { lock (Failed) Failed.Add($"{core}:{value}"); }
     }
 
     [Fact]
@@ -586,7 +588,11 @@ public sealed class SearchRunTests : IDisposable
             w.Reboot();
             reboots++;
             writesBefore = w.Writes.Count;
-            (ok, output) = Execute(w, null, stopAtNoGain: true);
+            // Nach dem Einfrieren ist die Anzeige neu. Beim Fortsetzen meldet das Suchverfahren ihr den dadurch ausgeschlossenen
+            // Kern mit seinem Wert, bevor der nächste Test beginnt: Die Zeile "Stand" kann dort "Fehler" zeigen.
+            var board = new LoadedView();
+            (ok, output) = Execute(w, null, stopAtNoGain: true, view: board);
+            Assert.Equal("1:-8", board.Failed[0]);
             Assert.Equal("aufhoeren", File.ReadAllText(rule));
             Assert.Contains("Taktregel: aufhören.", output);
         }

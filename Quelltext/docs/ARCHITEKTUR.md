@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.27.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.28.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -58,6 +58,14 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
   Untergrenze) hat in Phase 1 Vorrang, "testet" (gelb) steht, solange die laufende Laststufe den Kern belegt,
   sonst "idle" (grau). Grundlage ist die Laststufe (`IRunView.Loaded`, gemeldet von `MonitoredLoad`), nicht der
   gemessene Lastwert. In den Phasen 2 und 3 wird an allen Kernen gemeinsam gesucht; dort gibt es kein "fertig".
+  Läuft auf einem Kern keine Last, steht dort in Phase 1 sein letztes Ergebnis: "bestanden" (grün) nach einem
+  bestandenen Test, in dem sein Wert vom bestätigten abwich, oder "Fehler" (rot), sobald das Suchverfahren ihm
+  einen Fehler zuordnet (Ereignis `candidate_failed`, `IRunView.CoreFailed`; das geschieht auch beim Fortsetzen
+  nach einem Einfrieren). Ein Fehler ohne eindeutigen Kern markiert keinen Kern. Das Ergebnis bleibt stehen, bis
+  der Kern mit einem anderen Wert geprüft wird. Nur mitbelastete Kerne und Tests ohne Stabilitätsergebnis
+  ergeben nichts.
+- Die Laufanzeige nennt keine Testnummern und keine Zähler; "Letztes Ergebnis" nennt Kern und Wert. Die Nummern
+  stehen weiter im Protokoll und in den Dateinamen.
 
 ### Phase 1: Curve Optimizer (Abstiegssuche)
 
