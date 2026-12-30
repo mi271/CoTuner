@@ -71,6 +71,11 @@ public sealed record TunerConfig
     /// <see cref="GainWindow"/> Runden den besten davor um weniger als diesen Wert übertrifft. 0 = Kriterium aus.
     /// </summary>
     public double MinGainMHz { get; init; } = 0;
+    /// <summary>
+    /// Der Abstieg endet nicht wegen fehlenden Taktgewinns: Ein Kern ist erst fertig, wenn seine Grenze durch Fehler feststeht
+    /// oder der Wertebereich ausgeschöpft ist. Der Takt wird weiter gemessen und berichtet. Bewusst nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NoGainStop { get; init; }
     public int GainWindow { get; init; } = 3;
     /// <summary>Nur Bericht: Reserve Richtung 0, die für die Übernahme ins UEFI empfohlen wird. Sie wird nicht eigens getestet.</summary>
     public int RecommendedMargin { get; init; } = 2;

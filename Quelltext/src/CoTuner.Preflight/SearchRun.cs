@@ -63,6 +63,12 @@ public sealed record SearchPlan
     public LoadStyle LoadStyle { get; init; } = LoadStyle.Steady;
     /// <summary>Nur Abstieg: Nach der CO-Suche folgen Phase 2 (Curve Shaper) und Phase 3 (Taktgrenze mit CO-Nachtest).</summary>
     public bool PlatformPhases { get; init; }
+    /// <summary>
+    /// Taktregel für CO-Suche und Curve-Shaper-Absenkung: true = aufhören, sobald kein Taktgewinn mehr messbar ist; false =
+    /// weitersuchen bis zum Fehler. Wird je Lauf in <see cref="SearchRun.GainRuleFileName"/> gespeichert, nicht im Plan, und
+    /// gehört nicht zum Prüfwert: Die Wahl lässt sich bei jedem Fortsetzen ändern.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool StopAtNoGain { get; init; }
 
     /// <summary>Einstellungen der Phasen 2 und 3, abgeleitet vom Ergebnis der Phase 1.</summary>
     public PlatformConfig ToPlatformConfig(int[] phaseOneResult, int firstTrialId = 1) => new()
@@ -71,7 +77,7 @@ public sealed record SearchPlan
         StartCo = phaseOneResult, CoReference = 0, ShaperStep = Step >= 2 ? 2 : 1, ShaperFirstStep = 1, ShaperFirstRegion = Step >= 2 ? PlatformConfig.IdleRegions : 0,
         GainWindow = GainWindow, ShaperFloor = PlatformConfig.HardShaperFloor,
         BoostStepMHz = 25, MaxBoostRaiseMHz = PlatformConfig.HardMaxBoostRaiseMHz,
-        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true,
+        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true, NoGainStop = !StopAtNoGain,
         IdleMinutes = Math.Round(Minutes * 0.2, 2), FinalIdleMinutes = Math.Round(FinalMinutes * 0.25, 2),
     };
 
@@ -128,7 +134,7 @@ public sealed record SearchPlan
             // Keine Absturzgrenze. Der Wert darüber bleibt nur stehen, damit ältere Läufe fortsetzbar sind.
             NoCrashLimit = true,
             // Kerne einzeln kurz vortesten, damit ein Einfrieren sofort einem Kern zuzuordnen ist.
-            SingleCorePretest = true, PretestMinutes = PretestSeconds / 60.0,
+            SingleCorePretest = true, NoGainStop = !StopAtNoGain, PretestMinutes = PretestSeconds / 60.0,
         }
         : new()
         {
@@ -170,7 +176,7 @@ public sealed record SearchPlan
         steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer, Vortest je Kern"), $"rund {H(phaseOne / 60)} h", true));
         if (PlatformPhases)
         {
-            steps.Add(new("Phase 2: Curve Shaper", Step >= 2 ? "Mittel, Hoch, Maximum, solange es nützt" : "je Taktbereich tiefer, solange es nützt", "mit Phase 3:", true));
+            steps.Add(new("Phase 2: Curve Shaper", (Step >= 2 ? "Mittel, Hoch, Maximum" : "je Taktbereich tiefer") + (StopAtNoGain ? ", solange es nützt" : ", bis zum Fehler"), "mit Phase 3:", true));
             steps.Add(new("Phase 3: Taktgrenze", "je 25 MHz höher, höchstens +200 MHz", $"{H((PlatformTests.Min * Minutes + FinalMinutes) / 60)} bis {H((PlatformTests.Example * Minutes + FinalMinutes) / 60)} h", true));
             steps.Add(new("Schlussprüfung", string.Create(inv, $"Gesamtergebnis {FinalMinutes:0.#} min unter Last"), "darin enthalten", true));
         }
@@ -184,8 +190,10 @@ public sealed record SearchPlan
     {
         var inv = CultureInfo.InvariantCulture;
         var threshold = MeasureScatter ? "die Messschwelle" : string.Create(inv, $"{MinGainMHz:0.#} MHz");
-        var gain = MinGainMHz > 0 || MeasureScatter
-            ? $"Liegt der beste Wert eines Kerns aus den letzten {GainWindow} Runden weniger als {threshold}\n     über seinem besten davor, sinkt dieser Kern nicht weiter. Die anderen sinken weiter."
+        var gain = !StopAtNoGain
+            ? "Taktregel \"weitersuchen\": Fehlender Taktgewinn beendet die Suche nicht. Jeder Kern sinkt bis zu seiner Fehlergrenze;\n     der Takt wird nur gemessen und berichtet. Beim Fortsetzen (Menüpunkt 3) lässt sich die Regel ändern."
+            : MinGainMHz > 0 || MeasureScatter
+            ? $"Taktregel \"aufhören\": Liegt der beste Wert eines Kerns aus den letzten {GainWindow} Runden weniger als {threshold}\n     über seinem besten davor, sinkt dieser Kern nicht weiter. Die anderen sinken weiter."
             : "Ein Abbruch nach Leistung ist ausgeschaltet.";
         var measureSeconds = ScatterRepeats * LoadChangeProfile.NominalSeconds(LoadChangeProfile.MeasurementStages());
         var scatter = !MeasureScatter ? "" : string.Create(inv, $"""
@@ -375,7 +383,17 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         return (Optimizer.BestPassedVector(state), (int[])state.Validated.Clone(), [.. state.Cores.Select(c => c.Current)], state.TrialsRun, state.SystemCrashes);
     }
 
-    public bool Execute(SearchPlan? newPlan, bool finishCoEarly = false)
+    public const string GainRuleFileName = "taktregel.txt";
+
+    /// <summary>Gespeicherte Taktregel eines Laufs: true = aufhören ohne Taktgewinn. Ohne Datei (älterer Lauf): weitersuchen.</summary>
+    public static bool StoredStopAtNoGain(string directory)
+    {
+        var path = Path.Combine(directory, GainRuleFileName);
+        try { return File.Exists(path) && File.ReadAllText(path).Trim() == "aufhoeren"; }
+        catch (IOException) { return false; }
+    }
+
+    public bool Execute(SearchPlan? newPlan, bool finishCoEarly = false, bool? stopAtNoGain = null)
     {
         var resume = newPlan is null;
         SearchRunFile file;
@@ -391,7 +409,9 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             Directory.CreateDirectory(directory);
             file = new SearchRunFile(_now(), newPlan!, version);
         }
-        var plan = file.Plan;
+        // Taktregel: ausdrückliche Wahl dieses Starts, sonst die im Lauf gespeicherte, bei einem neuen Lauf die des Plans.
+        var stop = stopAtNoGain ?? (resume ? StoredStopAtNoGain(directory) : newPlan!.StopAtNoGain);
+        var plan = file.Plan with { StopAtNoGain = stop };
         var errors = plan.Validate();
         if (errors.Count > 0) { output.WriteLine("Abbruch: " + string.Join(" ", errors)); return false; }
         var cfg = plan.ToConfig();
@@ -452,6 +472,10 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             }
         }
         if (!resume) Save(RunFilePath, file);
+        File.WriteAllText(Path.Combine(directory, GainRuleFileName), stop ? "aufhoeren" : "weitersuchen");
+        output.WriteLine(stop
+            ? "Taktregel: aufhören. Ein Kern oder Curve-Shaper-Bereich sinkt nicht weiter, sobald kein Taktgewinn mehr messbar ist."
+            : "Taktregel: weitersuchen. Fehlender Taktgewinn beendet die Suche nicht; jeder Kern und Bereich sinkt bis zu seiner Fehlergrenze.");
 
         var restored = false;
         var platformRestored = !plan.PlatformPhases;

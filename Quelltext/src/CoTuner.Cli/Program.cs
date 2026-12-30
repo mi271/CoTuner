@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.25.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.26.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -191,7 +191,7 @@ public static partial class Program
               tune [--root <hauptordner>] [--start-ccd0 <n> --start-ccd1 <n>] [--floor <wert>] [--minutes <n>]
                    [--final-minutes <n>] [--step <n>] [--min-gain <MHz>] [--load wechsel|dauer] [--temp-limit <°C>]
                    [--phasen alle|co] [--start ja]
-              tune --resume <ordner des laufs|letzter> --start ja
+              tune --resume <ordner des laufs|letzter> [--taktregel weitersuchen|aufhoeren] --start ja
               tune --resume <ordner des laufs|letzter> --abschliessen ja --start ja
                        Abstiegssuche auf der echten CPU über alle 16 Kerne. Startwert je CCD (Option oder
                        Abfrage), danach sinken alle noch offenen Kerne nach jeder bestandenen Runde um 2
@@ -204,8 +204,10 @@ public static partial class Program
                        weiter; ohne Zuordnung wird der Auslöser durch Halbieren gesucht. Je Runde Standard
                        12 min (halb Volllast, halb Lastwechsel), Endprüfung 60 min (--final-minutes).
                        Je Runde wird je Kern der Takt unter Last auf 2 Kernen gemessen, nur im eingeschwungenen
-                       Zustand. Steigt er über zwei Runden (bei --step 1: drei) um weniger als die Messschwelle, sinkt dieser Kern nicht
-                       weiter. Die Messschwelle bestimmt der Lauf am Anfang selbst aus der Wiederholstreuung (rund
+                       Zustand. Taktregel (--taktregel, bei jedem Fortsetzen neu wählbar): "weitersuchen" (Standard) senkt
+                       jeden Kern bis zu seiner Fehlergrenze, auch wenn der Takt nicht mehr steigt. "aufhoeren": Steigt der Takt
+                       über zwei Runden (bei --step 1: drei) um weniger als die Messschwelle, sinkt dieser Kern nicht
+                       weiter. Dieselbe Regel gilt für die Absenkung im Curve Shaper. Die Messschwelle bestimmt der Lauf am Anfang selbst aus der Wiederholstreuung (rund
                        10 min, ohne Schreibzugriff); --min-gain <MHz> legt sie stattdessen fest, 0 = aus.
                        Zuerst Prüfung der Kernzuordnung (rund 49 min). Der Lauf beginnt nur mit CO 0 auf
                        allen Kernen und stellt am Ende alle Kerne auf 0. Ohne "--start ja" nur der Plan.
@@ -675,6 +677,7 @@ public static partial class Program
             Console.Write(plan.Describe());
         }
         else Console.WriteLine($"Fortsetzen des Laufs in: {Path.GetFullPath(resumeDir)}");
+        var stopAtNoGain = GainRuleOption(opt);
         var finishEarly = opt.GetValueOrDefault("abschliessen") == "ja";
         if (finishEarly)
         {
@@ -752,7 +755,7 @@ public static partial class Program
                     new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "tune-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
                     whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view),
                 whea, sensors, tee, Version, platform: OperatingSystem.IsWindows() ? new ZenPlatformPort() : null, view: view);
-            try { ok = run.Execute(plan, finishEarly); }
+            try { ok = run.Execute(plan, finishEarly, stopAtNoGain); }
             finally { LastTune = (runDir, run.CoRestored, run.PlatformRestored); }
         }
         finally
@@ -812,6 +815,7 @@ public static partial class Program
                     MinGainMHz = double.Parse(opt.GetValueOrDefault("min-gain", "5"), inv),
                     MeasureScatter = !opt.ContainsKey("min-gain"),
                     TemperatureLimitC = limit0, LoadStyle = Style("wechsel"),
+                    StopAtNoGain = GainRuleOption(opt) ?? false,
                     PlatformPhases = opt.GetValueOrDefault("phasen", "alle") switch
                     {
                         "alle" => true,
@@ -982,7 +986,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.25.0";
+    public const string Version = "0.26.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1155,6 +1159,15 @@ public static partial class Program
     /// <summary>Datei der laufenden Mitschrift; null, wenn keine läuft.</summary>
     internal static string? TranscriptPath { get; private set; }
 
+    /// <summary>Option --taktregel: true = aufhören ohne Taktgewinn, false = weitersuchen, null = nicht angegeben.</summary>
+    internal static bool? GainRuleOption(IReadOnlyDictionary<string, string> opt) => opt.GetValueOrDefault("taktregel") switch
+    {
+        null => null,
+        "weitersuchen" => false,
+        "aufhoeren" => true,
+        _ => throw new ArgumentException("--taktregel erwartet \"weitersuchen\" oder \"aufhoeren\"."),
+    };
+
     public static (string? Path, string Note, Action Stop) StartTranscript(string runs, string choice)
     {
         var name = choice switch { "2" => "suchlauf", "3" => "fortsetzen", "4" => "abschliessen", "5" => "stabilitaetstest", "6" => "werte", "7" => "blatt", "8" => "probelauf", "9" => "programme", _ => "eingabe" };
@@ -1296,7 +1309,7 @@ public static partial class Program
         Ablauf:    1. CO: Start mit deinem Wert je CCD, dann alle Kerne Runde für Runde 2 Punkte tiefer.
                       Besteht eine Runde nicht, wird der Auslöser gesucht; nur dieser Kern geht 1 Punkt
                       zurück und gilt dort erst, wenn der Wert selbst besteht. Die anderen sinken weiter.
-                   2. Curve Shaper: Bereiche Mittel, Hoch, Maximum tiefer, solange stabil und mit Gewinn.
+                   2. Curve Shaper: Mittel, Hoch, Maximum tiefer, solange stabil; Taktregel wählbar.
                    3. Taktgrenze: in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
                    4. Schlussprüfung über 60 Minuten.
         Ein Test:  Volllast auf allen Kernen, dann Lastwechsel: Kernpaare unter schwerer und leichter Last,
@@ -1497,7 +1510,7 @@ public static partial class Program
     {
         var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen" };
         known.Add("elevated");
-        known.UnionWith(["anzeige", "ansicht", "seite", "dir", "abschliessen"]);
+        known.UnionWith(["anzeige", "ansicht", "seite", "dir", "abschliessen", "taktregel"]);
         var d = new Dictionary<string, string>();
         for (var i = 0; i < args.Length; i += 2)
         {

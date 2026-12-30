@@ -441,12 +441,12 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
             if (c.Core >= light.Length || light[c.Core] is not { } clock) continue;
             c.LightClock.Add(Math.Round(clock, 1));
             var n = c.LightClock.Count;
-            if (cfg.MinGainMHz <= 0 || n <= cfg.GainWindow || c.Status != CoreStatus.Active || c.Current != s.Validated[c.Core]) continue;
+            if (cfg.NoGainStop || cfg.MinGainMHz <= 0 || n <= cfg.GainWindow || c.Status != CoreStatus.Active || c.Current != s.Validated[c.Core]) continue;
             var recent = c.LightClock.Skip(n - cfg.GainWindow).Max();
             var before = c.LightClock.Take(n - cfg.GainWindow).Max();
             if (recent - before >= cfg.MinGainMHz) continue;
             c.Status = CoreStatus.Converged;
-            c.StatusReason = "kein Taktgewinn mehr";
+            c.StatusReason = NoGainReason;
             stopped.Add(new { core = c.Core, value = c.Current, recentBestMHz = recent, earlierBestMHz = before });
         }
         if (stopped.Count == 0) return;
@@ -582,6 +582,26 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
     /// die schon entlasteten Kerne mit dem tieferen Wert und hat so einen Test bestanden), sonst der bestätigte Vektor.
     /// Liest nur.
     /// </summary>
+    public const string NoGainReason = "kein Taktgewinn mehr";
+
+    /// <summary>
+    /// Nimmt Kerne wieder in die Suche, die ein früherer Programmstand nur wegen fehlenden Taktgewinns als fertig vermerkt hat.
+    /// Kerne, deren Grenze durch Fehler feststeht, bleiben fertig. Gilt nur, solange das CO-Ergebnis noch nicht feststeht
+    /// (nicht nach bestandener Endprüfung, nicht nach vorzeitigem Abschluss, nicht mitten in einem Test).
+    /// </summary>
+    public bool ReopenNoGainCores(TunerState s)
+    {
+        if (!cfg.NoGainStop || s.InFlight is not null || s.EarlyFinishNote is not null || s.BudgetExhausted) return false;
+        if (s.Phase is not (Phase.Search or Phase.Isolation or Phase.FinalValidation)) return false;
+        var reopened = s.Cores.Where(c => c.Status == CoreStatus.Converged && c.StatusReason == NoGainReason).ToList();
+        if (reopened.Count == 0) return false;
+        foreach (var c in reopened) { c.Status = CoreStatus.Active; c.StatusReason = null; }
+        s.StoppedForNoGain = false;
+        if (s.Phase == Phase.FinalValidation) s.Phase = Phase.Search;
+        log.Write("no_gain_reopened", new { cores = reopened.Select(c => c.Core).ToArray() });
+        return true;
+    }
+
     public static int[] BestPassedVector(TunerState s) => (int[])(s.Isolation?.Base ?? s.Validated).Clone();
 
     /// <summary>

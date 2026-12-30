@@ -174,6 +174,20 @@ public static partial class Program
         }
     }
 
+    /// <summary>
+    /// Fragt die Taktregel ab: Antwort ist der Wert der Option --taktregel, null bei Esc. Die Vorgabe ist beim ersten
+    /// Start "weitersuchen", beim Fortsetzen die zuletzt für diesen Lauf gewählte Regel.
+    /// </summary>
+    private static string? AskGainRule(bool stopIsDefault)
+    {
+        Ui.Section("WENN KEIN TAKTGEWINN MEHR MESSBAR IST");
+        Ui.Text("[1] weitersuchen: bis zur Fehlergrenze, effizienter, aber mehr Freezes und längere Dauer");
+        Ui.Text("[2] aufhören: der Kern oder Taktbereich sinkt nicht weiter, kürzer und mit mehr Reserve");
+        var preset = stopIsDefault ? "2" : "1";
+        var answer = AskValid("Taktregel", $"(Eingabetaste = {preset}, Esc = zurück)", preset, a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
+        return answer switch { null => null, "2" => "aufhoeren", _ => "weitersuchen" };
+    }
+
     /// <summary>Kopf einer Ansicht: Titel auf geleertem Fenster und wenige Zeilen, was dieser Menüpunkt tut.</summary>
     private static void OpenView(string title, bool writes, params string[] explanation)
     {
@@ -311,7 +325,10 @@ public static partial class Program
                         if (ccd0 is null) { leftEarly = true; break; }
                         var ccd1 = AskValid($"Startwert CCD1, Kerne {CoresPerCcd} bis {2 * CoresPerCcd - 1}", $"(Eingabetaste = {ccd0}, Esc = zurück)", ccd0, Start, error2);
                         if (ccd1 is null) { leftEarly = true; break; }
-                        string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle");
+                        Ui.Blank();
+                        var rule = AskGainRule(stopIsDefault: false);
+                        if (rule is null) { leftEarly = true; break; }
+                        string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle", "--taktregel", rule);
                         var plan = BuildTunePlan(ParseOptions(command[1..]));
                         while (true)
                         {
@@ -340,7 +357,10 @@ public static partial class Program
                         if (OpenRunNote(layout.Root) is { } open) Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span(open.Length <= Ui.Width - 7 ? open : open[..(Ui.Width - 10)] + "..."));
                         else Ui.Text("Es ist kein unterbrochener Suchlauf vermerkt. Ein Versuch schadet nicht: Ohne offenen Lauf beginnt nichts.", Tone.Dim);
                         Ui.Blank();
-                        if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel"));
+                        var resumeRule = AskGainRule(LatestRunDirectory(layout.Root) is { } last && SearchRun.StoredStopAtNoGain(last));
+                        if (resumeRule is null) { leftEarly = true; break; }
+                        Ui.Blank();
+                        if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--taktregel", resumeRule, "--start", "ja", "--anzeige", "tafel"));
                         else leftEarly = true;
                         break;
                     case "4":

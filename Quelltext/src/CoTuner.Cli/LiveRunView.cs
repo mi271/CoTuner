@@ -102,7 +102,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
 
     private void Add(string text, Tone tone)
     {
-        _messages.Add((_now(), text, tone));
+        _messages.Add((_now(), ViewingEventLog.SingleLine(text), tone));
         if (_messages.Count > 4) _messages.RemoveAt(0);
     }
 
@@ -204,7 +204,8 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
             lines.Add([new("  "), new("[Strg+C]", Tone.Strong), new(readOnly ? " Test beenden (dieser Test ändert keine Werte)" : " laufenden Test beenden und alle Werte zurückstellen")]);
             lines.Add([new("  Vollständiges Protokoll: " + ShortPath(logPath), Tone.Dim)]);
-            return lines;
+            // Jede Zeile der Tafel ist genau eine Zeile im Fenster, gleich was ein Ereignis oder ein Programm an Text liefert.
+            return [.. lines.Select(l => l.Select(x => x with { Text = OneLine(x.Text) }).ToArray())];
         }
     }
 
@@ -222,6 +223,9 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         result[flexible] = line[flexible] with { Text = text[..keep] + "..." };
         return result;
     }
+
+    /// <summary>Ersetzt Steuerzeichen durch Leerzeichen, ohne die Länge zu ändern (Spalten bleiben stehen).</summary>
+    public static string OneLine(string text) => text.Any(char.IsControl) ? string.Concat(text.Select(ch => char.IsControl(ch) ? ' ' : ch)) : text;
 
     private static string ShortPath(string path)
     {
@@ -256,7 +260,9 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                     if (i < lines.Count)
                         foreach (var span in lines[i])
                         {
-                            var text = span.Text.Length <= width - used ? span.Text : span.Text[..Math.Max(0, width - used)];
+                            // Kein Zeilenumbruch und kein Steuerzeichen erreicht das Fenster: Jede Zeile der Tafel bleibt eine Zeile.
+                            var clean = OneLine(span.Text);
+                            var text = clean.Length <= width - used ? clean : clean[..Math.Max(0, width - used)];
                             ColorConsole.WriteRaw(text, span.Tone);
                             used += text.Length;
                         }

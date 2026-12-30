@@ -63,6 +63,48 @@ public class PlatformSearchTests
     }
 
     [Fact]
+    public void Taktregel_weitersuchen_senkt_einen_Bereich_ohne_Gewinn_bis_zum_Fehler_und_oeffnet_geschlossene_Bereiche_wieder()
+    {
+        var sc = Sharp(m => m with { RegionSlack = [[0, 8, 0], [0, 8, 0], [0, 8, 0], [0, 8, 0]], FullMHzPerShaperPoint = [10, 0, 10], LightRegion = 0 });
+        var stop = Config(sc, c => c with { BoostStepMHz = 0 });
+        var go = stop with { NoGainStop = true };
+        Assert.Equal(stop.Hash(), go.Hash()); // die Wahl gehört nicht zum Prüfwert
+        var r = PlatformDryRun.Execute(go, sc, 1);
+        Assert.Equal(PlatformPhase.Done, r.State.Phase);
+        Assert.Equal(-8, r.State.Shaper[1]);  // bis zur Fehlergrenze, bestandene Schritte bleiben
+        Assert.DoesNotContain(r.State.RegionResult, x => x?.Contains(PlatformOptimizer.NoGainClosed) == true);
+
+        // Stand eines Laufs mit "aufhören": Bereich 1 wegen fehlenden Gewinns geschlossen, Bereich 2 gerade in Arbeit.
+        PlatformState Mid() => new()
+        {
+            Phase = PlatformPhase.Shaper, Region = 2, Co = [0, 0, 0, 0], Shaper = [0, 0, -1], ShaperStart = [0, 0, 0],
+            RegionResult = ["Fehler bei -1 (ComputeError)", PlatformOptimizer.NoGainClosed + ", zurück auf 0", null], RelaxUsed = new int[4],
+            RegionScores = [5000, 5010], RegionValues = [0, -1], LastNoGainStop = false,
+        };
+        var log = new NullEventLog();
+        var s = Mid();
+        Assert.True(new PlatformOptimizer(go, log).ApplyGainRule(s));
+        Assert.Null(s.RegionResult[1]);                                  // wieder offen
+        Assert.StartsWith("Fehler bei -1", s.RegionResult[0]);           // durch Fehler fertig: bleibt
+        Assert.Equal(2, s.Region);                                       // der laufende Bereich wird zuerst beendet
+        Assert.Equal(true, s.LastNoGainStop);
+        // Der wieder geöffnete Bereich wird nachgeholt, bevor es zur nächsten Phase geht.
+        s.RegionResult[2] = "Wertebereich ausgeschöpft"; s.Region = 3;
+        var next = new PlatformOptimizer(go, log).Next(s);
+        Assert.Equal((PlatformTrialKind.Shaper, 1), (next!.Kind, next.Region!.Value));
+        // Nicht mehr in der Curve-Shaper-Phase: nichts wird geöffnet.
+        var later = Mid(); later.Phase = PlatformPhase.Boost;
+        new PlatformOptimizer(go, log).ApplyGainRule(later);
+        Assert.NotNull(later.RegionResult[1]);
+        // Wechsel zurück auf "aufhören": Die Gewinnmessung beginnt beim jetzigen Wert neu, der bestätigte Wert bleibt.
+        var back = Mid(); back.LastNoGainStop = true;
+        Assert.True(new PlatformOptimizer(stop, log).ApplyGainRule(back));
+        Assert.Empty(back.RegionScores);
+        Assert.Equal(-1, back.Shaper[2]);
+        Assert.NotNull(back.RegionResult[1]);
+    }
+
+    [Fact]
     public void Bereich_ohne_Leistungsgewinn_wird_beendet_und_zurueckgenommen()
     {
         // Bereich 1 verträgt 8 Punkte, bringt aber keinen Takt: nach drei Schritten ohne Gewinn zurück auf den Ausgangswert.

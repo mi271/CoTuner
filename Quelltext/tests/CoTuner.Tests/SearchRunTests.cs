@@ -169,7 +169,7 @@ public sealed class SearchRunTests : IDisposable
             : "<Events><Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Service Control Manager'/><EventID>7036</EventID><Level>4</Level><TimeCreated SystemTime='2000-01-10T06:00:00.1234567Z'/><Channel>System</Channel></System><EventData></EventData></Event></Events>", "");
     }
 
-    private (bool Ok, string Output) Execute(World w, SearchPlan? plan, string? dir = null)
+    private (bool Ok, string Output) Execute(World w, SearchPlan? plan, string? dir = null, bool? stopAtNoGain = null)
     {
         dir ??= Path.Combine(_dir, "lauf");
         var output = new StringWriter();
@@ -179,7 +179,7 @@ public sealed class SearchRunTests : IDisposable
         var run = new SearchRun(dir, smu, () => new MonitoredLoad(
             new YCruncherStressAdapter(w, "x", dir, "t" + n, sleep: _ => { }, lightBinaryPath: "leicht"), whea, w, 95, dir, output,
             sensorInterval: TimeSpan.FromMilliseconds(15), liveEverySamples: 0, externalAbort: () => w.Cancel, pause: _ => Thread.Sleep(1), millisecondsPerProfileSecond: w.MsPerSecond > 0 ? w.MsPerSecond : 1), whea, w, output, "test", platform: w);
-        var ok = run.Execute(plan);
+        var ok = run.Execute(plan, stopAtNoGain: stopAtNoGain);
         return (ok, output.ToString());
     }
 
@@ -532,6 +532,13 @@ public sealed class SearchRunTests : IDisposable
         var w = new World { LoadMs = 150, MsPerSecond = 10, FreezeAt = { [1] = -8 } };
         var (ok, output) = Execute(w, DescentPlan);
         Assert.False(ok);
+        // Taktregel: Vorgabe eines neuen Laufs ist "weitersuchen"; sie steht im Laufordner und gilt beim Fortsetzen weiter,
+        // bis ein Start ausdrücklich anders wählt.
+        var rule = Path.Combine(_dir, "lauf", SearchRun.GainRuleFileName);
+        Assert.Equal("weitersuchen", File.ReadAllText(rule));
+        Assert.Contains("Taktregel: weitersuchen.", output);
+        Assert.False(SearchRun.StoredStopAtNoGain(Path.Combine(_dir, "lauf")));
+        Assert.False(SearchRun.StoredStopAtNoGain(Path.Combine(_dir, "gibt-es-nicht"))); // Lauf ohne gespeicherte Wahl
         var reboots = 0;
         var writesBefore = 0;
         while (!ok && reboots < 6)
@@ -539,8 +546,11 @@ public sealed class SearchRunTests : IDisposable
             w.Reboot();
             reboots++;
             writesBefore = w.Writes.Count;
-            (ok, output) = Execute(w, null);
+            (ok, output) = Execute(w, null, stopAtNoGain: true);
+            Assert.Equal("aufhoeren", File.ReadAllText(rule));
+            Assert.Contains("Taktregel: aufhören.", output);
         }
+        Assert.True(SearchRun.StoredStopAtNoGain(Path.Combine(_dir, "lauf")));
         Assert.True(ok, output);
         Assert.Equal(1, reboots); // Vortest von Kern 1 auf -8; kein Halbieren mehr nötig
         var state = new FileCheckpointStore(Path.Combine(_dir, "lauf", "checkpoint.json")).Load()!;
@@ -686,7 +696,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.All(home, l => Assert.True(l.TrimEnd('\r').Length <= 96, l));
         // Reihenfolge seit 0.21.0: 1 Erklärung, 2 Suchlauf, 3 Fortsetzen, 4 Stabilitätstest ... 8 Programme prüfen.
         Assert.Contains("Item(\"2\", \"Suchlauf starten", program);
-        Assert.Contains("Main(Root(\"tune\", \"--resume\", \"letzter\", \"--start\", \"ja\", \"--anzeige\", \"tafel\"))", program);
+        Assert.Contains("Main(Root(\"tune\", \"--resume\", \"letzter\", \"--taktregel\", resumeRule, \"--start\", \"ja\", \"--anzeige\", \"tafel\"))", program);
         Assert.Contains("Main(Root(\"tools\"));", program);
         // Fortsetzen und Suchlauf beginnen im Menü nie ohne die Eingabe von "ja".
         Assert.Contains("if (ConfirmStart(\"Suchlauf fortsetzen\")) Main(Root(\"tune\", \"--resume\"", program);

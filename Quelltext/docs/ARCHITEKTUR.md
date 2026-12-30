@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.25.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.26.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -76,8 +76,13 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
    diese zurück; sonst wird die Gruppe halbiert. Der betroffene Kern fällt auf seinen letzten bestandenen Wert.
    Der Wert einen Punkt über dem Fehlerwert ist bei 2er-Schritten noch nie getestet; er wird in der nächsten
    Runde geprüft und gilt nur, wenn er selbst besteht. Danach ist der Kern gefunden, die anderen sinken weiter.
-6. Ein Kern gilt auch als gefunden, wenn sein Takt unter Last über zwei Runden (4 Punkte; bei 1er-Schritten
-   drei Runden) nicht mehr messbar steigt.
+6. Taktregel, vom Benutzer gewählt (Menüpunkte 2 und 3, `--taktregel`), gespeichert je Lauf in `taktregel.txt`
+   und nicht Teil des Prüfwerts (`NoGainStop` in `TunerConfig` und `PlatformConfig`), also bei jedem Fortsetzen
+   änderbar. "weitersuchen" (Vorgabe, auch für Läufe ohne gespeicherte Wahl): Fehlender Taktgewinn beendet
+   nichts. "aufhören": Ein Kern gilt als gefunden, wenn sein Takt unter Last über zwei Runden (4 Punkte; bei
+   1er-Schritten drei Runden) nicht mehr messbar steigt. Wechsel auf "weitersuchen": Kerne mit dem Vermerk
+   "kein Taktgewinn mehr" suchen wieder (`Optimizer.ReopenNoGainCores`), solange die Endprüfung der Phase 1
+   nicht bestanden ist; durch Fehler gefundene Kerne bleiben.
 7. Die Zahl der Abstürze beendet weder Phase 1 noch die Phasen 2 und 3 (`NoCrashLimit`; der Schalter gehört
    nicht zum Prüfwert der Konfiguration, damit ältere Läufe fortsetzbar bleiben). Angehalten wird weiterhin,
    wenn ein bereits bestätigter Stand selbst scheitert. Unverändert begrenzt: 8 Fehler je Kern (der Kern
@@ -93,8 +98,13 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
 Fünf Taktbereiche, je Bereich ein Wert für alle drei Temperaturstufen. Abgesenkt werden nur Mittel, Hoch und
 Maximum: erst 1 Punkt (nach Phase 1 steht CO schon an der Grenze; scheitert der kleine Schritt, kostet der
 Bereich nur einen Test), danach in 2er-Schritten. Scheitert ein 2er-Schritt, wird der Wert dazwischen geprüft.
-Ein Bereich endet ausserdem, wenn zwei Schritte in Folge keinen messbaren Taktgewinn bringen; diese Schritte
-werden zurückgenommen.
+Mit der Taktregel "aufhören" endet ein Bereich ausserdem, wenn zwei Schritte in Folge keinen messbaren
+Taktgewinn bringen; diese Schritte werden zurückgenommen. Mit "weitersuchen" sinkt ein Bereich bis zum Fehler
+(samt Zwischenwert) oder bis -50, und bestandene Schritte bleiben. Beim Fortsetzen gleicht
+`PlatformOptimizer.ApplyGainRule` den Stand ab: Bereiche, die nur wegen fehlenden Gewinns geschlossen wurden,
+werden wieder geöffnet, solange Phase 2 noch läuft; nach einem Wechsel auf "aufhören" beginnt die
+Gewinnmessung beim jetzigen Wert neu, bestätigte tiefere Werte bleiben. Phase 3 und der Anhebungsversuch
+behalten ihre Regel.
 
 Minimum und Niedrig werden nicht abgesenkt. Begründung: Das Gewinnkriterium misst Takt unter Last, und die
 Lasten des Programms laufen deutlich über dem Takt, in dem diese beiden Bereiche wirken. Ein Gewinn wäre dort

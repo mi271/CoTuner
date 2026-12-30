@@ -92,6 +92,11 @@ public sealed record PlatformConfig
     /// <summary>Gewinnschwelle der Phase 3 (Takt unter leichter Last, Mittel je CCD); null = wie <see cref="MinGainMHz"/>, 0 = Gewinn wird nicht bewertet.</summary>
     public double? BoostMinGainMHz { get; init; }
     public int GainWindow { get; init; } = 3;
+    /// <summary>
+    /// Die Absenkung eines Curve-Shaper-Bereichs endet nicht wegen fehlenden Taktgewinns, sondern erst an einem Fehler oder an
+    /// der Untergrenze. Die Taktgrenze (Phase 3) und der Anhebungsversuch behalten ihre Regel. Nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NoGainStop { get; init; }
     /// <summary>Wie viele CO-Punkte ein Kern je Taktschritt zurückgenommen werden darf, bevor der Schritt verworfen wird.</summary>
     public int MaxCoRelaxPerCore { get; init; } = 2;
     public int MaxSystemCrashes { get; init; } = 6;
@@ -281,6 +286,8 @@ public sealed class PlatformState
     public List<int> RegionValues { get; set; } = [];
     /// <summary>Wert des aktuellen Bereichs, der nach einem grösseren Schritt fehlgeschlagen ist; der Wert dazwischen wird noch geprüft.</summary>
     public int? RegionFailAt { get; set; }
+    /// <summary>Taktregel beim letzten Start dieses Laufs (true = weitersuchen); null bei Läufen älterer Programmstände.</summary>
+    public bool? LastNoGainStop { get; set; }
     /// <summary>Phase 3: CO-Vektor mit zurückgenommenen Kernen, der mit dem nächsten Taktschritt geprüft wird.</summary>
     public int[]? CoTrial { get; set; }
     public int[] RelaxUsed { get; set; } = [];
@@ -381,6 +388,15 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
                     }
                     return Trial(s, PlatformTrialKind.Lift, lift.ProbeCo, lifted, s.BoostLimitMHz, s.LiftStage == 0 ? 0 : s.Shaper.Length - 1, cfg.Minutes);
                 case PlatformPhase.Shaper:
+                    if (s.Region >= s.Shaper.Length && Array.FindIndex(s.RegionResult, r => r is null) is var unfinished and >= 0)
+                    {
+                        // Ein wieder geöffneter Bereich liegt vor dem zuletzt bearbeiteten: Er wird jetzt nachgeholt.
+                        s.Region = unfinished;
+                        s.RegionScores.Clear();
+                        s.RegionValues.Clear();
+                        s.RegionFailAt = null;
+                        continue;
+                    }
                     if (s.Region >= s.Shaper.Length)
                     {
                         s.Phase = cfg.BoostStepMHz > 0 && cfg.MaxBoostRaiseMHz >= cfg.BoostStepMHz ? PlatformPhase.Boost : PlatformPhase.Final;
@@ -620,14 +636,14 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         if (Score(o.PerformanceMHz, light) is not { } score) return Confirmed();
         s.RegionScores.Add(score);
         s.RegionValues.Add(s.Shaper[region]);
-        if (cfg.MinGainMHz <= 0 || s.RegionScores.Count <= cfg.GainWindow) return Confirmed();
+        if (cfg.NoGainStop || cfg.MinGainMHz <= 0 || s.RegionScores.Count <= cfg.GainWindow) return Confirmed();
         var split = s.RegionScores.Count - cfg.GainWindow;
         var bestBefore = s.RegionScores.Take(split).Max();
         if (s.RegionScores.Skip(split).Max() - bestBefore >= cfg.MinGainMHz) return Confirmed();
         // Schritte ohne messbaren Gewinn werden zurückgenommen: weniger Spannung ohne Nutzen ist nur Risiko.
         var keep = s.RegionValues[s.RegionScores.Take(split).ToList().IndexOf(bestBefore)];
         s.Shaper[region] = keep;
-        CloseRegion(s, $"kein Leistungsgewinn mehr, zurück auf {keep}");
+        CloseRegion(s, $"{NoGainClosed}, zurück auf {keep}");
         return $"Bereich {region} ohne Gewinn, zurück auf {keep}";
     }
 
@@ -718,6 +734,35 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         s.RegionResult[s.Region] = reason;
         log.Write("shaper_region_closed", new { region = s.Region, value = s.Shaper[s.Region], reason });
         NextRegion(s);
+    }
+
+    public const string NoGainClosed = "kein Leistungsgewinn mehr";
+
+    /// <summary>
+    /// Gleicht den gespeicherten Stand mit der gewählten Taktregel ab. Weitersuchen: Bereiche, die nur wegen fehlenden
+    /// Taktgewinns geschlossen wurden, werden wieder geöffnet, solange die Curve-Shaper-Phase noch läuft. Aufhören nach
+    /// Weitersuchen: Die Gewinnmessung beginnt beim jetzigen Wert neu, bereits bestätigte tiefere Werte bleiben.
+    /// </summary>
+    public bool ApplyGainRule(PlatformState s)
+    {
+        var changed = false;
+        if (s.InFlight is null && s.Phase == PlatformPhase.Shaper)
+        {
+            if (cfg.NoGainStop)
+            {
+                var reopened = Enumerable.Range(0, s.RegionResult.Length).Where(r => s.RegionResult[r]?.StartsWith(NoGainClosed, StringComparison.Ordinal) == true).ToArray();
+                foreach (var r in reopened) s.RegionResult[r] = null;
+                if (reopened.Length > 0) { log.Write("shaper_no_gain_reopened", new { regions = reopened }); changed = true; }
+            }
+            else if (s.LastNoGainStop == true && s.RegionScores.Count > 0)
+            {
+                s.RegionScores.Clear();
+                s.RegionValues.Clear();
+                changed = true;
+            }
+        }
+        if (s.LastNoGainStop != cfg.NoGainStop) { s.LastNoGainStop = cfg.NoGainStop; changed = true; }
+        return changed;
     }
 
     private static void NextRegion(PlatformState s)
@@ -819,6 +864,7 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
                 state.InFlight = null;
                 store.Save(state);
             }
+            if (state.Phase is not (PlatformPhase.Halted or PlatformPhase.Done) && _optimizer.ApplyGainRule(state)) store.Save(state);
         }
 
         while (state.Phase is not (PlatformPhase.Done or PlatformPhase.Halted))

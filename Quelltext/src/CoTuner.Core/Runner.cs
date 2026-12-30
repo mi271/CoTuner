@@ -35,6 +35,7 @@ public sealed class TunerRunner(
             Recover(state);
             // Vorzeitiges Abschliessen auf Wunsch: erst nachdem ein unterbrochener Test als nicht bestanden verbucht ist.
             if (finishEarly && _optimizer.FinishEarly(state)) store.Save(state);
+            else if (_optimizer.ReopenNoGainCores(state)) store.Save(state);
         }
 
         while (state.Phase is not (Phase.Done or Phase.Halted))

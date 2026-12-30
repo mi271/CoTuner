@@ -145,6 +145,7 @@ public static class Ui
         yield return [new(" DEINE EINGABEN", Tone.Heading)];
         yield return Row("Umfang", plan.PlatformPhases ? "alle Phasen: CO, danach Curve Shaper und Taktgrenze" : "nur CO-Suche", Tone.Strong);
         yield return Row("CO-Startwert", string.Join("     ", plan.StartPerCcd.Select((v, ccd) => $"CCD{ccd}  {v.ToString(inv)}")), Tone.Strong);
+        yield return Row("Ohne Taktgewinn", plan.StopAtNoGain ? "aufhören: Kern oder Taktbereich sinkt dann nicht weiter" : "weitersuchen bis zur Fehlergrenze (mehr Freezes, längere Dauer)", Tone.Strong);
         yield return Row("Temperaturgrenze", string.Create(inv, $"{plan.TemperatureLimitC:0.#} \u00b0C, darüber wird der Test unterbrochen (kein Stabilitätsergebnis)"));
         yield return [];
         yield return [new(" ABLAUF".PadRight(79), Tone.Heading), new("Dauer (Schätzung)", Tone.Dim)];

@@ -79,11 +79,17 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
         try { d = JsonSerializer.SerializeToElement(data, Json.Options); }
         catch (NotSupportedException) { return null; }
         string S(string name) => d.ValueKind == JsonValueKind.Object && d.TryGetProperty(name, out var v) ? Text(v) : "";
-        return type switch
+        // Liste von Kernen, auch wenn das Ereignis je Kern ein Objekt mit weiteren Feldern führt.
+        string Cores(string name) => d.ValueKind == JsonValueKind.Object && d.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
+            ? string.Join(", ", v.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("core", out var c) ? Text(c) : Text(e)))
+            : S(name);
+        return Clean(type switch
         {
             "candidate_failed" => ($"Kern {S("core")}: {S("value")} nicht bestanden, zurück auf {S("fallback")}", Tone.Warn),
             "core_parked" => ($"Kern {S("core")} ist fertig: {S("reason")}", Tone.Strong),
-            "descent_stopped_no_gain" => ($"Kein Taktgewinn mehr: Kern {S("cores")} sinkt nicht weiter", Tone.Strong),
+            "descent_stopped_no_gain" => ($"Kein Taktgewinn mehr: Kern {Cores("cores")} sinkt nicht weiter", Tone.Strong),
+            "no_gain_reopened" => ($"Kern {S("cores")} sucht wieder: fehlender Taktgewinn beendet die Suche nicht mehr", Tone.Strong),
+            "finished_early" => ("CO-Suche auf Wunsch vorzeitig abgeschlossen", Tone.Strong),
             "isolation_started" => ($"Fehler ohne eindeutigen Kern: Auslöser wird gesucht unter Kern {S("suspects")}", Tone.Warn),
             "final_relaxed" => ($"Schlussprüfung nicht bestanden: Kern {S("cores")} geht einen Punkt zurück", Tone.Warn),
             "timeout_inconclusive" => ($"Test {S("trial")} ohne klares Ergebnis: {S("action")}", Tone.Warn),
@@ -97,7 +103,25 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
             "platform_phase" => ($"Weiter mit Abschnitt {S("phase")}", Tone.None),
             "platform_trial_finished" when S("decision").Length > 0 => (S("decision"), Tone.None),
             _ => null,
-        };
+        });
+    }
+
+    private static (string Text, Tone Tone)? Clean((string Text, Tone Tone)? message) =>
+        message is { } m ? (SingleLine(m.Text), m.Tone) : null;
+
+    /// <summary>Macht aus beliebigem Text genau eine Zeile: Zeilenumbrüche und andere Steuerzeichen werden zu einem Leerzeichen.</summary>
+    public static string SingleLine(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length);
+        var space = false;
+        foreach (var ch in text)
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch)) { space = sb.Length > 0; continue; }
+            if (space) sb.Append(' ');
+            space = false;
+            sb.Append(ch);
+        }
+        return sb.ToString();
     }
 
     private static string Text(JsonElement v) => v.ValueKind switch
@@ -106,6 +130,7 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
         JsonValueKind.String => v.GetString() ?? "",
         JsonValueKind.Null or JsonValueKind.Undefined => "",
         JsonValueKind.Number => v.TryGetInt64(out var i) ? i.ToString(CultureInfo.InvariantCulture) : v.GetDouble().ToString("0.#", CultureInfo.InvariantCulture),
+        JsonValueKind.Object => string.Join(", ", v.EnumerateObject().Select(p => p.Name + " " + Text(p.Value))),
         _ => v.ToString(),
     };
 }
