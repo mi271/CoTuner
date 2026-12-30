@@ -29,10 +29,11 @@ public class UiTests
         FitsWindow(lines, Ui.Rows - 5); // Titel (2), Tastenzeile (2), Eingabe (1)
         var text = Text(lines);
         foreach (var expected in new[] { "CCD0  -18", "CCD1  -15", "Kernzuordnung", "Messstreuung", "Phase 1: CO", "Phase 2: Curve Shaper", "Phase 3: Taktgrenze", "Schlussprüfung",
-                     "rund 11,7 bis 17,1 h", "rund 49 min", "WAS GESCHRIEBEN WIRD", "Offene Arbeit vorher speichern.", "Menüpunkt 3", "Strg+C" })
+                     "Je Test 12 min.", "WAS GESCHRIEBEN WIRD", "Offene Arbeit vorher speichern.", "Menüpunkt 3", "Strg+C" })
             Assert.Contains(expected, text);
-        // Dieselben Zeiten wie im ausführlichen Plantext.
-        Assert.Contains("insgesamt rund 11.7 bis 17.1 Stunden", Plan(true).Describe());
+        // Keine Dauerschätzung mehr, weder in der Planübersicht noch im ausführlichen Plantext: sie beruhte auf Beispielannahmen.
+        foreach (var gone in new[] { "Schätzung", "Gesamt  ", "Annahme", " h ", "rund 49 min", "Dauer (" }) Assert.DoesNotContain(gone, text);
+        foreach (var gone in new[] { "insgesamt rund", "Stunden", "Zeitbedarf", "Beispielannahmen" }) Assert.DoesNotContain(gone, Plan(true).Describe());
         Assert.Contains("rund 49 Minuten", Plan(true).Describe()); // gemessen: rund 61 s je Schritt, 48 Schritte
         // Schreibende Abschnitte tragen die Bedeutung "schreibt", lesende "liest nur": fest vergeben, nicht aus dem Text erraten.
         Assert.Contains(lines, l => l.Any(s => s.Text.Contains("Vorprüfung")) && l.Any(s => s.Tone == Tone.ReadOnly) && !l.Any(s => s.Tone == Tone.Writes));
@@ -66,7 +67,7 @@ public class UiTests
     {
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
         var drawn = 0;
-        var view = new LiveRunView("Suchlauf", 8, 95, "runs/menue-ausgaben/x.txt", "rund 6,3 bis 11,7 h", () => "letzte Zeile", () => clock, _ => drawn++);
+        var view = new LiveRunView("Suchlauf", 8, 95, "runs/menue-ausgaben/x.txt", () => "letzte Zeile", () => clock, _ => drawn++);
         Assert.Contains("gerade keiner", Text(view.Render()));
         Assert.Contains("letzte Zeile", Text(view.Render()));
         int[] confirmed = [.. Enumerable.Repeat(-20, 16)];
@@ -114,7 +115,8 @@ public class UiTests
         FitsWindow(view.Render(), Ui.Rows - 3);
         Assert.DoesNotContain("Meldung 4", Text(view.Render()));
         Assert.Contains("Meldung 8", Text(view.Render()));
-        Assert.Contains("laut Plan rund 6,3 bis 11,7 h", Text(view.Render()));
+        // Die laufende Anzeige nennt keine Dauer laut Plan: die Angabe galt dem ganzen Lauf und war neben dem Abschnitt missverständlich.
+        Assert.DoesNotContain("laut Plan", Text(view.Render()));
         // Fehler aus 0.22.0: Bei langem Abschnittstext wurde die Dauer rechts abgeschnitten. Lange Texte werden jetzt selbst
         // gekürzt; was rechts davon steht (Dauer, Testteil), bleibt ganz sichtbar, und keine Zeile ist breiter als das Fenster.
         view.Stage("Vorlauf: ein sehr langer Abschnittstext, der allein schon fast die ganze Zeile füllen würde, und noch etwas mehr");
@@ -125,7 +127,8 @@ public class UiTests
         view.Part("Lastwechsel");
         var wide = view.Render();
         Assert.All(wide, l => Assert.True(l.Sum(s => s.Text.Length) <= Ui.Width - 1, string.Concat(l.Select(s => s.Text))));
-        Assert.Contains("...   laut Plan rund 6,3 bis 11,7 h", Text(wide));
+        Assert.Contains("Abschnitt       Vorlauf: ein sehr langer Abschnittstext", Text(wide));
+        Assert.DoesNotContain("laut Plan", Text(wide));
         Assert.Contains("...   Teil: Lastwechsel", Text(wide));
         Assert.True(drawn > 0);
     }
@@ -134,7 +137,7 @@ public class UiTests
     public void Anzeige_zeigt_Lebenszeichen_mit_Uhrzeit_und_CO_im_Test_immer_als_Zahl()
     {
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
-        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", "", () => "", () => clock, _ => { });
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => clock, _ => { });
         int[] confirmed = [.. Enumerable.Repeat(-20, 16)];
         var state = new TunerState { Validated = confirmed };
         for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = CoreStatus.Active });
@@ -164,7 +167,7 @@ public class UiTests
     public void Stabilitaetstest_zeigt_in_der_Anzeige_aktive_Werte_ohne_die_Farbe_fuer_Schreibzugriffe()
     {
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
-        var view = new LiveRunView("Stabilitätstest", 8, 95, "x.txt", "", () => "", () => clock, _ => { }, readOnly: true);
+        var view = new LiveRunView("Stabilitätstest", 8, 95, "x.txt", () => "", () => clock, _ => { }, readOnly: true);
         view.Stage("Stabilitätstest, Zyklus 1 von 6");
         view.TestStarted(new TrialSpec { Id = 1, Vector = [.. Enumerable.Repeat(-20, 16)] }, "Testteil Volllast", 360);
         var lines = view.Render();
@@ -181,7 +184,7 @@ public class UiTests
     public void Entscheidungen_des_Suchverfahrens_erreichen_die_Anzeige_und_das_Protokoll_bleibt_vollstaendig()
     {
         var inner = new MemoryLog();
-        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", "", () => "", () => new DateTime(2000, 1, 10, 0, 0, 0, DateTimeKind.Utc), _ => { });
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => new DateTime(2000, 1, 10, 0, 0, 0, DateTimeKind.Utc), _ => { });
         var log = new ViewingEventLog(inner, view);
         log.Write("candidate_failed", new { core = 5, value = -22, basis = "x", detail = "y", fallback = -21 });
         log.Write("trial_started", new { trial = 1 });
@@ -245,10 +248,33 @@ public class UiTests
     }
 
     [Fact]
+    public void Zeile_Temperatur_zeigt_Max_mit_Einheit_und_faerbt_ihn_nach_seiner_eigenen_Hoehe()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => clock, _ => { });
+        SensorSample At(double c) => new(clock, c, new SortedDictionary<int, double>(), 150, new SortedDictionary<int, double>(),
+            new SortedDictionary<int, double>(), new SortedDictionary<int, double>(), new SortedDictionary<int, double>());
+        view.TestStarted(new TrialSpec { Id = 1, Vector = new int[16], Minutes = 12 }, "Rundentest", 720);
+        view.Sample(At(92.5));
+        view.Sample(At(80));
+        var lines = view.Render();
+        var row = lines.Single(l => l.Any(s => s.Text.Contains("Temperatur")));
+        Assert.Contains("80,0 \u00b0C   Max 92,5 \u00b0C   Grenze 95 \u00b0C", string.Concat(row.Select(s => s.Text)));
+        Assert.DoesNotContain("höchste", string.Concat(row.Select(s => s.Text)));
+        // Aktueller Wert grün; der Höchstwert liegt 2,5 Grad unter der Grenze und ist rot, unabhängig vom aktuellen Wert.
+        Assert.Contains(row, s => s.Text == "80,0 \u00b0C" && s.Tone == Tone.Good);
+        Assert.Contains(row, s => s.Text == "92,5 \u00b0C" && s.Tone == Tone.Bad);
+        view.Sample(At(88));
+        row = view.Render().Single(l => l.Any(s => s.Text.Contains("Temperatur")));
+        Assert.Contains(row, s => s.Text == "88,0 \u00b0C" && s.Tone == Tone.Warn);
+        Assert.Contains(row, s => s.Text == "92,5 \u00b0C" && s.Tone == Tone.Bad);
+    }
+
+    [Fact]
     public void Zeile_Stand_zeigt_je_Kern_den_augenblicklichen_Zustand_fertig_testet_oder_idle()
     {
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
-        var view = new LiveRunView("Suchlauf", 8, 95, "runs/x.txt", "rund 8 h", () => "", () => clock, _ => { });
+        var view = new LiveRunView("Suchlauf", 8, 95, "runs/x.txt", () => "", () => clock, _ => { });
         int[] confirmed = [.. Enumerable.Repeat(-20, 16)];
         var state = new TunerState { Validated = confirmed };
         for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = c == 3 ? CoreStatus.Converged : c == 4 ? CoreStatus.Parked : c == 5 ? CoreStatus.FloorReached : CoreStatus.Active });

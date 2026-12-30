@@ -236,17 +236,14 @@ public sealed record SearchPlan
               9.
             """).TrimEnd('\n', '\r');
         var platformTime = !PlatformPhases ? "" : string.Create(inv, $"""
-            Zeitbedarf Phasen 2 und 3: mindestens Eingangstest, je abgesenktem Taktbereich ein Test, ein Taktschritt und die Schlussprüfung,
-            also rund {(PlatformTests.Min * Minutes + FinalMinutes) / 60:F1} Stunden. Bringt jeder abgesenkte Bereich 5 Punkte und die Taktgrenze 3 Schritte, sind es rund {(PlatformTests.Example * Minutes + FinalMinutes) / 60:F1} Stunden.
-            Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: {PlatformTests.Max} Tests. Schreibbar in diesen Phasen: Curve Shaper -50 bis 0
+            Phasen 2 und 3: Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: {PlatformTests.Max} Tests. Schreibbar in diesen Phasen: Curve Shaper -50 bis 0
             (Minimum und Niedrig bis +15, Maximum nur im Anhebungsversuch bis +3), Taktgrenze 5750 bis 5950 MHz, CO nur zwischen dem
             Ergebnis der Phase 1 und 0; einzige Ausnahme sind die Kerne des Anhebungsversuchs mit ihrem in Phase 1 eingefrorenen Wert.
 
             """);
         var prelude = Cores.Length * 3 * MappingStepSeconds / 60.0 + (MeasureScatter ? measureSeconds / 60.0 : 0);
-        var low = prelude + ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes + (PlatformPhases ? PlatformTests.Min * Minutes + FinalMinutes : 0);
-        var typical = prelude + ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes + (PlatformPhases ? PlatformTests.Example * Minutes + FinalMinutes : 0);
-        var total = string.Create(inv, $"Gesamter Lauf mit diesen Beispielannahmen (10 Punkte in Phase 1, keine Fehlersuche, kein Einfrieren): Vorlauf rund {prelude:0} min,\ninsgesamt rund {low / 60:F1}{(PlatformPhases ? $" bis {typical / 60:F1}" : "")} Stunden. Der Lauf ist nach einer Unterbrechung fortsetzbar.\n");
+        // Eine Schätzung der Gesamtdauer steht hier bewusst nicht mehr: sie beruhte auf Beispielannahmen und war geraten.
+        var total = string.Create(inv, $"Vorlauf (Zuordnung und Messstreuung) rund {prelude:0} min. Der Lauf ist nach einer Unterbrechung fortsetzbar.\n");
         return string.Create(inv, $"""
               1. Vorprüfung: alle 16 Kerne müssen auf CO 0 stehen, WHEA-Protokoll und Sensoren lesbar.
               2. Prüfung der Kernzuordnung über den effektiven Takt: je Kern 3 Lasttests von rund {MappingStepSeconds:0} s (CO 0, Kern auf
@@ -275,9 +272,8 @@ public sealed record SearchPlan
               5. Endprüfung des Gesamtsystems über {FinalMinutes:0.#} min mit den gefundenen Werten. Besteht sie nicht, gehen die
                  betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt.
             {platform} Am Ende stehen alle Kerne wieder auf 0{(PlatformPhases ? ", Curve Shaper und Taktgrenze auf den beim Start gelesenen Werten" : "")}. Das Ergebnis steht im Bericht; ins UEFI überträgst du es selbst.
-            Zeitbedarf Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min und davor rund {PretestMinutesPerRound:0} min Vortests
-            (je offenem Kern einer), dazu die Endprüfung. Sinkt der beste Kern zum Beispiel 10 Punkte unter den Startwert, sind das rund
-            {(ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes) / 60:F1} Stunden ohne Fehlersuche. Ein Einfrieren kostet zusätzlich einen Neustart von Hand.
+            Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min und davor rund {PretestMinutesPerRound:0} min Vortests
+            (je offenem Kern einer), dazu die Endprüfung. Ein Einfrieren kostet zusätzlich einen Neustart von Hand.
             Phase 1 enthält keine Leerlaufphase; der Leerlauf wird ab dem Eingangstest der Phase 2 geprüft.
             {platformTime}{total}
             """);

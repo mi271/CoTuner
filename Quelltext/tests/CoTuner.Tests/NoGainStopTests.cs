@@ -138,7 +138,7 @@ public class NoGainStopTests
 
         // In der Tafel: gleich viele Zeilen wie ohne den Eintrag plus höchstens die eine, keine passt nicht ins Fenster.
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
-        var view = new LiveRunView("Suchlauf", 8, 95, "runs/menue-ausgaben/x.txt", "rund 8 h", () => "", () => clock, _ => { });
+        var view = new LiveRunView("Suchlauf", 8, 95, "runs/menue-ausgaben/x.txt", () => "", () => clock, _ => { });
         var before = view.Render().Count;
         view.Message(text, message.Value.Tone);
         var lines = view.Render();
@@ -152,7 +152,7 @@ public class NoGainStopTests
         var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
         IReadOnlyList<Span[]> Board(string nl)
         {
-            var view = new LiveRunView("Suchlauf", 8, 95, "runs/x.txt", "rund 8 h", () => $"letzte{nl}Zeile", () => clock, _ => { });
+            var view = new LiveRunView("Suchlauf", 8, 95, "runs/x.txt", () => $"letzte{nl}Zeile", () => clock, _ => { });
             view.Message($"{{{nl}  \"core\": 1,{nl}  \"value\": -28{nl}}}", Tone.Strong);
             view.Stage($"Phase 1:{nl}Curve Optimizer");
             view.TestStarted(new TrialSpec { Id = 7, Kind = TrialKind.Combo, Vector = [.. Enumerable.Repeat(-20, 16)], Minutes = 12 }, $"Runden{nl}test", 720);

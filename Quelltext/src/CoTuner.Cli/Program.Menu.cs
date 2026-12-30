@@ -64,7 +64,7 @@ public static partial class Program
             code = inner(opt, (limit, runDir, planned) =>
             {
                 Screen.Reset();
-                live = new LiveRunView(title, CoresPerCcd, limit, logPath, planned, () => tail.Last, readOnly: readOnly);
+                live = new LiveRunView(title, CoresPerCcd, limit, logPath, () => tail.Last, readOnly: readOnly);
                 live.StartTicker();
                 return live;
             });
@@ -495,7 +495,7 @@ public static partial class Program
                 var now = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
                 var clock = now;
                 var view = new LiveRunView("Suchlauf (Vorschau mit künstlichen Werten)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-suchlauf.txt"),
-                    "rund " + Ui.Hours(plan.Overview().LowHours) + " bis " + Ui.Hours(plan.Overview().HighHours ?? 0) + " h", () => "", () => clock, draw: null);
+                    () => "", () => clock, draw: null);
                 int[] confirmed = [-24, -24, -22, -24, -24, -21, -24, -24, -23, -23, -23, -23, -20, -23, -23, -23];
                 var state = new TunerState { Validated = confirmed, Round = 7, TrialsRun = 40 };
                 for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Current = confirmed[c], Status = c is 2 or 5 or 12 ? CoreStatus.Converged : CoreStatus.Active });
@@ -549,7 +549,7 @@ public static partial class Program
                 var now = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
                 var clock = now;
                 var view = new LiveRunView("Stabilitätstest (Vorschau mit künstlichen Werten)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-stabilitaetstest.txt"),
-                    "", () => "", () => clock, draw: null, readOnly: true);
+                    () => "", () => clock, draw: null, readOnly: true);
                 int[] active = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
                 for (var n = 1; n <= 4; n++)
                 {

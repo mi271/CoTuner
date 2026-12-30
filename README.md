@@ -1,4 +1,4 @@
-# CoTuner 0.27.0
+# CoTuner 0.27.1
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
@@ -55,8 +55,8 @@ in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bev
 | 8 | Probelauf der Lasten und der Taktmessung, rund 9 Minuten | keine |
 | 9 | Mitgelieferte Programme gegen ihre Prüfsummen prüfen | keine |
 
-Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 9, 8, dann 2. Ein voller Suchlauf dauert mehrere Stunden; die
-Schätzung steht im Plan vor dem Start.
+Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 9, 8, dann 2. Ein voller Suchlauf dauert viele Stunden; wie
+lange genau, hängt von der Zahl der Schritte und Fehler ab und wird nicht geschätzt.
 
 Jeder Menüpunkt öffnet eine eigene Ansicht auf geleertem Fenster, mit Titel, kurzer Erklärung und einer Zeile
 der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in einer Eingabe; eine ungültige Eingabe wird gemeldet und neu abgefragt.

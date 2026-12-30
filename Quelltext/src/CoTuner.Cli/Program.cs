@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.27.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.27.1 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -736,8 +736,7 @@ public static partial class Program
         Console.WriteLine();
         string? cancel = null;
         var limit = plan?.TemperatureLimitC ?? ReadPlan(runDir).TemperatureLimitC;
-        var overview = (plan ?? ReadPlan(runDir)) is { Descent: true } described ? described.Overview() : null;
-        var view = viewFactory?.Invoke(limit, runDir, overview is null ? "" : "rund " + Ui.Hours(overview.LowHours) + (overview.HighHours is { } high ? " bis " + Ui.Hours(high) : "") + " h");
+        var view = viewFactory?.Invoke(limit, runDir, "");
         ConsoleCancelEventHandler onCancel = (_, e) =>
         {
             e.Cancel = true; cancel = "Abbruch durch Benutzer (Strg+C)";
@@ -986,7 +985,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.27.0";
+    public const string Version = "0.27.1";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1284,8 +1283,8 @@ public static partial class Program
                    6 Letztes Übertragungsblatt anzeigen.
                    7 Probelauf der Lasten und der Taktmessung ohne Änderung an der CPU.
                    8 Mitgelieferte Programme gegen ihre Prüfsummen prüfen; startet nichts.
-        Dauer:     Ein Test dauert in der Voreinstellung 12 Minuten, ein ganzer Suchlauf mehrere
-                   Stunden. Die Schätzung für deine Eingaben steht im Plan vor dem Start.
+        Dauer:     Ein Test dauert in der Voreinstellung 12 Minuten, ein ganzer Suchlauf viele
+                   Stunden; die Dauer hängt von der Zahl der Schritte und Fehler ab.
         Abbruch:   Strg+C beendet den laufenden Test; alle Werte werden zurückgestellt. Weiter geht es
                    später mit Menüpunkt 3.
         Dateien:   Jeder Lauf legt einen Ordner unter runs an, mit Bericht, Protokollen und dem Blatt

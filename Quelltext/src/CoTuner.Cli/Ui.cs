@@ -148,17 +148,17 @@ public static class Ui
         yield return Row("Ohne Taktgewinn", plan.StopAtNoGain ? "aufhören: Kern oder Taktbereich sinkt dann nicht weiter" : "weitersuchen bis zur Fehlergrenze (mehr Freezes, längere Dauer)", Tone.Strong);
         yield return Row("Temperaturgrenze", string.Create(inv, $"{plan.TemperatureLimitC:0.#} \u00b0C, darüber wird der Test unterbrochen (kein Stabilitätsergebnis)"));
         yield return [];
-        yield return [new(" ABLAUF".PadRight(79), Tone.Heading), new("Dauer (Schätzung)", Tone.Dim)];
+        // Ohne Dauerschätzung: sie beruhte auf Beispielannahmen (Punkte Abstieg, keine Fehlersuche, kein Einfrieren) und war geraten.
+        yield return [new(" ABLAUF", Tone.Heading)];
         var n = 1;
         foreach (var step in o.Steps)
             yield return
             [
                 new(string.Create(inv, $"   {n++}  ")), new(step.Name.PadRight(23), Tone.Strong),
                 new(step.Writes ? "schreibt   " : "liest nur  ", step.Writes ? Tone.Writes : Tone.ReadOnly),
-                new((step.What.Length > 41 ? step.What[..40] + "…" : step.What).PadRight(42)), new(step.Duration),
+                new((step.What.Length > 41 ? step.What[..40] + "…" : step.What)),
             ];
-        yield return [new("".PadRight(29)), new("Gesamt".PadRight(11), Tone.Strong), new("".PadRight(39)), new("rund " + Hours(o.LowHours) + (o.HighHours is { } h ? " bis " + Hours(h) : "") + " h", Tone.Strong)];
-        yield return [new(string.Create(inv, $"   Annahme: 10 Punkte Abstieg in Phase 1, keine Fehlersuche, kein Einfrieren. Je Test {plan.Minutes:0.#} min."), Tone.Dim)];
+        yield return [new(string.Create(inv, $"   Je Test {plan.Minutes:0.#} min. Wie lange der ganze Lauf dauert, hängt von der Zahl der Schritte und Fehler ab."), Tone.Dim)];
         yield return [];
         yield return [new(" WAS GESCHRIEBEN WIRD", Tone.Heading)];
         yield return [new("   CO je Kern bis "), new(plan.Floor.ToString(inv), Tone.Strong), new(plan.PlatformPhases ? ", Curve Shaper -50 bis 0 (unten bis +15, Maximum bis +3), Takt bis 5950 MHz." : ". Curve Shaper und Taktgrenze bleiben unberührt.")];

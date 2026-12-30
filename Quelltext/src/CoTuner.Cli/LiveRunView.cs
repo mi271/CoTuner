@@ -10,7 +10,7 @@ namespace CoTuner.Cli;
 /// überschrieben, nichts läuft durch. Das vollständige Protokoll steht unabhängig davon in der Datei.
 /// Die Anzeige liest und zeigt nur; sie schreibt nichts auf die CPU und entscheidet nichts.
 /// </summary>
-public sealed class LiveRunView(string title, int coresPerCcd, double temperatureLimitC, string logPath, string planned, Func<string> lastLogLine,
+public sealed class LiveRunView(string title, int coresPerCcd, double temperatureLimitC, string logPath, Func<string> lastLogLine,
     Func<DateTime>? utcNow = null, Action<IReadOnlyList<Span[]>>? draw = null, bool readOnly = false) : IRunView
 {
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
@@ -134,10 +134,10 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             var local = now.ToLocalTime();
             var alive = Alive[(int)(local.Ticks / TimeSpan.TicksPerSecond % Alive.Length)] + " " + local.ToString("HH:mm:ss", inv);
             lines.AddRange(Ui.TitleLines(title, alive + "   läuft seit " + Ui.Clock((now - _started).TotalSeconds)));
-            // Die Dauer steht rechts und bleibt immer ganz sichtbar; ist die Zeile zu lang, wird der Abschnittstext gekürzt.
-            var plannedText = planned.Length > 0 ? "   laut Plan " + planned : "";
-            var stageRoom = Math.Max(10, Ui.Width - 1 - 19 - plannedText.Length);
-            lines.Add([new("   Abschnitt       ", Tone.Dim), new(_stage.Length <= stageRoom ? _stage : _stage[..(stageRoom - 3)] + "...", Tone.Strong), new(plannedText, Tone.Dim)]);
+            // Ist die Zeile zu lang, wird der Abschnittstext gekürzt. Eine Dauer laut Plan steht hier bewusst nicht: sie galt
+            // dem ganzen Lauf und las sich neben dem Abschnitt wie dessen Dauer.
+            var stageRoom = Math.Max(10, Ui.Width - 1 - 19);
+            lines.Add([new("   Abschnitt       ", Tone.Dim), new(_stage.Length <= stageRoom ? _stage : _stage[..(stageRoom - 3)] + "...", Tone.Strong)]);
             if (_trial is { } t)
             {
                 var elapsed = Math.Min((now - _trialStart).TotalSeconds, _totalSeconds);
@@ -153,9 +153,12 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             }
             if (_sample?.MaxTemperatureC is { } temp)
             {
-                var tone = temp >= temperatureLimitC - 3 ? Tone.Bad : temp >= temperatureLimitC - 8 ? Tone.Warn : Tone.Good;
-                lines.Add([new("   Temperatur      ", Tone.Dim), new(Ui.One(temp) + " \u00b0C", tone),
-                    new(string.Create(inv, $"   höchste in diesem Test {Ui.One(_peak ?? temp)}, Grenze {temperatureLimitC:0.#}"), Tone.Dim),
+                // Aktueller Wert und Höchstwert dieses Tests, jeder nach seiner eigenen Höhe gefärbt: ab 8 Grad unter der Grenze gelb, ab 3 Grad rot.
+                Tone ToneOf(double t) => t >= temperatureLimitC - 3 ? Tone.Bad : t >= temperatureLimitC - 8 ? Tone.Warn : Tone.Good;
+                var peak = _peak ?? temp;
+                lines.Add([new("   Temperatur      ", Tone.Dim), new(Ui.One(temp) + " \u00b0C", ToneOf(temp)),
+                    new("   Max ", Tone.Dim), new(Ui.One(peak) + " \u00b0C", ToneOf(peak)),
+                    new(string.Create(inv, $"   Grenze {temperatureLimitC:0.#} \u00b0C"), Tone.Dim),
                     new(_sample.PackageW is { } w ? string.Create(inv, $"      Leistung {w:F0} W") : "", Tone.Dim)]);
             }
             else lines.Add([new("   Temperatur      ", Tone.Dim), new("noch kein Messwert", Tone.Dim)]);
