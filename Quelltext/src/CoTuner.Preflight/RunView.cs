@@ -17,6 +17,11 @@ public interface IRunView
     /// <summary>Testteil: Volllast, Lastwechsel oder Leerlauf.</summary>
     void Part(string part);
     void Sample(SensorSample sample);
+    /// <summary>
+    /// Kerne, auf denen das Programm in diesem Augenblick Last laufen lässt (leer = Pause oder Leerlauf). Gemeldet wird die
+    /// laufende Laststufe, nicht ein Messwert: Hintergrundlast und kurze Messlücken ändern daran nichts.
+    /// </summary>
+    void Loaded(IReadOnlyCollection<int> cores) { }
     void TestFinished(TrialSpec trial, Observation observation);
     /// <summary>Entscheidung oder Ereignis des Suchverfahrens in einem Satz.</summary>
     void Message(string text, Tone tone);

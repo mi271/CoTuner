@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.26.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.27.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -47,6 +47,17 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
   weil y-cruncher das Format nicht dokumentiert.
 
 ## 3. Suchverfahren
+
+### Messgrössen und Anzeige
+
+- Takt unter Volllast (Bericht "Leistung je Runde"; Rückfallgrösse, wenn die Messung unter leichter Last fehlt):
+  Mittel des effektiven Takts je Kern, nur aus Messpunkten, in denen der Kern mit mindestens 90 % rechnete
+  (`HardwareStressPort.FullLoadClocks`). An- und Auslauf sowie Pausen zwischen den Rechenverfahren zählen nicht;
+  ihre Zahl schwankt von Test zu Test und verschob das einfache Mittel um zweistellige MHz-Beträge.
+- Zeile "Stand" der Laufanzeige: augenblicklicher Zustand je Kern. "fertig" (grün; "Grenze" bei erreichter
+  Untergrenze) hat in Phase 1 Vorrang, "testet" (gelb) steht, solange die laufende Laststufe den Kern belegt,
+  sonst "idle" (grau). Grundlage ist die Laststufe (`IRunView.Loaded`, gemeldet von `MonitoredLoad`), nicht der
+  gemessene Lastwert. In den Phasen 2 und 3 wird an allen Kernen gemeinsam gesucht; dort gibt es kein "fertig".
 
 ### Phase 1: Curve Optimizer (Abstiegssuche)
 

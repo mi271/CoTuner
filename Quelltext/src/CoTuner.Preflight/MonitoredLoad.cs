@@ -23,6 +23,30 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
     private readonly TimeSpan _interval = sensorInterval ?? TimeSpan.FromSeconds(2);
     private volatile SensorRecorder? _recorder;
+    private readonly Dictionary<int, int> _busy = [];
+
+    /// <summary>Führt eine Last aus und meldet der Anzeige, auf welchen Kernen gerade Last läuft (auch bei überlappenden Schichten).</summary>
+    private T OnCores<T>(IEnumerable<int> cores, Func<T> run)
+    {
+        var list = cores.ToArray();
+        void Change(int by)
+        {
+            int[] now;
+            lock (_busy)
+            {
+                foreach (var c in list)
+                {
+                    var n = _busy.GetValueOrDefault(c) + by;
+                    if (n > 0) _busy[c] = n; else _busy.Remove(c);
+                }
+                now = [.. _busy.Keys.Order()];
+            }
+            view.Safe(v => v.Loaded(now));
+        }
+        Change(+1);
+        try { return run(); }
+        finally { Change(-1); }
+    }
 
     /// <summary>Schnelle Messung beginnt so lange vor dem geplanten Lastende und läuft so lange über das tatsächliche hinaus.</summary>
     public const double FastLeadSeconds = 1, FastLingerSeconds = 2;
@@ -60,7 +84,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
     public LoadResult Run(int id, int? singleCore, int seconds)
     {
         var request = Request(singleCore, seconds, coreCount, memoryMiBPerThread);
-        return Measure(id, "", singleCore, abort => AroundEnd(seconds, () => adapter.Run(id, 1, request, abort)));
+        return Measure(id, "", singleCore, abort => OnCores(singleCore is { } one ? [one] : Enumerable.Range(0, coreCount), () => AroundEnd(seconds, () => adapter.Run(id, 1, request, abort))));
     }
 
     /// <summary>
@@ -114,7 +138,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
                                 TotalMemoryBytes = (long)memoryMiBPerThread * 1024 * 1024 * cpus.Length, Light = layer.Light,
                             };
                             var from = _now();
-                            var r = AroundEnd(layer.Seconds, () => adapter.Run(id, number, request, Stop, sibling: true));
+                            var r = OnCores(layer.Cores, () => AroundEnd(layer.Seconds, () => adapter.Run(id, number, request, Stop, sibling: true)));
                             results[i] = r;
                             if (r.Observation.IsPass) lock (windows) windows.Add(new LoadWindow(layer.Cores.ToArray(), layer.Light, from.AddMilliseconds(LoadChangeProfile.SettleSeconds * (double)millisecondsPerProfileSecond), _now()) { LaunchUtc = from });
                             if (!r.Observation.IsPass) Interlocked.CompareExchange(ref siblingFailed, "andere Lastschicht nicht bestanden", null);
@@ -313,14 +337,29 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         return finished;
     }
 
+    /// <summary>Mittlerer effektiver Takt je Kern aus den Messpunkten mit Last ab 90 % auf diesem Kern; Kerne ohne solchen Messpunkt fehlen.</summary>
+    public static List<double> FullLoadClocks(IReadOnlyList<SensorSample> samples, int coreCount)
+    {
+        var clocks = new List<double>();
+        for (var core = 0; core < coreCount; core++)
+        {
+            var steady = samples.Where(s => s.CoreLoadPct.TryGetValue(core, out var load) && load >= CoreMappingCheck.SteadyLoadPct && s.CoreEffectiveMHz.ContainsKey(core))
+                .Select(s => s.CoreEffectiveMHz[core]).ToList();
+            if (steady.Count > 0) clocks.Add(steady.Average());
+        }
+        return clocks;
+    }
+
     private Observation RunParts(TrialSpec trial, int? single, int total, int idle, int seconds, int steady)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         Mark(trial.Id, PartSteady);
         var firstRun = load.Run(trial.Id, single, steady);
         var first = Tag(firstRun.Observation, PartSteady);
-        // Leistungsmessgrösse nur aus der Volllastphase: Mittel des effektiven Takts über alle Kerne.
-        var clocks = single is null ? firstRun.Summary.Cores.Where(x => x.AvgEffectiveMHz is not null).Select(x => x.AvgEffectiveMHz!.Value).ToList() : [];
+        // Leistungsmessgrösse nur aus der Volllastphase: Mittel des effektiven Takts über alle Kerne. Je Kern zählen nur
+        // Messpunkte, in denen er voll rechnete. An- und Auslauf und Pausen zwischen den Rechenverfahren liefern Bruchteile des
+        // Takts; ihre Zahl schwankt von Test zu Test und würde das Mittel um zweistellige MHz-Beträge verschieben.
+        var clocks = single is null ? FullLoadClocks(firstRun.Samples, coreCount) : [];
         if (first.IsPass && clocks.Count == coreCount)
         {
             first = first with { PerformanceMHz = clocks.Average() };

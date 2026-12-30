@@ -244,6 +244,44 @@ public class UiTests
         public void Write(string type, object data) => Types.Add(type);
     }
 
+    [Fact]
+    public void Zeile_Stand_zeigt_je_Kern_den_augenblicklichen_Zustand_fertig_testet_oder_idle()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Suchlauf", 8, 95, "runs/x.txt", "rund 8 h", () => "", () => clock, _ => { });
+        int[] confirmed = [.. Enumerable.Repeat(-20, 16)];
+        var state = new TunerState { Validated = confirmed };
+        for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = c == 3 ? CoreStatus.Converged : c == 4 ? CoreStatus.Parked : c == 5 ? CoreStatus.FloorReached : CoreStatus.Active });
+        view.CoState(state);
+        Span[] Stand(int ccd) => view.Render().Where(l => l.Any(x => x.Text.Contains("Stand"))).ElementAt(ccd);
+        string[] Words(int ccd) => [.. Stand(ccd).Select(x => x.Text.Trim()).Where(x => x.Length > 0 && x != "Stand")];
+        Tone ToneOf(int ccd, string word) => Stand(ccd).First(x => x.Text.Trim() == word).Tone;
+
+        // Kein Test läuft: Niemand wird getestet, auch wenn noch eine Meldung über Last vorliegt.
+        view.Loaded([0, 8]);
+        Assert.Equal(new[] { "idle", "idle", "idle", "fertig", "fertig", "Grenze", "idle", "idle" }, Words(0));
+        // Test läuft, Last auf dem Kernpaar 0/8 und auf dem fertigen Kern 3: "fertig" hat Vorrang.
+        view.TestStarted(new TrialSpec { Id = 7, Kind = TrialKind.PreTest, Vector = confirmed, Minutes = 2 }, "Vortest", 104);
+        view.Loaded([0, 3, 8]);
+        Assert.Equal(new[] { "testet", "idle", "idle", "fertig", "fertig", "Grenze", "idle", "idle" }, Words(0));
+        Assert.Equal(new[] { "testet", "idle", "idle", "idle", "idle", "idle", "idle", "idle" }, Words(1));
+        Assert.Equal(ColorConsole.ColorOf(Tone.Writes), ColorConsole.ColorOf(ToneOf(0, "testet")));
+        Assert.Equal(ConsoleColor.Yellow, ColorConsole.ColorOf(ToneOf(0, "testet")));
+        Assert.Equal(ConsoleColor.Green, ColorConsole.ColorOf(ToneOf(0, "fertig")));
+        Assert.Equal(ConsoleColor.Gray, ColorConsole.ColorOf(ToneOf(0, "idle")));
+        // Pause zwischen zwei Stufen: sofort wieder idle. Volllast: alle nicht fertigen Kerne testen.
+        view.Loaded([]);
+        Assert.DoesNotContain("testet", Words(0).Concat(Words(1)));
+        view.Loaded([.. Enumerable.Range(0, 16)]);
+        Assert.Equal(new[] { "testet", "testet", "testet", "fertig", "fertig", "Grenze", "testet", "testet" }, Words(0));
+        Assert.All(Words(1), x => Assert.Equal("testet", x));
+        // Phasen 2 und 3: Gesucht wird an allen Kernen gemeinsam; die Zeile zeigt nur noch, wo gerade Last läuft.
+        view.PlatformState(new PlatformState { Co = confirmed, Shaper = [0, 0, -2, 0, 0], BoostLimitMHz = 5750 });
+        view.Loaded([3, 11]);
+        Assert.Equal(new[] { "idle", "idle", "idle", "testet", "idle", "idle", "idle", "idle" }, Words(0));
+        Assert.DoesNotContain("sucht", string.Concat(view.Render().SelectMany(l => l.Select(x => x.Text))));
+    }
+
     private sealed class ThrowingView : IRunView
     {
         public void Stage(string title) => throw new InvalidOperationException();

@@ -185,6 +185,46 @@ public sealed class SearchRunTests : IDisposable
 
     private static readonly SearchPlan Plan = new() { Minutes = 1, MappingSeconds = 30 };
 
+    private sealed class LoadedView : IRunView
+    {
+        public readonly List<string> Seen = [];
+        public void Stage(string title) { }
+        public void TestStarted(TrialSpec trial, string description, int totalSeconds) { }
+        public void Part(string part) { }
+        public void Sample(SensorSample sample) { }
+        public void TestFinished(TrialSpec trial, Observation observation) { }
+        public void Message(string text, Tone tone) { }
+        public void CoState(TunerState state) { }
+        public void PlatformState(PlatformState state) { }
+        public void Loaded(IReadOnlyCollection<int> cores) { lock (Seen) Seen.Add(string.Join(",", cores)); }
+    }
+
+    [Fact]
+    public void Die_Anzeige_erfaehrt_aus_der_laufenden_Laststufe_auf_welchen_Kernen_gerade_Last_laeuft()
+    {
+        var w = new World { LoadMs = 30, MsPerSecond = 2 };
+        var view = new LoadedView();
+        var dir = Path.Combine(_dir, "last");
+        Directory.CreateDirectory(dir);
+        var load = new MonitoredLoad(new YCruncherStressAdapter(w, "x", dir, "t", sleep: _ => { }, lightBinaryPath: "leicht"), new WheaMonitor(w), w, 95, dir, new StringWriter(),
+            sensorInterval: TimeSpan.FromMilliseconds(15), liveEverySamples: 0, pause: _ => Thread.Sleep(1), millisecondsPerProfileSecond: 2, view: view);
+        // Vortest: acht Stufen, je ein Kernpaar unter Last, dazwischen Pause.
+        var staged = load.RunStages(1, LoadChangeProfile.PretestStages(16, 8));
+        Assert.True(staged.Observation.IsPass, staged.Observation.Kind + " " + staged.Observation.Detail);
+        var pairs = Enumerable.Range(0, 8).Select(k => $"{k},{k + 8}").ToList();
+        Assert.Equal(pairs, view.Seen.Where(x => x.Length > 0));
+        Assert.Equal(8, view.Seen.Count(x => x.Length == 0)); // nach jeder Stufe: keine Last
+        Assert.Equal("", view.Seen[^1]);
+        // Volllast: alle Kerne, danach wieder keiner. Einzelkernlast: nur dieser Kern.
+        view.Seen.Clear();
+        var full = load.Run(2, null, 60);
+        Assert.True(full.Observation.IsPass, full.Observation.Kind + " " + full.Observation.Detail);
+        Assert.Equal(new[] { string.Join(",", Enumerable.Range(0, 16)), "" }, view.Seen);
+        view.Seen.Clear();
+        Assert.True(load.Run(3, 5, 60).Observation.IsPass);
+        Assert.Equal(new[] { "5", "" }, view.Seen);
+    }
+
     private static void AssertScope(World w)
     {
         // Umfang des kurzen Suchlaufs: nur Kern 0 und 8, nur 5er-Stufen bis -20; alle anderen Kerne nie verändert.
@@ -698,9 +738,18 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("Item(\"2\", \"Suchlauf starten", program);
         Assert.Contains("Main(Root(\"tune\", \"--resume\", \"letzter\", \"--taktregel\", resumeRule, \"--start\", \"ja\", \"--anzeige\", \"tafel\"))", program);
         Assert.Contains("Main(Root(\"tools\"));", program);
-        // Fortsetzen und Suchlauf beginnen im Menü nie ohne die Eingabe von "ja".
-        Assert.Contains("if (ConfirmStart(\"Suchlauf fortsetzen\")) Main(Root(\"tune\", \"--resume\"", program);
-        Assert.Contains("if (answer == \"ja\") { Main([.. command, \"--start\", \"ja\", \"--anzeige\", \"tafel\"]); break; }", program);
+        // Fortsetzen und Suchlauf beginnen im Menü nur nach Bestätigung. "ja" ist dort vorbelegt: die Eingabetaste allein oder
+        // "ja" startet, Esc (null) und jede andere Eingabe starten nichts. Vor der Abfrage werden gedrückte Tasten verworfen.
+        Assert.Contains("if (ConfirmStart(\"Suchlauf fortsetzen\", preset: true)) Main(Root(\"tune\", \"--resume\"", program);
+        Assert.Contains("var answer = AskStartPreset();", program);
+        Assert.Contains("if (IsPresetYes(answer)) { Main([.. command, \"--start\", \"ja\", \"--anzeige\", \"tafel\"]); break; }", program);
+        Assert.Contains("DiscardPendingKeys();\n        return Ask(\"Eingabe\", \"[ja]\");", program.Replace("\r\n", "\n"));
+        Assert.True(CoTuner.Cli.Program.IsPresetYes(""));
+        Assert.True(CoTuner.Cli.Program.IsPresetYes("ja"));
+        foreach (var reply in new[] { null, "n", "nein", "j", "JA", "ja ja", "d", "1", "x" }) Assert.False(CoTuner.Cli.Program.IsPresetYes(reply));
+        // Lauf abschließen, Stabilitätstest und Probelauf verlangen weiter das ausgeschriebene "ja".
+        Assert.Contains("if (ConfirmStart(\"diese Werte übernehmen und abschließen\")) Main(", program);
+        Assert.Contains("if (preset ? IsPresetYes(AskStartPreset()) : Ask(\"Eingabe\") == \"ja\") return true;", program);
         Assert.Contains("Fortsetzen: Menüpunkt 3.", program);
         Assert.DoesNotContain("Fortsetzen: Menüpunkt 2.", program);
         Assert.Contains("Menüpunkt 3 setzt fort", intro);

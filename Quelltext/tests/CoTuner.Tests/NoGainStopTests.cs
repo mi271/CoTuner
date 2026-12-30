@@ -83,6 +83,23 @@ public class NoGainStopTests
         Assert.False(new Optimizer(Config(false), h.Log).ReopenNoGainCores(Stopped(Phase.Search)));
     }
 
+    [Fact]
+    public void Volllast_Takt_zaehlt_nur_Messpunkte_unter_voller_Last_und_haengt_nicht_von_An_und_Auslauf_ab()
+    {
+        var t0 = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        SensorSample Sample(int i, double mhz, double load) => new(t0.AddSeconds(2 * i), 70, new SortedDictionary<int, double>(), 120, new SortedDictionary<int, double>(),
+            new SortedDictionary<int, double> { [0] = mhz, [1] = mhz + 100 }, new SortedDictionary<int, double> { [0] = load, [1] = load }, new SortedDictionary<int, double>());
+        var steady = Enumerable.Range(0, 30).Select(i => Sample(i, 4700, 100)).ToList();
+        // Dieselbe Last, aber mit Anlauf, einer Pause zwischen zwei Rechenverfahren und einem Messpunkt nach dem Lastende.
+        List<SensorSample> ragged = [Sample(-2, 150, 3), Sample(-1, 900, 40), .. steady.Take(15), Sample(40, 2400, 55), .. steady.Skip(15), Sample(41, 350, 8)];
+        Assert.Equal(new[] { 4700.0, 4800.0 }, HardwareStressPort.FullLoadClocks(steady, 2));
+        Assert.Equal(new[] { 4700.0, 4800.0 }, HardwareStressPort.FullLoadClocks(ragged, 2));
+        // Das einfache Mittel über alle Messpunkte läge hier mehr als 400 MHz tiefer.
+        Assert.True(ragged.Average(x => x.CoreEffectiveMHz[0]) < 4300);
+        // Ein Kern ohne Messpunkt unter voller Last liefert keinen Wert, statt einen falschen.
+        Assert.Single(HardwareStressPort.FullLoadClocks([Sample(0, 4700, 100) with { CoreLoadPct = new SortedDictionary<int, double> { [0] = 100, [1] = 20 } }], 2));
+    }
+
     public static TheoryData<string, object> BoardEvents() => new()
     {
         { "candidate_failed", new { core = 13, value = -28, basis = "SingleVariable", detail = "Zeile 1\r\nZeile 2", fallback = -26 } },

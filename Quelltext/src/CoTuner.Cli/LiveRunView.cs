@@ -32,6 +32,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     private int _passed, _failed, _drawnRows;
     private int[]? _confirmed, _platformCo, _shaper;
     private CoreStatus[]? _status;
+    private HashSet<int> _loaded = [];
     private int? _boost;
     private int _coTrials, _platformTrials;
     private bool _hasState;
@@ -43,6 +44,8 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         lock (_sync) { _trial = trial; _description = description; _totalSeconds = totalSeconds; _trialStart = _now(); _peak = null; _part = ""; }
         Redraw(force: true);
     }
+
+    public void Loaded(IReadOnlyCollection<int> cores) { lock (_sync) _loaded = [.. cores]; Redraw(force: true); }
 
     public void Part(string part) { lock (_sync) _part = part; Redraw(force: true); }
 
@@ -176,13 +179,18 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                     rows.Add((readOnly ? "CO aktiv" : "CO im Test", c => new Span(test[c].ToString(inv),
                         readOnly ? Tone.Strong : _confirmed is { } cf && cf.Length == count && cf[c] == test[c] ? Tone.None : Tone.Writes)));
                 if (_status is { } st && st.Length == count)
-                    rows.Add(("Stand", c => st[c] switch
-                    {
-                        CoreStatus.Active => new Span("sucht"),
-                        CoreStatus.Converged => new Span("fertig", Tone.Good),
-                        CoreStatus.FloorReached => new Span("Grenze", Tone.Good),
-                        _ => new Span("hält", Tone.Warn),
-                    }));
+                {
+                    // Augenblicklicher Zustand je Kern. In Phase 1 hat "fertig" Vorrang (der CO-Wert dieses Kerns steht fest, auch
+                    // wenn er gerade mitbelastet wird). In den Phasen 2 und 3 wird an allen Kernen gemeinsam weitergesucht: dort
+                    // zeigt die Zeile nur, ob auf dem Kern gerade Last läuft.
+                    var platform = _shaper is not null;
+                    var loaded = _trial is null ? [] : _loaded;
+                    rows.Add(("Stand", c =>
+                        !platform && st[c] == CoreStatus.FloorReached ? new Span("Grenze", Tone.Good)
+                        : !platform && st[c] != CoreStatus.Active ? new Span("fertig", Tone.Good)
+                        : loaded.Contains(c) ? new Span("testet", Tone.Writes)
+                        : new Span("idle", Tone.Dim)));
+                }
                 if (_sample is { } smp)
                 {
                     rows.Add(("Takt MHz", c => smp.CoreEffectiveMHz.TryGetValue(c, out var mhz) ? new Span(mhz.ToString("F0", inv)) : new Span("-", Tone.Dim)));

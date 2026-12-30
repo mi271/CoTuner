@@ -160,6 +160,27 @@ public static partial class Program
 
     private static bool IsBack(string? answer) => answer is null;
 
+    /// <summary>
+    /// Bestätigung mit vorbelegtem "ja" (Suchlauf starten und fortsetzen): die Eingabetaste allein oder "ja" startet, Esc und
+    /// jede andere Eingabe starten nichts. Vorher werden bereits gedrückte Tasten verworfen, damit eine doppelt gedrückte
+    /// Eingabetaste aus der Abfrage davor den Lauf nicht ungesehen startet.
+    /// </summary>
+    private static string? AskStartPreset()
+    {
+        DiscardPendingKeys();
+        return Ask("Eingabe", "[ja]");
+    }
+
+    /// <summary>Gilt die Antwort auf eine Abfrage mit vorbelegtem "ja" als Zustimmung? Leer (nur Eingabetaste) oder "ja".</summary>
+    public static bool IsPresetYes(string? answer) => answer is not null && (answer.Length == 0 || answer == "ja");
+
+    private static void DiscardPendingKeys()
+    {
+        if (Console.IsInputRedirected) return;
+        try { while (Console.KeyAvailable) Console.ReadKey(intercept: true); }
+        catch (InvalidOperationException) { /* keine Konsole: nichts zu verwerfen */ }
+    }
+
     /// <summary>Fragt, bis die Eingabe gültig ist oder Esc gedrückt wird. Eine leere Eingabe nimmt die Vorgabe, falls es eine gibt.</summary>
     private static string? AskValid(string prompt, string hint, string? fallback, Func<string, bool> valid, string error)
     {
@@ -248,7 +269,7 @@ public static partial class Program
     {
         Ui.Title("Suchlauf starten: Plan");
         foreach (var line in Ui.PlanLines(plan, Path.Combine(root, "runs", "tune-<Datum-Uhrzeit>"))) Ui.Line(line);
-        Ui.Keys(("ja", "Suchlauf starten"), ("d", "Einzelheiten zum Ablauf"), ("Esc", "zurück zum Menü"));
+        Ui.Keys(("Eingabetaste", "Suchlauf starten"), ("d", "Einzelheiten zum Ablauf"), ("Esc", "zurück zum Menü"));
     }
 
     /// <summary>
@@ -262,10 +283,10 @@ public static partial class Program
         if (Console.IsInputRedirected) return Fail("Das Menü braucht eine Tastatureingabe. Einzelne Befehle: cotuner help");
         string[] Root(params string[] a) => opt.TryGetValue("root", out var r) ? [.. a, "--root", r] : a;
         var inv = CultureInfo.InvariantCulture;
-        bool ConfirmStart(string what)
+        bool ConfirmStart(string what, bool preset = false)
         {
-            Ui.Keys(("ja", what), ("Esc", "zurück zum Menü, nichts starten"));
-            if (Ask("Eingabe") == "ja") return true;
+            Ui.Keys((preset ? "Eingabetaste" : "ja", what), ("Esc", "zurück zum Menü, nichts starten"));
+            if (preset ? IsPresetYes(AskStartPreset()) : Ask("Eingabe") == "ja") return true;
             Ui.Text("Es wurde nichts gestartet.", Tone.Dim);
             return false;
         }
@@ -333,8 +354,8 @@ public static partial class Program
                         while (true)
                         {
                             DrawPlan(plan, layout.Root);
-                            var answer = Ask("Eingabe");
-                            if (answer == "ja") { Main([.. command, "--start", "ja", "--anzeige", "tafel"]); break; }
+                            var answer = AskStartPreset();
+                            if (IsPresetYes(answer)) { Main([.. command, "--start", "ja", "--anzeige", "tafel"]); break; }
                             if (answer is "d" or "D")
                             {
                                 Ui.Title("Suchlauf starten: Einzelheiten zum Ablauf");
@@ -360,7 +381,7 @@ public static partial class Program
                         var resumeRule = AskGainRule(LatestRunDirectory(layout.Root) is { } last && SearchRun.StoredStopAtNoGain(last));
                         if (resumeRule is null) { leftEarly = true; break; }
                         Ui.Blank();
-                        if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--taktregel", resumeRule, "--start", "ja", "--anzeige", "tafel"));
+                        if (ConfirmStart("Suchlauf fortsetzen", preset: true)) Main(Root("tune", "--resume", "letzter", "--taktregel", resumeRule, "--start", "ja", "--anzeige", "tafel"));
                         else leftEarly = true;
                         break;
                     case "4":
@@ -498,7 +519,7 @@ public static partial class Program
                 int[] vector = [.. confirmed.Select((v, c) => c is 2 or 5 or 12 ? v : v - 1)];
                 var trial = new TrialSpec { Id = 42, Kind = TrialKind.Combo, Vector = vector, Minutes = 12 };
                 view.TestStarted(trial, "Rundentest aller Kerne mit den neuen Werten", 720);
-                view.Part("Lastwechsel");
+                view.Part("Lastwechsel"); view.Loaded([6, 7]);
                 clock = clock.AddSeconds(432);
                 var busy = new[] { 6, 7 };
                 view.Sample(new SensorSample(clock, 78.4, new SortedDictionary<int, double> { [0] = 76.9, [1] = 71.2 }, 142,
@@ -517,7 +538,7 @@ public static partial class Program
                     int[] next = [.. vector.Select((v, c) => c == 6 ? confirmed[c] : v)];
                     clock = clock.AddSeconds(20);
                     view.TestStarted(new TrialSpec { Id = 43, Kind = TrialKind.Combo, Vector = next, Minutes = 12 }, "Rundentest aller Kerne mit den neuen Werten", 720);
-                    view.Part("Volllast");
+                    view.Part("Volllast"); view.Loaded([.. Enumerable.Range(0, 16)]);
                 }
                 view.Redraw(force: true);
                 view.Close();
