@@ -406,7 +406,7 @@ public sealed class SearchRunTests : IDisposable
         {
             Console.SetOut(CoTuner.Cli.ColorConsole.ForTest(screen, _ => { }));
             Console.SetError(errors);
-            var (path, note, stop) = CoTuner.Cli.Program.StartTranscript(runs, "7");
+            var (path, note, stop) = CoTuner.Cli.Program.StartTranscript(runs, "8");
             Assert.NotNull(path);
             Assert.Equal("", note);
             Assert.StartsWith(Path.Combine(runs, "menue-ausgaben"), path);
@@ -420,7 +420,7 @@ public sealed class SearchRunTests : IDisposable
             stop();
             Console.WriteLine("nach der Mitschrift");
             var saved = File.ReadAllText(path!);
-            Assert.Contains("Menüpunkt 7 (probelauf)", saved);
+            Assert.Contains("Menüpunkt 8 (probelauf)", saved);
             Assert.Contains("NICHT BESTANDEN: ComputeError", saved);
             Assert.Contains("Fehler: Beispiel", saved);
             Assert.Contains("farbige Zeile", saved);
@@ -694,7 +694,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("Fortsetzen: Menüpunkt 3.", program);
         Assert.DoesNotContain("Fortsetzen: Menüpunkt 2.", program);
         Assert.Contains("Menüpunkt 3 setzt fort", intro);
-        Assert.Contains("Stabilitätstest (Menüpunkt 4)", intro);
+        Assert.Contains("Stabilitätstest (Menüpunkt 5)", intro);
         // Neuaufbau ohne Verlauf: Steuerfolge "Verlauf löschen" und Cursor nach oben; nie bei umgeleiteter Ausgabe.
         Assert.Equal("\u001b[3J\u001b[H", CoTuner.Cli.Screen.EraseScrollback);
         CoTuner.Cli.Screen.Reset(); // unter Test ist die Ausgabe umgeleitet: darf nichts schreiben und nicht scheitern

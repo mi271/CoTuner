@@ -20,21 +20,21 @@ public static partial class Program
     /// runs\menue-ausgaben. Beide Dateien werden zeilenweise ohne Zwischenpuffer geschrieben.
     /// </summary>
     private static int TuneCommand(Dictionary<string, string> opt) =>
-        WithBoard(opt, opt.ContainsKey("resume") ? "3" : "2", opt.ContainsKey("resume") ? "Suchlauf, fortgesetzt" : "Suchlauf", readOnly: false, TuneInner,
+        WithBoard(opt, opt.ContainsKey("abschliessen") ? "4" : opt.ContainsKey("resume") ? "3" : "2", opt.ContainsKey("resume") ? "Suchlauf, fortgesetzt" : "Suchlauf", readOnly: false, TuneInner,
             (code, tail, logPath) => ShowTuneResult(code == 0, tail, logPath));
 
     private static int StabilityTestCommand(Dictionary<string, string> opt) =>
-        WithBoard(opt, "4", "Stabilitätstest", readOnly: true, StabilityTestInner, (code, tail, logPath) =>
+        WithBoard(opt, "5", "Stabilitätstest", readOnly: true, StabilityTestInner, (code, tail, logPath) =>
         {
-            Ui.Title("Ergebnis des Stabilitätstests", "ändert nichts an der CPU");
+            Ui.Title("Ergebnis des Stabilitätstests");
             Ui.Blank();
             foreach (var line in Ui.TextResultLines(code == 0, "Der Stabilitätstest ist bestanden.", "Der Stabilitätstest ist NICHT bestanden oder wurde nicht regulär beendet.", tail, logPath)) Ui.Line(line);
         });
 
     private static int BurstCheckCommand(Dictionary<string, string> opt) =>
-        WithBoard(opt, "7", "Probelauf", readOnly: true, BurstCheckInner, (code, tail, logPath) =>
+        WithBoard(opt, "8", "Probelauf", readOnly: true, BurstCheckInner, (code, tail, logPath) =>
         {
-            Ui.Title("Ergebnis des Probelaufs", "ändert nichts an der CPU");
+            Ui.Title("Ergebnis des Probelaufs");
             Ui.Blank();
             foreach (var line in Ui.TextResultLines(code == 0, "Der Probelauf ist vollständig durchgelaufen.", "Der Probelauf ist NICHT in Ordnung oder wurde nicht regulär beendet.", tail, logPath)) Ui.Line(line);
         });
@@ -177,7 +177,8 @@ public static partial class Program
     /// <summary>Kopf einer Ansicht: Titel auf geleertem Fenster und wenige Zeilen, was dieser Menüpunkt tut.</summary>
     private static void OpenView(string title, bool writes, params string[] explanation)
     {
-        Ui.Title(title, writes ? "schreibt auf die CPU" : "ändert nichts an der CPU");
+        _ = writes;
+        Ui.Title(title);
         Ui.Text(string.Join(" ", explanation));
         Ui.Blank();
     }
@@ -188,7 +189,6 @@ public static partial class Program
         Ui.Title("Hauptmenü");
         foreach (var l in HomeIntro.TrimEnd().Split('\n')) Ui.Text(l.TrimEnd('\r'));
         Ui.Blank();
-        Ui.Pair("Hauptordner", layout.Root);
         var (latest, source) = StabilityTest.LatestResult(runs);
         Ui.Pair("Letztes Ergebnis", latest is null ? "noch kein vollständiger Suchlauf" : $"{source}, Übertragungsblatt vorhanden", latest is null ? Tone.None : Tone.Good);
         if (OperatingSystem.IsWindows())
@@ -202,16 +202,17 @@ public static partial class Program
         Group("ERKLÄRUNG", "", Tone.Heading);
         Item("1", "Erklärung", "Voraussetzungen, Ziel und Ablauf, Bedienung", Tone.Heading);
         Ui.Blank();
-        Group("SUCHE", "schreibt auf die CPU; zuerst der Plan, Start erst nach Eingabe von \"ja\"", Tone.Writes);
+        Group("SUCHE", "", Tone.Writes);
         Item("2", "Suchlauf starten", "CO je Kern, danach Curve Shaper und Taktgrenze", Tone.Writes);
         Item("3", "Suchlauf fortsetzen", "nach Einfrieren, Abbruch oder Unterbrechung", Tone.Writes);
+        Item("4", "Lauf abschließen", "wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen", Tone.Writes);
         Ui.Blank();
-        Group("PRÜFEN UND ANZEIGEN", "ändert nichts an der CPU", Tone.ReadOnly);
-        Item("4", "Stabilitätstest", "prüft die im UEFI eingetragenen Werte unter Last", Tone.ReadOnly);
-        Item("5", "Aktive Werte", "lesen und mit dem letzten Ergebnis vergleichen", Tone.ReadOnly);
-        Item("6", "Übertragungsblatt", "letztes Blatt mit den Werten für das UEFI anzeigen", Tone.ReadOnly);
-        Item("7", "Probelauf", "Lasten und Taktmessung ausprobieren, rund 9 Minuten", Tone.ReadOnly);
-        Item("8", "Programme prüfen", "mitgelieferte Programme gegen ihre Prüfsummen prüfen", Tone.ReadOnly);
+        Group("PRÜFEN UND ANZEIGEN", "", Tone.ReadOnly);
+        Item("5", "Stabilitätstest", "prüft die im UEFI eingetragenen Werte unter Last", Tone.ReadOnly);
+        Item("6", "Aktive Werte", "lesen und mit dem letzten Ergebnis vergleichen", Tone.ReadOnly);
+        Item("7", "Übertragungsblatt", "letztes Blatt mit den Werten für das UEFI anzeigen", Tone.ReadOnly);
+        Item("8", "Probelauf", "Lasten und Taktmessung ausprobieren, rund 9 Minuten", Tone.ReadOnly);
+        Item("9", "Programme prüfen", "mitgelieferte Programme gegen ihre Prüfsummen prüfen", Tone.ReadOnly);
         Ui.Blank();
         Item("0", "Beenden", "", Tone.None);
         Ui.Line(new Span(" " + Ui.Rule(), Tone.Dim));
@@ -231,7 +232,7 @@ public static partial class Program
 
     internal static void DrawPlan(SearchPlan plan, string root)
     {
-        Ui.Title("Suchlauf starten: Plan", "schreibt auf die CPU");
+        Ui.Title("Suchlauf starten: Plan");
         foreach (var line in Ui.PlanLines(plan, Path.Combine(root, "runs", "tune-<Datum-Uhrzeit>"))) Ui.Line(line);
         Ui.Keys(("ja", "Suchlauf starten"), ("d", "Einzelheiten zum Ablauf"), ("Esc", "zurück zum Menü"));
     }
@@ -276,9 +277,9 @@ public static partial class Program
                 }
                 continue;
             }
-            if (choice is not ("2" or "3" or "4" or "5" or "6" or "7" or "8"))
+            if (choice is not ("2" or "3" or "4" or "5" or "6" or "7" or "8" or "9"))
             {
-                error = $"\"{choice}\" ist keine gültige Auswahl. Bitte eine Ziffer von 0 bis 8 eingeben.";
+                error = $"\"{choice}\" ist keine gültige Auswahl. Bitte eine Ziffer von 0 bis 9 eingeben.";
                 continue;
             }
             // Alles, was ein Menüpunkt ausgibt, wird mitgeschrieben: Das Fenster wird danach geleert, und Meldungen
@@ -339,27 +340,31 @@ public static partial class Program
                         if (OpenRunNote(layout.Root) is { } open) Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span(open.Length <= Ui.Width - 7 ? open : open[..(Ui.Width - 10)] + "..."));
                         else Ui.Text("Es ist kein unterbrochener Suchlauf vermerkt. Ein Versuch schadet nicht: Ohne offenen Lauf beginnt nichts.", Tone.Dim);
                         Ui.Blank();
+                        if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel"));
+                        else leftEarly = true;
+                        break;
+                    case "4":
+                    {
+                        OpenView("Lauf abschließen", true,
+                            "Beendet die Suche nach tieferen CO-Werten im jüngsten unterbrochenen Suchlauf. Übernommen wird der beste",
+                            "Stand, der als Ganzes einen Test bestanden hat. Danach laufen Schlussprüfung, Curve Shaper und Taktgrenze",
+                            "wie im normalen Ablauf. Sinnvoll, wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen.",
+                            "Werte, die noch nicht fertig geprüft sind, werden verworfen. Das lässt sich nicht rückgängig machen.");
                         var early = LatestRunDirectory(layout.Root) is { } latest ? SearchRun.EarlyFinishPreview(latest) : null;
                         if (early is null)
                         {
-                            if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel"));
-                            else leftEarly = true;
+                            Ui.Text(OpenRunNote(layout.Root) is null
+                                ? "Es gibt keinen unterbrochenen Suchlauf, der sich abschließen lässt. Es wurde nichts gestartet."
+                                : "Im jüngsten Suchlauf ist die CO-Suche nicht mehr offen (sie ist beendet, angehalten oder hat noch nicht begonnen). Zum Weiterführen dient Menüpunkt 3. Es wurde nichts gestartet.");
                             break;
                         }
-                        Ui.Keys(("ja", "Suchlauf fortsetzen"), ("a", "CO-Suche jetzt abschließen"), ("Esc", "zurück, nichts starten"));
-                        var resumeChoice = Ask("Eingabe");
-                        if (resumeChoice == "ja") { Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel")); break; }
-                        if (resumeChoice != "a") { Ui.Text("Es wurde nichts gestartet.", Tone.Dim); leftEarly = true; break; }
-                        OpenView("CO-Suche vorzeitig abschließen", true,
-                            "Die Suche nach tieferen CO-Werten endet hier. Übernommen wird der beste Stand, der als Ganzes einen",
-                            "Test bestanden hat. Danach laufen Schlussprüfung, Curve Shaper und Taktgrenze wie im normalen Ablauf.",
-                            "Werte, die noch nicht fertig geprüft sind, werden verworfen. Das lässt sich nicht rückgängig machen.");
                         foreach (var line in Ui.EarlyFinishLines(early.Value.Keep, early.Value.Validated, early.Value.Current, early.Value.Trials, early.Value.Crashes, CoresPerCcd)) Ui.Line(line);
                         Ui.Blank();
                         if (ConfirmStart("diese Werte übernehmen und abschließen")) Main(Root("tune", "--resume", "letzter", "--abschliessen", "ja", "--start", "ja", "--anzeige", "tafel"));
                         else leftEarly = true;
                         break;
-                    case "4":
+                    }
+                    case "5":
                     {
                         OpenView("Stabilitätstest", false,
                             "Prüft unter Last die Werte, die du ins UEFI eingetragen hast. Das Programm setzt dabei selbst nichts.",
@@ -372,25 +377,25 @@ public static partial class Program
                         if (ConfirmStart("Stabilitätstest starten")) { Ui.Blank(); Main(Root("stability-test", "--minutes", minutes, "--start", "ja", "--anzeige", "tafel")); }
                         break;
                     }
-                    case "5":
+                    case "6":
                         OpenView("Aktive Werte", false, "Liest CO, Curve Shaper und Taktgrenze, wie sie jetzt wirken, und vergleicht sie mit dem letzten Ergebnis.");
                         Main(Root("show", "--start", "ja"));
                         break;
-                    case "6":
+                    case "7":
                         OpenView("Übertragungsblatt", false, "Das Blatt des letzten vollständigen Suchlaufs mit den Werten zum Eintragen ins UEFI.");
                         var sheet = (Directory.Exists(runs) ? Directory.GetDirectories(runs, "tune-*") : []).OrderByDescending(d => d, StringComparer.Ordinal)
                             .Select(d => Path.Combine(d, "uebertragung-uefi.txt")).FirstOrDefault(File.Exists);
                         if (sheet is null) Ui.Text("Es gibt noch kein Übertragungsblatt. Es entsteht am Ende eines Suchlaufs (Menüpunkt 2).");
                         else { Console.WriteLine(File.ReadAllText(sheet)); Ui.Pair("Datei", sheet); }
                         break;
-                    case "7":
+                    case "8":
                         OpenView("Probelauf", false,
                             "Probiert die Lasten und die Taktmessung aus, ohne einen Wert der CPU zu ändern: schwere und leichte Last,",
                             "Kernpaare und Volllast. Dauer rund 9 Minuten. Geeignet, um vor dem ersten Suchlauf Kühlung und Messung zu sehen.");
                         if (Main(Root("burst-check")) != 0) break;
                         if (ConfirmStart("Probelauf starten")) { Ui.Blank(); Main(Root("burst-check", "--start", "ja", "--anzeige", "tafel")); }
                         break;
-                    case "8":
+                    case "9":
                         OpenView("Programme prüfen", false, "Vergleicht die mitgelieferten Hilfsprogramme Datei für Datei mit ihren Prüfsummen. Es wird nichts gestartet.");
                         Main(Root("tools"));
                         break;

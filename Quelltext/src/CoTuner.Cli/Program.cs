@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.24.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.25.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -982,7 +982,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.24.0";
+    public const string Version = "0.25.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1157,7 +1157,7 @@ public static partial class Program
 
     public static (string? Path, string Note, Action Stop) StartTranscript(string runs, string choice)
     {
-        var name = choice switch { "2" => "suchlauf", "3" => "fortsetzen", "4" => "stabilitaetstest", "5" => "werte", "6" => "blatt", "7" => "probelauf", "8" => "programme", _ => "eingabe" };
+        var name = choice switch { "2" => "suchlauf", "3" => "fortsetzen", "4" => "abschliessen", "5" => "stabilitaetstest", "6" => "werte", "7" => "blatt", "8" => "probelauf", "9" => "programme", _ => "eingabe" };
         string path;
         StreamWriter file;
         try
@@ -1243,7 +1243,7 @@ public static partial class Program
           - SMT eingeschaltet, alle 16 Kerne aktiv (Windows zeigt 32 logische Prozessoren).
           - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis
             gilt nur für diese Einstellungen.
-          Für den Stabilitätstest (Menüpunkt 4) gilt das nicht: Er prüft die Werte, die du ins UEFI
+          Für den Stabilitätstest (Menüpunkt 5) gilt das nicht: Er prüft die Werte, die du ins UEFI
           eingetragen hast.
 
         INSTALLIERT SEIN MUSS
@@ -1312,7 +1312,7 @@ public static partial class Program
                    Blatt mit den Werten und trägst sie selbst ein.
         Grenze:    Ein bestandener Lauf beweist keine dauerhafte Stabilität. Er zeigt nur, dass diese Tests
                    in dieser Zeit fehlerfrei liefen. Deshalb gibt es Satz B mit Reserve und den
-                   Stabilitätstest (Menüpunkt 4).
+                   Stabilitätstest (Menüpunkt 5).
 
         """;
 

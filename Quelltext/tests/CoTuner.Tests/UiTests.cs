@@ -207,7 +207,7 @@ public class UiTests
         FitsWindow(ok, Ui.Rows - 5);
         var text = Text(ok);
         foreach (var expected in new[] { "vollständig durchgelaufen", "alle Kerne stehen wieder auf 0 (geprüft)", "CO Satz A", "CO Satz B", "Minimum -4", "5825 MHz", "Boost Override +75 MHz",
-                     "Fehler während der Suche: 3", "Menüpunkt 6", "Menüpunkt 4", "beweist keine dauerhafte Stabilität" })
+                     "Fehler während der Suche: 3", "Menüpunkt 7", "Menüpunkt 5", "beweist keine dauerhafte Stabilität" })
             Assert.Contains(expected, text);
         var failed = Ui.ResultLines(false, null, 8, 0, null, false, "runs/tune-x", "x.txt", ["Die Suche beginnt nicht: CO ist nicht 0."], null).ToList();
         text = Text(failed);

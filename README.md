@@ -1,4 +1,4 @@
-# CoTuner 0.24.0
+# CoTuner 0.25.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
@@ -48,13 +48,14 @@ in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bev
 | 1 | Erklärung: Voraussetzungen, Ziel und Ablauf, Bedienung | keine |
 | 2 | Suchlauf starten (fragt Umfang und CO-Startwert je CCD, zeigt den Plan, startet erst nach "ja") | schreibt |
 | 3 | Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren | schreibt |
-| 4 | Stabilitätstest der im UEFI eingetragenen Werte | keine |
-| 5 | Aktive Werte anzeigen und mit dem letzten Ergebnis vergleichen | keine |
-| 6 | Letztes Übertragungsblatt anzeigen | keine |
-| 7 | Probelauf der Lasten und der Taktmessung, rund 9 Minuten | keine |
-| 8 | Mitgelieferte Programme gegen ihre Prüfsummen prüfen | keine |
+| 4 | Lauf abschließen: CO-Suche eines unterbrochenen Laufs beenden, wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen (zeigt die Werte je Kern, startet erst nach "ja") | schreibt |
+| 5 | Stabilitätstest der im UEFI eingetragenen Werte | keine |
+| 6 | Aktive Werte anzeigen und mit dem letzten Ergebnis vergleichen | keine |
+| 7 | Letztes Übertragungsblatt anzeigen | keine |
+| 8 | Probelauf der Lasten und der Taktmessung, rund 9 Minuten | keine |
+| 9 | Mitgelieferte Programme gegen ihre Prüfsummen prüfen | keine |
 
-Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 8, 7, dann 2. Ein voller Suchlauf dauert mehrere Stunden; die
+Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 9, 8, dann 2. Ein voller Suchlauf dauert mehrere Stunden; die
 Schätzung steht im Plan vor dem Start.
 
 Jeder Menüpunkt öffnet eine eigene Ansicht auf geleertem Fenster, mit Titel, kurzer Erklärung und einer Zeile
@@ -69,7 +70,7 @@ der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in e
    hat. Scheitert dieser, wird der Auslöser gesucht; nur dieser Kern geht 1 Punkt zurück.
    Dieser Zwischenwert wurde noch nie getestet und gilt erst, wenn er selbst besteht. Scheitert er auch, gilt
    der letzte bestandene Wert. Die anderen Kerne sinken weiter. Die Zahl der Abstürze beendet den Lauf nicht.
-   Über Menüpunkt 3 lässt sich die CO-Suche auch vorzeitig abschließen: Übernommen wird der beste Stand, der
+   Über Menüpunkt 4 lässt sich die CO-Suche auch vorzeitig abschließen: Übernommen wird der beste Stand, der
    als Ganzes einen Test bestanden hat; die Ansicht zeigt die Werte je Kern vor dem Start. Danach folgen
    Endprüfung und die weiteren Phasen.
 2. **Curve Shaper:** Nur die Taktbereiche Mittel, Hoch und Maximum werden abgesenkt: erst 1 Punkt, danach in
@@ -115,7 +116,7 @@ Jeder Lauf legt einen Ordner unter `runs\` an. Am Ende eines Suchlaufs stehen do
 - Bericht und Fehlerübersicht: welcher Test in welchem Teil woran gescheitert ist.
 
 Das Programm stellt am Ende alle Werte zurück. Dauerhaft wird nur, was im UEFI eingetragen wird. Danach
-empfiehlt sich der Stabilitätstest (Menüpunkt 4).
+empfiehlt sich der Stabilitätstest (Menüpunkt 5).
 
 Friert der Rechner während der Suche ein: aus- und einschalten, CoTuner starten, Menüpunkt 3. Der unterbrochene
 Test gilt als nicht bestanden.

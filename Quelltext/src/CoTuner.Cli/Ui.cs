@@ -269,8 +269,8 @@ public static class Ui
                 : [new("   Fehler während der Suche: "), new(failures.ToString(inv), Tone.Warn), new(unassigned > 0 ? $", davon {unassigned} ohne zuordenbaren Kern" : ""), new("   (Einzelheiten: Blatt, Fehlerübersicht)", Tone.Dim)];
             yield return [];
             yield return [new(" NÄCHSTER SCHRITT", Tone.Heading)];
-            yield return [new("   1. Werte aus Satz A von Hand ins UEFI eintragen (Blatt: "), new("Menüpunkt 6", Tone.Strong), new(").")];
-            yield return [new("   2. Mit "), new("Menüpunkt 4", Tone.Strong), new(" den Stabilitätstest laufen lassen. Besteht er nicht: Satz B eintragen.")];
+            yield return [new("   1. Werte aus Satz A von Hand ins UEFI eintragen (Blatt: "), new("Menüpunkt 7", Tone.Strong), new(").")];
+            yield return [new("   2. Mit "), new("Menüpunkt 5", Tone.Strong), new(" den Stabilitätstest laufen lassen. Besteht er nicht: Satz B eintragen.")];
             yield return [new("   Ein bestandener Lauf beweist keine dauerhafte Stabilität.", Tone.Dim)];
         }
         else

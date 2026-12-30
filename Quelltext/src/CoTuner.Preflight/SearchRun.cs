@@ -258,7 +258,7 @@ public sealed record SearchPlan
                  Fehler ohne Zuordnung im Test der Runde (Einfrieren, Absturz, Hänger, Fehler unter Volllast): Der Auslöser wird durch
                  Halbieren der in dieser Runde abgesenkten Kerne gesucht. Zwischen den Tests stehen nur bestätigte Werte.
                  Die Zahl der Abstürze beendet den Lauf nicht. Er hält nur an, wenn ein bereits bestätigter Stand selbst scheitert.
-                 Über Menüpunkt 3 lässt sich die CO-Suche vorzeitig abschließen: Dann gilt der beste Stand, der als Ganzes
+                 Über Menüpunkt 4 lässt sich die CO-Suche vorzeitig abschließen: Dann gilt der beste Stand, der als Ganzes
                  einen Test bestanden hat, und es folgen Endprüfung und die weiteren Phasen.
                  Leistung: Je Runde wird je Kern der Takt unter schwerer Last in seiner Zweiergruppe gemessen (nur eingeschwungene
                  Messpunkte), dazu der Takt unter leichter Last und der mittlere Takt unter Volllast für den Bericht.

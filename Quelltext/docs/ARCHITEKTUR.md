@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.24.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.25.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -83,7 +83,7 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
    wenn ein bereits bestätigter Stand selbst scheitert. Unverändert begrenzt: 8 Fehler je Kern (der Kern
    bleibt dann auf seinem besten Wert), 2000 Tests und 96 Stunden Testzeit (danach Endprüfung mit dem
    bestätigten Stand), 5 Rücknahmen in der Endprüfung.
-8. Vorzeitig abschließen (`Optimizer.FinishEarly`, `tune --resume … --abschliessen ja`): Übernommen wird der
+8. Vorzeitig abschließen (`Optimizer.FinishEarly`, `tune --resume … --abschliessen ja`, im Menü Punkt 4): Übernommen wird der
    beste Stand, der als Ganzes einen Test bestanden hat. Mitten in einer Eingrenzung ist das deren
    Ausgangsstand, sonst der bestätigte Stand. Angefangene Werte verfallen ungeprüft. Danach Endprüfung.
 9. Eine feste Untergrenze gibt es nicht; die Schranke ist der Wertebereich des Curve Optimizer (bis -50).
@@ -205,7 +205,7 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 | Start nur nach ausdrücklicher Eingabe | Befehle zeigen ohne `--start ja` nur den Plan; das Menü fragt nach "ja" | Tests je Befehl |
 | Kein Start auf unpassendem Rechner | `SystemRequirements`: AMD, Familie 26, 32 logische Prozessoren, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
 | Kein Start ohne Überwachung | Sensoren und Ereignisprotokoll müssen lesbar sein | Tests |
-| Hilfsprogramme unverändert | SHA-256 jeder Datei gegen das Manifest, vor dem Suchlauf und mit Menüpunkt 8 | Test gegen das Paket |
+| Hilfsprogramme unverändert | SHA-256 jeder Datei gegen das Manifest, vor dem Suchlauf und mit Menüpunkt 9 | Test gegen das Paket |
 | Keine Systemänderungen | Kein Dienst, kein Autostart, keine Registry, keine Schutzeinstellung, keine Skriptdatei | Quelltext-Test über verbotene Aufrufe |
 | Aufrufe der Windows-API | Nur `Screen.cs`: drei Konsolenfunktionen aus kernel32 für das Leeren des Fensters | Quelltext-Test |
 
