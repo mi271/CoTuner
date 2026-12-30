@@ -52,7 +52,19 @@ public class UiTests
         Assert.Contains(first, l => l.Length == 1 && l[0].Tone == Tone.Setting && l[0].Text.Contains("EINSTELLUNGEN"));
         Assert.Contains(first, l => l.Length == 1 && l[0].Tone == Tone.Installed && l[0].Text.Contains("INSTALLIERT"));
         // Fehler aus 0.21.0: Die Zeile "Abbruch: ..." wurde wegen ihres ersten Worts teilweise gelb. Jetzt nur das Stichwort als Überschrift.
-        var third = Ui.ExplanationLines(Program.ExplanationPages[2]).ToList();
+        var third = Program.ExplanationPages.SelectMany(Ui.ExplanationLines).ToList();
+        // Jede Seite hat einen Titel; eine Seitenzahl springt, die Eingabetaste blättert weiter, nach der letzten Seite ist Schluss.
+        Assert.All(Program.ExplanationPages, p => Assert.InRange(Ui.ExplanationTitle(p).Length, 5, 60));
+        Assert.Equal(1, Program.NextExplanationPage(0, ""));
+        Assert.Equal(4, Program.NextExplanationPage(0, "5"));
+        Assert.Equal(3, Program.NextExplanationPage(2, "99"));
+        Assert.Equal(Program.ExplanationPages.Length, Program.NextExplanationPage(Program.ExplanationPages.Length - 1, ""));
+        // Die Texte nennen jedes Thema des Suchverfahrens, die gültigen Menünummern und keine Dauer des ganzen Laufs.
+        var all = string.Join(" ", string.Join("\n", Program.ExplanationPages).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        foreach (var topic in new[] { "Curve Optimizer", "Curve Shaper", "Taktgrenze", "Kernzuordnung", "Vortest", "Taktregel", "Endprüfung", "Schlussprüfung", "Eingangstest", "UEFI", "STAND JE KERN",
+                     "dritte solche Absturz in Folge", "4 Lauf abschließen", "7 Übertragungsblatt", "9 Programme", "Menüpunkt 5", "beweist keine dauerhafte Stabilität" })
+            Assert.Contains(topic, all);
+        foreach (var gone in new[] { "Stunden", "geschätzt", "Ryzen Master", "HWiNFO", "RCOAT" }) Assert.DoesNotContain(gone, all);
         var abort = third.Single(l => l.Any(s => s.Text.Contains("Abbruch:")));
         Assert.Equal(Tone.Heading, abort[0].Tone);
         Assert.All(abort.Skip(1), s => Assert.Equal(Tone.None, s.Tone));

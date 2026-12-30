@@ -722,19 +722,13 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("where pwsh", launcher);                      // PowerShell 7, falls vorhanden
         Assert.Contains("set \"COTUNER_PS=powershell\"", launcher);   // sonst Windows PowerShell 5.1
         Assert.Contains("' menu'", launcher);
-        // Erklärung im Menü (Punkt 1, zwei Seiten): jede Seite passt auf eine Bildschirmseite; nennt Programme und die Grenze der Aussage.
+        // Erklärung im Menü (Punkt 1): nennt Programme und die Grenze der Aussage. Ob jede Seite ins Fenster passt, prüfen die UiTests.
         var program = File.ReadAllText(Path.Combine(root, "src", "CoTuner.Cli", "Program.cs")) + File.ReadAllText(Path.Combine(root, "src", "CoTuner.Cli", "Program.Menu.cs"));
         Assert.Contains("if (choice == \"1\")", program);
         string Const(string name) => (string)typeof(CoTuner.Cli.ColorConsole).Assembly.GetTypes()
             .SelectMany(t => t.GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static))
             .Single(f => f.Name == name).GetRawConstantValue()!;
-        var intro = Const("Introduction");
-        foreach (var page in new[] { intro, Const("IntroductionPage2") })
-        {
-            var pageLines = page.Split('\n');
-            Assert.True(pageLines.Length <= 28, "Seite der Erklärung länger als eine Bildschirmseite"); // übliche Standardhöhe: 30 Zeilen
-            Assert.All(pageLines, l => Assert.True(l.TrimEnd('\r').Length <= 100, l));
-        }
+        var intro = string.Join(" ", string.Join("\n", CoTuner.Cli.Program.ExplanationPages).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         foreach (var word in new[] { "ryzen-smu-cli", "ZenStates-Core", "y-cruncher", "LibreHardwareMonitor", "PawnIO", "WHEA", "beweist keine dauerhafte Stabilität" })
             Assert.Contains(word, intro);
         // Kurzeinführung auf der Startseite: höchstens vier Zeilen, passt in den Rahmen.
@@ -759,8 +753,8 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("if (preset ? IsPresetYes(AskStartPreset()) : Ask(\"Eingabe\") == \"ja\") return true;", program);
         Assert.Contains("Fortsetzen: Menüpunkt 3.", program);
         Assert.DoesNotContain("Fortsetzen: Menüpunkt 2.", program);
-        Assert.Contains("Menüpunkt 3 setzt fort", intro);
-        Assert.Contains("Stabilitätstest (Menüpunkt 5)", intro);
+        Assert.Contains("Menüpunkt 3 (Fortsetzen)", intro);
+        Assert.Contains("Stabilitätstest starten (Menüpunkt 5)", intro);
         // Neuaufbau ohne Verlauf: Steuerfolge "Verlauf löschen" und Cursor nach oben; nie bei umgeleiteter Ausgabe.
         Assert.Equal("\u001b[3J\u001b[H", CoTuner.Cli.Screen.EraseScrollback);
         CoTuner.Cli.Screen.Reset(); // unter Test ist die Ausgabe umgeleitet: darf nichts schreiben und nicht scheitern

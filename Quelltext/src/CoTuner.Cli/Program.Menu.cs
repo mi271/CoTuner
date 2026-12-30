@@ -235,7 +235,7 @@ public static partial class Program
         void Item(string key, string name, string what, Tone tone) =>
             Ui.Line(new Span("   [" + key + "]  ", tone), new Span(name.PadRight(26), Tone.Strong), new Span(what));
         Group("ERKLÄRUNG", "", Tone.Heading);
-        Item("1", "Erklärung", "Voraussetzungen, Ziel und Ablauf, Bedienung", Tone.Heading);
+        Item("1", "Erklärung", "was das Programm tut, wie und warum; Voraussetzungen und Bedienung", Tone.Heading);
         Ui.Blank();
         Group("SUCHE", "", Tone.Writes);
         Item("2", "Suchlauf starten", "CO je Kern, danach Curve Shaper und Taktgrenze", Tone.Writes);
@@ -254,16 +254,18 @@ public static partial class Program
         Ui.Line(new Span("  " + LicenseNotice, Tone.Dim));
     }
 
-    private static readonly string[] ExplanationTitles = ["Erklärung 1 von 3: Voraussetzungen", "Erklärung 2 von 3: Ziel und Ablauf", "Erklärung 3 von 3: Bedienung"];
-
     internal static void DrawExplanation(int page)
     {
-        Ui.Title(ExplanationTitles[page]);
+        Ui.Title($"Erklärung {page + 1} von {ExplanationPages.Length}: {Ui.ExplanationTitle(ExplanationPages[page])}");
         foreach (var line in Ui.ExplanationLines(ExplanationPages[page])) Ui.Line(line);
         if (page == 0)
             Ui.Line(new Span("   Farben: ", Tone.Dim), new Span("\u25aa selbst einzustellen", Tone.Setting), new Span("   "), new Span("\u25aa muss installiert sein", Tone.Installed));
-        Ui.Keys(page + 1 < ExplanationPages.Length ? ("Eingabetaste", "nächste Seite") : ("Eingabetaste", "zurück zum Menü"), ("Esc", "zurück zum Menü"));
+        Ui.Keys(page + 1 < ExplanationPages.Length ? ("Eingabetaste", "nächste Seite") : ("Eingabetaste", "zurück zum Menü"), ($"1 bis {ExplanationPages.Length}", "Seite wählen"), ("Esc", "zurück zum Menü"));
     }
+
+    /// <summary>Nächste Seite der Erklärung nach einer Eingabe: eine Seitenzahl springt dorthin, sonst die folgende Seite.</summary>
+    public static int NextExplanationPage(int page, string answer) =>
+        int.TryParse(answer, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= ExplanationPages.Length ? n - 1 : page + 1;
 
     internal static void DrawPlan(SearchPlan plan, string root)
     {
@@ -305,10 +307,11 @@ public static partial class Program
             if (choice == "0") return 0;
             if (choice == "1")
             {
-                for (var page = 0; page < ExplanationPages.Length; page++)
+                for (var page = 0; page < ExplanationPages.Length;)
                 {
                     DrawExplanation(page);
-                    if (Ask("Eingabe") is null) break;
+                    if (Ask("Eingabe") is not { } answer) break;
+                    page = NextExplanationPage(page, answer);
                 }
                 continue;
             }
@@ -329,8 +332,8 @@ public static partial class Program
                     {
                         OpenView("Suchlauf starten", true,
                             "Sucht je Kern den tiefsten stabilen CO-Wert, danach Curve Shaper und Taktgrenze. Du gibst den",
-                            "Umfang und einen CO-Startwert je CCD an. Danach erscheint der Plan mit der geschätzten Dauer.",
-                            "Gestartet wird erst, wenn du dort \"ja\" eingibst. Mit Esc geht es jederzeit zurück zum Menü.");
+                            "Umfang und einen CO-Startwert je CCD an. Danach erscheint der Plan.",
+                            "Gestartet wird erst, wenn du ihn dort bestätigst. Mit Esc geht es jederzeit zurück zum Menü.");
                         Ui.Section("UMFANG");
                         Ui.Text("[1] alle Phasen: CO, danach Curve Shaper und Taktgrenze");
                         Ui.Text("[2] nur die CO-Suche");
@@ -556,7 +559,7 @@ public static partial class Program
             {
                 var now = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
                 var clock = now;
-                var view = new LiveRunView("Stabilitätstest (Vorschau mit künstlichen Werten)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-stabilitaetstest.txt"),
+                var view = new LiveRunView("Stabilitätstest (Vorschau, künstliche Werte)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-stabilitaetstest.txt"),
                     () => "", () => clock, draw: null, readOnly: true);
                 int[] active = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
                 for (var n = 1; n <= 4; n++)
@@ -586,7 +589,7 @@ public static partial class Program
                 Ui.Title("Ergebnis des Suchlaufs (Vorschau mit künstlichen Werten)");
                 Ui.Blank();
                 int[] co = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
-                var result = ok ? new TuneResult(DateTime.UtcNow, Version, co, [.. co.Select(v => v + 2)], [-4, -6, -8, -5, -2], 5825) : null;
+                var result = ok ? new TuneResult(DateTime.UtcNow, Version, co, [.. co.Select(v => v + 2)], [0, 0, -7, -5, -3], 5825) : null;
                 string[] last =
                 [
                     "Test 57: Rundentest aller Kerne mit den neuen Werten; Volllast auf allen Kernen, 360 s, danach 360 s Lastwechsel",
@@ -603,7 +606,16 @@ public static partial class Program
                 Ui.Keys(("Eingabetaste oder Esc", "zurück zum Menü (das Fenster wird dann geleert)"));
                 break;
             }
-            default: return Fail("--ansicht erwartet start, erklaerung, plan, test, fehler, stabilitaet, ergebnis oder ergebnis-fehler.");
+            case "blatt":
+            {
+                Ui.Title("Übertragungsblatt (Vorschau mit künstlichen Werten)");
+                int[] co = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
+                var state = new TunerState { Phase = Phase.Done, FinalOffsets = co };
+                var platform = new PlatformState { Phase = PlatformPhase.Done, Co = co, Shaper = [0, 0, -7, -5, -3], BoostStartMHz = 5750, BoostLimitMHz = 5825 };
+                Console.WriteLine(TransferSheet.Render(new TunerConfig(), state, platform, true, Version, new DateTime(2000, 1, 12, 9, 30, 0)));
+                break;
+            }
+            default: return Fail("--ansicht erwartet start, erklaerung, plan, test, fehler, stabilitaet, ergebnis, ergebnis-fehler oder blatt.");
         }
         Console.Out.Flush();
         return 0;

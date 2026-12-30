@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.28.2 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.29.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -178,7 +178,7 @@ public static partial class Program
                        Nach einem Einfrieren nennt der nächste Start den Zyklus und Testteil, in dem der Test stehen blieb.
               zuordnung-pruefen --dir <laufordner>
                        Rechnet die Prüfung der Kernzuordnung aus den Sensordateien eines Laufordners nach. Liest nur Dateien.
-              ui-demo --ansicht start|erklaerung|plan|test|fehler|stabilitaet|ergebnis|ergebnis-fehler [--seite <n>]
+              ui-demo --ansicht start|erklaerung|plan|test|fehler|stabilitaet|ergebnis|ergebnis-fehler|blatt [--seite <n>]
                        Zeigt eine Ansicht des Menüs mit künstlichen Werten. Startet, liest und schreibt nichts.
               show [--root <hauptordner>] [--start ja]
                        Zeigt die aktiven Werte (CO, Taktgrenze, Curve Shaper) und den Vergleich mit dem letzten Ergebnis. Nur lesend.
@@ -985,7 +985,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.28.2";
+    public const string Version = "0.29.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1235,97 +1235,6 @@ public static partial class Program
         Sucht je Kern den tiefsten Curve-Optimizer-Wert, der die Tests besteht, danach Curve
         Shaper und Taktgrenze. Ziel: mehr Leistung bei stabilem System. Im UEFI ändert das
         Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
-        """;
-
-    public static readonly string[] ExplanationPages = [Requirements, Introduction, IntroductionPage2];
-
-    /// <summary>
-    /// Voraussetzungen, in zwei farblich und durch Überschriften getrennten Blöcken: was einzustellen ist und was
-    /// installiert sein muss. Aufgeführt ist nur, was das Programm prüft oder was für ein gültiges Ergebnis nötig ist.
-    /// </summary>
-    internal const string Requirements = """
-        ERKLÄRUNG, Seite 1 von 3: VORAUSSETZUNGEN
-
-        EINSTELLUNGEN VOR EINEM SUCHLAUF (im UEFI, vor dem Start von Menüpunkt 2)
-          - Curve Optimizer: 0 auf allen Kernen. Das Programm prüft das und beginnt sonst nicht.
-          - Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; die
-            Suche geht dann von diesen Werten aus, und das Ergebnis gilt nur zusammen mit ihnen.
-          - Taktgrenze (Boost Override): Standard. Für Curve Shaper und Taktgrenze muss der gelesene
-            Wert zwischen 5750 und 5950 MHz liegen, sonst bleibt nur der Suchlauf mit CO.
-          - SMT eingeschaltet, alle 16 Kerne aktiv (Windows zeigt 32 logische Prozessoren).
-          - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis
-            gilt nur für diese Einstellungen.
-          Für den Stabilitätstest (Menüpunkt 5) gilt das nicht: Er prüft die Werte, die du ins UEFI
-          eingetragen hast.
-
-        INSTALLIERT SEIN MUSS
-          - Windows 64 Bit (erprobt mit Windows 11).
-          - .NET Runtime 10 oder neuer, x64 (dotnet.microsoft.com).
-          - Treiber PawnIO (pawnio.eu). Darüber laufen Sensoren, Curve Shaper und Taktgrenze.
-          - Sonst nichts: ryzen-smu-cli und y-cruncher liegen im Paket.
-          Das Programm braucht Administratorrechte; CoTuner.exe fragt beim Start danach.
-
-        HARDWARE
-          Gebaut für den AMD Ryzen 9 9950X3D: 16 Kerne mit SMT in zwei CCDs. Curve Shaper und
-          Taktgrenze nur auf Ryzen 9000 (Granite Ridge). Die Volllast belegt 16 GB Arbeitsspeicher.
-          Auf anderen Prozessoren startet kein Lauf; das Programm meldet dann, was nicht passt.
-
-        """;
-
-    internal const string IntroductionPage2 = """
-        ERKLÄRUNG, Seite 3 von 3: BEDIENUNG
-
-        Menü:      2 Suchlauf: fragt Umfang und CO-Startwert je CCD, zeigt den Plan samt geschätzter
-                     Dauer und startet erst nach der Eingabe von "ja".
-                   3 Fortsetzen eines unterbrochenen Suchlaufs, auch nach einem Einfrieren.
-                   4 Stabilitätstest für Werte, die im UEFI eingetragen sind; setzt selbst nichts.
-                   5 Aktive Werte lesen und mit dem letzten Ergebnis vergleichen.
-                   6 Letztes Übertragungsblatt anzeigen.
-                   7 Probelauf der Lasten und der Taktmessung ohne Änderung an der CPU.
-                   8 Mitgelieferte Programme gegen ihre Prüfsummen prüfen; startet nichts.
-        Dauer:     Ein Test dauert in der Voreinstellung 12 Minuten, ein ganzer Suchlauf viele
-                   Stunden; die Dauer hängt von der Zahl der Schritte und Fehler ab.
-        Abbruch:   Strg+C beendet den laufenden Test; alle Werte werden zurückgestellt. Weiter geht es
-                   später mit Menüpunkt 3.
-        Dateien:   Jeder Lauf legt einen Ordner unter runs an, mit Bericht, Protokollen und dem Blatt
-                   uebertragung-uefi.txt. Was ein Menüpunkt am Bildschirm ausgibt, wird zusätzlich
-                   unter runs\menue-ausgaben gespeichert, denn das Fenster wird bei der Rückkehr
-                   ins Menü geleert. Der Pfad wird vorher angezeigt.
-        Werte:     Das Programm stellt am Ende alle Werte zurück. Dauerhaft wird nur, was du selbst
-                   ins UEFI einträgst. Satz A ist das Suchergebnis, Satz B hat 2 Punkte Reserve.
-        Lizenz:    Freie Software unter GPL-3.0, der Quelltext liegt im Ordner Quelltext. Die
-                   Hilfsprogramme haben eigene Lizenzen, siehe lizenzen\FREMDPROGRAMME.md.
-
-        """;
-
-    /// <summary>Erklärung im Menü, Seite 1 (Entwurfsvorgabe: kurz und präzise). Passt auf eine Bildschirmseite.</summary>
-    internal const string Introduction = """
-        ERKLÄRUNG, Seite 2 von 3: ZIEL UND ABLAUF
-
-        Ziel:      Mehr Leistung bei stabilem System. Je Kern wird der tiefste Curve-Optimizer-Wert (CO)
-                   gesucht, der die Tests besteht, danach Curve Shaper und Taktgrenze. Tieferes CO heisst
-                   weniger Spannung und dadurch mehr Takt oder weniger Wärme.
-        Ablauf:    1. CO: Start mit deinem Wert je CCD, dann alle Kerne Runde für Runde 2 Punkte tiefer.
-                      Besteht eine Runde nicht, wird der Auslöser gesucht; nur dieser Kern geht 1 Punkt
-                      zurück und gilt dort erst, wenn der Wert selbst besteht. Die anderen sinken weiter.
-                   2. Curve Shaper: Mittel, Hoch, Maximum tiefer, solange stabil; Taktregel wählbar.
-                   3. Taktgrenze: in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
-                   4. Schlussprüfung über 60 Minuten.
-        Ein Test:  Volllast auf allen Kernen, dann Lastwechsel: Kernpaare unter schwerer und leichter Last,
-                   Stufen von 1 bis 16 Kernen, Sprünge; ab Phase 2 zusätzlich Leerlauf. Bestanden nur ohne
-                   Rechenfehler, Absturz, Hänger und WHEA-Fehler. Unklares gilt nie als bestanden.
-        Programme: ryzen-smu-cli liest und setzt CO. ZenStates-Core liest und setzt Curve Shaper und
-                   Taktgrenze. y-cruncher erzeugt die Last und meldet Rechenfehler. LibreHardwareMonitor
-                   liest Temperatur, Takt und Leistung. PawnIO ist der Treiber dafür. Windows liefert das
-                   WHEA-Fehlerprotokoll.
-        Schutz:    Jeder gesetzte Wert wird danach geprüft. Ab 95 °C wird unterbrochen. Friert der Rechner
-                   ein: aus- und einschalten; Menüpunkt 3 setzt fort, der Test gilt als nicht bestanden.
-        Ergebnis:  Im UEFI ändert das Programm nichts, am Ende stellt es alle Werte zurück. Du erhältst ein
-                   Blatt mit den Werten und trägst sie selbst ein.
-        Grenze:    Ein bestandener Lauf beweist keine dauerhafte Stabilität. Er zeigt nur, dass diese Tests
-                   in dieser Zeit fehlerfrei liefen. Deshalb gibt es Satz B mit Reserve und den
-                   Stabilitätstest (Menüpunkt 5).
-
         """;
 
     private static SearchPlan ReadPlan(string runDir) =>

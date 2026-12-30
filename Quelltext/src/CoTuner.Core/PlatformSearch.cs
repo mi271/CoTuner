@@ -103,6 +103,11 @@ public sealed record PlatformConfig
     /// <summary>Die Zahl der Systemabstürze beendet den Lauf nicht. Nicht Teil der gespeicherten Konfiguration und ihres Prüfwerts.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool NoCrashLimit { get; init; }
     public int MaxFinalRelaxations { get; init; } = 5;
+    /// <summary>
+    /// Die Zahl der Rücknahmen in der Schlussprüfung beendet den Lauf nicht. Nach Taktgrenze und Curve Shaper gehen dann auch
+    /// die CO-Werte schrittweise zurück; Schluss ist erst beim Rückfallwert. Nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NoFinalRelaxationLimit { get; init; }
     /// <summary>Wie oft ein Test ohne Stabilitätsergebnis (Fehler des Testwerkzeugs) unverändert wiederholt wird.</summary>
     public int MaxToolErrorRetries { get; init; } = 2;
     /// <summary>Nummer des ersten Tests; im Suchlauf schliesst sie an Phase 1 an, damit Protokolldateien eindeutig bleiben.</summary>
@@ -301,6 +306,10 @@ public sealed class PlatformState
     /// <summary>Der behaltene Versuch (0 = untere Taktbereiche, 1 = Maximum), null = keiner.</summary>
     public int? LiftKept { get; set; }
     public PlatformTrial? InFlight { get; set; }
+    /// <summary>Ob das Setzen der Werte des laufenden Tests durch Zurücklesen bestätigt ist; null bei Ständen vor 0.29.0.</summary>
+    public bool? InFlightWritten { get; set; }
+    /// <summary>Abstürze in Folge, bevor derselbe Test beginnen konnte.</summary>
+    public UnconfirmedStart? UnconfirmedStart { get; set; }
     public int NextTrialId { get; set; } = 1;
     public int TrialsRun { get; set; }
     public int SystemCrashes { get; set; }
@@ -482,6 +491,18 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         if (o.Kind != OutcomeKind.ToolError) s.ToolErrorRetries = 0;
         s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, o.Kind, o.PerformanceMHz, light, decision) { SuspectCores = o.SuspectCores, Detail = o.Detail, TopMHzPerCcd = TopPerCcd(o) });
         log.Write("platform_trial_finished", new { trial = t.Id, kind = t.Kind, outcome = o.Kind, fullLoadMHz = o.PerformanceMHz, lightLoadMHz = light, decision });
+    }
+
+    /// <summary>Wie <see cref="Optimizer.ApplyUnconfirmedStart"/>, für die Phasen 2 und 3.</summary>
+    public bool ApplyUnconfirmedStart(PlatformState s, PlatformTrial t)
+    {
+        var start = UnconfirmedStart.Next(s.UnconfirmedStart, $"{t.Kind}|{t.Region}|{t.BoostLimitMHz}|{string.Join(',', t.Shaper)}|{string.Join(',', t.Co)}");
+        if (start.Crashes >= UnconfirmedStart.CountsAsFailureAt) { s.UnconfirmedStart = null; return false; }
+        s.UnconfirmedStart = start;
+        s.SystemCrashes++;
+        s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, OutcomeKind.SystemCrash, null, null, start.Consequence) { Detail = UnconfirmedStart.Detail });
+        log.Write("start_crash_inconclusive", new { trial = t.Id, kind = t.Kind, crashes = start.Crashes, co = t.Co, shaper = t.Shaper, boostLimitMHz = t.BoostLimitMHz });
+        return true;
     }
 
     /// <summary>
@@ -695,7 +716,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             s.Phase = PlatformPhase.Done;
             return "Schlussprüfung bestanden";
         }
-        if (++s.FinalRelaxations > cfg.MaxFinalRelaxations)
+        if (++s.FinalRelaxations > cfg.MaxFinalRelaxations && !cfg.NoFinalRelaxationLimit)
         {
             Halt(s, "Schlussprüfung mehrfach nicht bestanden.");
             return "Schlussprüfung nicht bestanden, Lauf angehalten";
@@ -719,6 +740,20 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         {
             foreach (var r in lowered) s.Shaper[r] = Math.Min(s.ShaperStart[r], s.Shaper[r] + 1);
             return "Schlussprüfung nicht bestanden: abgesenkte Curve-Shaper-Bereiche um einen Punkt zurück";
+        }
+        if (cfg.NoFinalRelaxationLimit)
+        {
+            if (s.Co.All(v => v >= cfg.CoReference))
+            {
+                Halt(s, "Schlussprüfung auch mit CO auf dem Rückfallwert nicht bestanden; Ursache liegt nicht in den gesuchten Werten.");
+                return "Schlussprüfung nicht bestanden, Lauf angehalten";
+            }
+            s.Co = s.Co.Select(v => Math.Min(cfg.CoReference, v + 1)).ToArray();
+            // Curve Shaper plus CO bleibt für jeden Kern höchstens 0: Eine Anhebung der unteren Taktbereiche weicht dafür zurück.
+            var room = cfg.CoReference - s.Co.Max();
+            for (var r = 0; r < s.Shaper.Length; r++)
+                if (s.Shaper[r] > room) s.Shaper[r] = Math.Max(s.ShaperStart[r], room);
+            return $"Schlussprüfung nicht bestanden: CO aller abgesenkten Kerne um einen Punkt zurück auf [{string.Join(" ", s.Co)}]";
         }
         Halt(s, "Das Ergebnis der Phase 1 besteht die Schlussprüfung nicht. Phase 1 wiederholen.");
         return "Schlussprüfung nicht bestanden, Lauf angehalten";
@@ -821,7 +856,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
 /// wieder CO-Rückfallwert und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
 /// </summary>
 public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPort platform, IStressPort stress,
-    IStateStore<PlatformState> store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null)
+    IStateStore<PlatformState> store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null, Func<int, bool?>? writeConfirmed = null)
 {
     private readonly PlatformOptimizer _optimizer = new(cfg, log);
 
@@ -859,8 +894,11 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
             else if (state.InFlight is { } open)
             {
                 var part = interruptedPart?.Invoke(open.Id);
-                _optimizer.Apply(state, open, new Observation(OutcomeKind.SystemCrash, Math.Max(0, clock.NowMinutes - open.StartedAtMinutes),
-                    Detail: (part is null ? "" : $"Testteil {part}: ") + "Test war beim Start noch als laufend vermerkt") { Part = part });
+                var written = part is not null || (state.InFlightWritten ?? writeConfirmed?.Invoke(open.Id) ?? true);
+                if (written || !_optimizer.ApplyUnconfirmedStart(state, open))
+                    _optimizer.Apply(state, open, new Observation(OutcomeKind.SystemCrash, Math.Max(0, clock.NowMinutes - open.StartedAtMinutes),
+                        Detail: written ? (part is null ? "" : $"Testteil {part}: ") + "Test war beim Start noch als laufend vermerkt"
+                            : $"{UnconfirmedStart.Detail}, {UnconfirmedStart.CountsAsFailureAt} mal in Folge mit denselben Werten") { Part = part });
                 state.InFlight = null;
                 store.Save(state);
             }
@@ -873,6 +911,7 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
             if (trial is null) break;
             trial = trial with { StartedAtMinutes = clock.NowMinutes };
             state.InFlight = trial;
+            state.InFlightWritten = false;
             state.NextTrialId = trial.Id + 1;
             store.Save(state);
             log.Write("platform_trial_started", new { trial = trial.Id, kind = trial.Kind, region = trial.Region, co = trial.Co, shaper = trial.Shaper, boostLimitMHz = trial.BoostLimitMHz, minutes = trial.Minutes });
@@ -886,6 +925,10 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
                 continue;
             }
             if (!WriteAndVerify(state, trial.Co, trial.Settings, "trial")) break;
+            // Ab hier zählt ein Absturz für die Testwerte.
+            state.InFlightWritten = true;
+            state.UnconfirmedStart = null;
+            store.Save(state);
 
             Observation observation;
             try

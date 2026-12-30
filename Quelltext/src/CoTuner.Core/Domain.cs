@@ -194,6 +194,25 @@ public sealed class TimeoutProbe
     public TrialSpec? Original { get; set; }
 }
 
+/// <summary>
+/// Regel für Abstürze, bevor das Setzen der Testwerte bestätigt ist: Der Test hat nicht begonnen, also gibt es kein Ergebnis.
+/// Derselbe Test wird wiederholt. Erst der dritte Absturz in Folge an derselben Stelle mit denselben Werten zählt als nicht
+/// bestanden; sonst käme ein Lauf nicht weiter, dessen Werte den Rechner schon beim Setzen einfrieren lassen.
+/// </summary>
+public sealed class UnconfirmedStart
+{
+    public const int CountsAsFailureAt = 3;
+    public const string Detail = "Absturz oder Neustart, bevor das Setzen der Testwerte bestätigt war";
+    public string Signature { get; set; } = "";
+    public int Crashes { get; set; }
+
+    /// <summary>Zählt einen weiteren Absturz; bei anderen Werten oder einem anderen Test beginnt die Zählung neu.</summary>
+    public static UnconfirmedStart Next(UnconfirmedStart? previous, string signature) =>
+        new() { Signature = signature, Crashes = previous?.Signature == signature ? previous.Crashes + 1 : 1 };
+
+    [JsonIgnore] public string Consequence => $"kein Stabilitätsergebnis, Test wird wiederholt (Absturz {Crashes} vor Testbeginn; erst der {CountsAsFailureAt}. in Folge mit denselben Werten zählt als Fehler)";
+}
+
 public sealed class TunerState
 {
     public int SchemaVersion { get; set; } = 1;
@@ -216,6 +235,10 @@ public sealed class TunerState
     public TimeoutProbe? TimeoutProbe { get; set; }
     /// <summary>Laufender, noch nicht ausgewerteter Test. Nach einem Absturz ist er hier noch eingetragen.</summary>
     public TrialSpec? InFlight { get; set; }
+    /// <summary>Ob das Setzen der Werte des laufenden Tests durch Zurücklesen bestätigt ist; null bei Ständen vor 0.29.0.</summary>
+    public bool? InFlightWritten { get; set; }
+    /// <summary>Abstürze in Folge, bevor derselbe Test beginnen konnte.</summary>
+    public UnconfirmedStart? UnconfirmedStart { get; set; }
     public int NextTrialId { get; set; } = 1;
     public int TrialsRun { get; set; }
     public int SystemCrashes { get; set; }
@@ -273,7 +296,11 @@ public sealed class TunerState
 /// Kernen der fehlgeschlagene Lastprozess rechnete (falls bekannt) und was das Programm daraus gemacht hat.
 /// </summary>
 public sealed record FailureRecord(string Phase, int Trial, string Test, OutcomeKind Outcome, int[] Co, int[]? Shaper, int? BoostLimitMHz,
-    int[]? SuspectCores, string? Detail, string Consequence);
+    int[]? SuspectCores, string? Detail, string Consequence)
+{
+    /// <summary>Kein Stabilitätsergebnis: Spätere Befunde einer Eingrenzung gehören nicht zu diesem Eintrag.</summary>
+    public bool NoResult { get; init; }
+}
 
 /// <summary>Strukturiertes Ereignis für das Protokoll.</summary>
 public sealed record TunerEvent(string Type, IReadOnlyDictionary<string, object?> Data);

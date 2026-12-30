@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.28.2. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.29.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -109,7 +109,9 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
    nicht zum Prüfwert der Konfiguration, damit ältere Läufe fortsetzbar bleiben). Angehalten wird weiterhin,
    wenn ein bereits bestätigter Stand selbst scheitert. Unverändert begrenzt: 8 Fehler je Kern (der Kern
    bleibt dann auf seinem besten Wert), 2000 Tests und 96 Stunden Testzeit (danach Endprüfung mit dem
-   bestätigten Stand), 5 Rücknahmen in der Endprüfung.
+   bestätigten Stand). Auch die Zahl der Rücknahmen in der Endprüfung und in der Schlussprüfung ist nicht
+   begrenzt (`NoFinalRelaxationLimit`, ebenfalls nicht im Prüfwert): Schluss ist erst, wenn auch CO 0 auf allen
+   Kernen nicht besteht.
 8. Vorzeitig abschließen (`Optimizer.FinishEarly`, `tune --resume … --abschliessen ja`, im Menü Punkt 4): Übernommen wird der
    beste Stand, der als Ganzes einen Test bestanden hat. Mitten in einer Eingrenzung ist das deren
    Ausgangsstand, sonst der bestätigte Stand. Angefangene Werte verfallen ungeprüft. Danach Endprüfung.
@@ -169,7 +171,9 @@ der Bericht nennt deshalb je CCD den Takt vor und nach dieser Phase.
 
 ### Schlussprüfung und Ergebnis
 
-60 Minuten mit dem Gesamtergebnis. Besteht sie nicht, geht erst die Taktgrenze, dann der Curve Shaper zurück.
+60 Minuten mit dem Gesamtergebnis. Besteht sie nicht, geht erst die Taktgrenze, dann der Curve Shaper zurück,
+zuletzt CO auf allen abgesenkten Kernen um je einen Punkt, bis die Prüfung besteht. Curve Shaper plus CO bleibt dabei
+je Kern höchstens 0.
 Am Ende entstehen `ergebnis.json` und `uebertragung-uefi.txt` mit Satz A (Suchergebnis) und Satz B (A mit
 2 Punkten Reserve) sowie eine Fehlerübersicht mit Testteil und Ursache jedes nicht bestandenen Tests.
 
@@ -186,6 +190,13 @@ Ein Test dauert in der Voreinstellung 12 Minuten und besteht aus:
 Bestanden ist ein Test nur ohne Rechenfehler, ohne Absturz oder Hänger des Lastprogramms, ohne neues
 WHEA-Ereignis und mit vollständig auswertbarem Protokoll. Alles Unklare gilt als nicht bestanden und führt zu
 keiner Korrektur.
+
+**Absturz vor Testbeginn.** Stürzt der Rechner ab, bevor das Setzen der Testwerte durch Zurücklesen bestätigt ist, hat
+der Test nicht begonnen. Das Fortsetzen wertet ihn als "ohne Ergebnis": keine Rücknahme, kein ausgeschlossener Wert, derselbe
+Test läuft erneut (`UnconfirmedStart`, Ereignis `start_crash_inconclusive`, in allen Phasen). Erst der dritte solche Absturz
+in Folge mit denselben Werten zählt als nicht bestanden, damit ein Lauf nicht an derselben Stelle hängen bleibt. Den Vermerk
+führt der Checkpoint (`InFlightWritten`); fehlt er (Lauf mit einer Version vor 0.29.0 unterbrochen), entscheidet das
+Ereignisprotokoll.
 
 **Taktmessung.** Der Sensor "Core #n (Effective)" ist ein Mittel über beide Threads und das ganze
 Messintervall. Gewertet werden deshalb nur Intervalle, die ganz in einem Lastfenster liegen (nach 3 s
@@ -248,8 +259,10 @@ Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 un
 ## 7. Bedienung
 
 - `CoTuner.exe` (Startprogramm von .NET mit Manifest für Administratorrechte) zeigt ohne Parameter das Menü:
-  Startseite mit Kurzeinführung, darunter 1 Erklärung, 2 Suchlauf, 3 Fortsetzen, 4 Stabilitätstest, 5 aktive
-  Werte, 6 Übertragungsblatt, 7 Probelauf, 8 Programme prüfen.
+  Startseite mit Kurzeinführung, darunter 1 Erklärung, 2 Suchlauf, 3 Fortsetzen, 4 Lauf abschließen,
+  5 Stabilitätstest, 6 aktive Werte, 7 Übertragungsblatt, 8 Probelauf, 9 Programme prüfen.
+- Erklärung (`Cli/Program.Explanation.cs`): acht Seiten, je Thema was geschieht, wie und warum; eine Seitenzahl
+  springt zur Seite. Wer das Suchverfahren ändert, passt die Texte mit an.
 - Bei jeder Rückkehr ins Menü wird das Fenster samt Verlauf geleert (`Console.Clear` und die Steuerfolge
   "Verlauf löschen"). Vorher wartet das Programm auf die Eingabetaste und nennt die Datei mit der Mitschrift.
 - Jeder Menüpunkt hat eine eigene Ansicht auf geleertem Fenster (`Cli/Program.Menu.cs`, Bausteine in

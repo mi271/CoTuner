@@ -126,7 +126,7 @@ public static class Ui
                 continue;
             }
             var label = l.IndexOf(':');
-            if (indent == 0 && label is > 0 and < 11)
+            if (indent == 0 && label is > 0 and < 13)
             {
                 yield return [new(" " + l[..(label + 1)], Tone.Heading), new(l[(label + 1)..])];
                 continue;
@@ -267,7 +267,7 @@ public static class Ui
             yield return [];
             yield return failures == 0
                 ? [new("   Fehler während der Suche: "), new("keine")]
-                : [new("   Fehler während der Suche: "), new(failures.ToString(inv), Tone.Warn), new(unassigned > 0 ? $", davon {unassigned} ohne zuordenbaren Kern" : ""), new("   (Einzelheiten: Blatt, Fehlerübersicht)", Tone.Dim)];
+                : [new("   Fehler während der Suche: "), new(failures.ToString(inv), Tone.Warn), new(unassigned > 0 ? $", davon {unassigned} ohne zuordenbaren Kern" : ""), new("   (Einzelheiten im Blatt)", Tone.Dim)];
             yield return [];
             yield return [new(" NÄCHSTER SCHRITT", Tone.Heading)];
             yield return [new("   1. Werte aus Satz A von Hand ins UEFI eintragen (Blatt: "), new("Menüpunkt 7", Tone.Strong), new(").")];

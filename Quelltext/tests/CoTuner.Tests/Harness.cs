@@ -14,6 +14,8 @@ public sealed class Harness : ISmuPort, IStressPort, IClock
     public List<TrialSpec> Trials { get; } = [];
     public List<int[]> Writes { get; } = [];
     public int? CorruptWriteNumber { get; set; }
+    /// <summary>Absturz beim Setzen, bevor es bestätigt ist.</summary>
+    public Func<int[], bool>? CrashOnWrite { get; set; }
     public double NowMinutes { get; private set; }
     public InMemoryCheckpointStore Store { get; } = new();
     public JsonlEventLog Log { get; }
@@ -31,6 +33,7 @@ public sealed class Harness : ISmuPort, IStressPort, IClock
     public void WriteOffsets(IReadOnlyList<int> offsets)
     {
         Writes.Add(offsets.ToArray());
+        if (CrashOnWrite?.Invoke(offsets.ToArray()) == true) throw new SimulatedSystemCrashException(0);
         Offsets = offsets.ToArray();
         if (CorruptWriteNumber == Writes.Count) Offsets[0] -= 1;
     }

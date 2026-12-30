@@ -106,6 +106,8 @@ public sealed class SimWorld : ISmuPort, IStressPort, IClock, IPlatformPort
     public List<int[]> WriteHistory { get; } = [];
     /// <summary>Fehlerinjektion: Nummer des Schreibzugriffs (ab 1), dessen Wert für Kern 0 nicht übernommen wird.</summary>
     public int? CorruptWriteNumber { get; set; }
+    /// <summary>Fehlerinjektion: Der Rechner stürzt beim Setzen ab, bevor es bestätigt ist, wenn diese Bedingung zutrifft (Nummer des Schreibzugriffs, Werte).</summary>
+    public Func<int, int[], bool>? CrashOnWrite { get; set; }
     /// <summary>Fehlerinjektion: Ergebnis für eine bestimmte Testnummer erzwingen.</summary>
     public Dictionary<int, Observation> ForcedOutcomes { get; } = new();
 
@@ -116,6 +118,7 @@ public sealed class SimWorld : ISmuPort, IStressPort, IClock, IPlatformPort
         if (offsets.Count != _offsets.Length) throw new ArgumentException("Falsche Anzahl Offsets.");
         Writes++;
         WriteHistory.Add(offsets.ToArray());
+        if (CrashOnWrite?.Invoke(Writes, offsets.ToArray()) == true) throw new SimulatedSystemCrashException(0);
         var next = offsets.ToArray();
         if (CorruptWriteNumber == Writes) next[0] = _offsets[0] == next[0] ? next[0] - 1 : _offsets[0];
         _offsets = next;

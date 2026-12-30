@@ -106,6 +106,7 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
             "finished_early" => ("CO-Suche auf Wunsch vorzeitig abgeschlossen", Tone.Strong),
             "isolation_started" => ($"Fehler ohne eindeutigen Kern: Auslöser wird gesucht unter Kern {S("suspects")}", Tone.Warn),
             "final_relaxed" => ($"Schlussprüfung nicht bestanden: Kern {S("cores")} geht einen Punkt zurück", Tone.Warn),
+            "start_crash_inconclusive" => ($"Absturz vor Testbeginn (Test {S("trial")}): kein Ergebnis, Test wird wiederholt", Tone.Warn),
             "timeout_inconclusive" => ($"Test ohne klares Ergebnis: {S("action")}", Tone.Warn),
             "halted" or "platform_halted" => ($"Der Lauf hält an: {S("detail")}", Tone.Bad),
             "paused" or "platform_paused" => ($"Unterbrochen ohne Stabilitätsergebnis: {S("detail")}", Tone.Warn),

@@ -67,6 +67,11 @@ public sealed record TunerConfig
     /// <summary>Nur Descent: wie oft die Endprüfung nach einem Fehler mit zurückgenommenen Werten wiederholt wird.</summary>
     public int MaxFinalRelaxations { get; init; } = 5;
     /// <summary>
+    /// Die Zahl der Rücknahmen beendet den Lauf nicht: Schluss ist erst, wenn alle Kerne auf dem Rückfallwert stehen. Wie
+    /// <see cref="NoCrashLimit"/> nicht Teil der gespeicherten Konfiguration, damit begonnene Läufe fortsetzbar bleiben.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NoFinalRelaxationLimit { get; init; }
+    /// <summary>
     /// Nur Descent: Der Abstieg endet für einen Kern, wenn sein bester Takt bei geringer Last aus den letzten
     /// <see cref="GainWindow"/> Runden den besten davor um weniger als diesen Wert übertrifft. 0 = Kriterium aus.
     /// </summary>

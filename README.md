@@ -1,4 +1,4 @@
-# CoTuner 0.28.2
+# CoTuner 0.29.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
@@ -45,7 +45,7 @@ in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bev
 
 | Punkt | Inhalt | Wirkung auf die CPU |
 |---|---|---|
-| 1 | Erklärung: Voraussetzungen, Ziel und Ablauf, Bedienung | keine |
+| 1 | Erklärung auf acht Seiten: Voraussetzungen, was verändert wird und warum, CO-Suche, Ablauf eines Tests, Einfrieren und Neustart, Endprüfung und Curve Shaper, Laufanzeige, Ergebnis und Bedienung | keine |
 | 2 | Suchlauf starten (fragt Umfang und CO-Startwert je CCD, zeigt den Plan, startet nach Bestätigung: "ja" ist vorbelegt, die Eingabetaste genügt) | schreibt |
 | 3 | Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren (Bestätigung wie Punkt 2) | schreibt |
 | 4 | Lauf abschließen: CO-Suche eines unterbrochenen Laufs beenden, wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen (zeigt die Werte je Kern, startet erst nach "ja") | schreibt |
@@ -70,6 +70,8 @@ der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in e
    hat. Scheitert dieser, wird der Auslöser gesucht; nur dieser Kern geht 1 Punkt zurück.
    Dieser Zwischenwert wurde noch nie getestet und gilt erst, wenn er selbst besteht. Scheitert er auch, gilt
    der letzte bestandene Wert. Die anderen Kerne sinken weiter. Die Zahl der Abstürze beendet den Lauf nicht.
+   Stürzt der Rechner ab, bevor die Testwerte bestätigt gesetzt sind, gibt es kein Ergebnis und der Test läuft
+   erneut; erst der dritte solche Absturz in Folge mit denselben Werten zählt als Fehler.
    Über Menüpunkt 4 lässt sich die CO-Suche auch vorzeitig abschließen: Übernommen wird der beste Stand, der
    als Ganzes einen Test bestanden hat; die Ansicht zeigt die Werte je Kern vor dem Start. Danach folgen
    Endprüfung und die weiteren Phasen.
@@ -89,7 +91,8 @@ der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in e
    Behalten wird ein Versuch nur, wenn der Test besteht und der Takt nicht messbar sinkt. Sonst bleibt es beim
    Ergebnis der CO-Suche.
 3. **Taktgrenze:** in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
-4. **Schlussprüfung** des Gesamtergebnisses.
+4. **Schlussprüfung** des Gesamtergebnisses. Besteht sie nicht, gehen Taktgrenze, Curve Shaper und zuletzt CO
+   schrittweise zurück und sie läuft erneut, so oft wie nötig.
 
 Während Suchlauf, Stabilitätstest und Probelauf zeigt das Fenster eine feste Anzeige, die sich an Ort und Stelle
 aktualisiert: Abschnitt, laufender Test mit Fortschritt, Temperatur, je Kern der bestätigte und der gerade

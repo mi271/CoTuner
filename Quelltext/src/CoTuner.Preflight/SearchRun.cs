@@ -77,7 +77,7 @@ public sealed record SearchPlan
         StartCo = phaseOneResult, CoReference = 0, ShaperStep = Step >= 2 ? 2 : 1, ShaperFirstStep = 1, ShaperFirstRegion = Step >= 2 ? PlatformConfig.IdleRegions : 0,
         GainWindow = GainWindow, ShaperFloor = PlatformConfig.HardShaperFloor,
         BoostStepMHz = 25, MaxBoostRaiseMHz = PlatformConfig.HardMaxBoostRaiseMHz,
-        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true, NoGainStop = !StopAtNoGain,
+        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true, NoFinalRelaxationLimit = true, NoGainStop = !StopAtNoGain,
         IdleMinutes = Math.Round(Minutes * 0.2, 2), FinalIdleMinutes = Math.Round(FinalMinutes * 0.25, 2),
     };
 
@@ -131,8 +131,8 @@ public sealed record SearchPlan
             StartOffsetPerCcd = StartPerCcd, SafetyMargin = 0, MinGainMHz = MinGainMHz, GainWindow = GainWindow, TunedCores = Cores.Length == 16 ? [] : Cores,
             BaselineMinutes = Minutes, PerCoreMinutes = Minutes, ComboMinutes = Minutes, FinalValidationMinutes = FinalMinutes,
             MaxTrials = 2000, MaxRuntimeHours = 96, MaxSystemCrashes = 20, MaxFailuresPerCore = 8,
-            // Keine Absturzgrenze. Der Wert darüber bleibt nur stehen, damit ältere Läufe fortsetzbar sind.
-            NoCrashLimit = true,
+            // Keine Absturzgrenze und keine Grenze der Rücknahmen in der Endprüfung. Die Zahlenwerte bleiben nur stehen, damit ältere Läufe fortsetzbar sind.
+            NoCrashLimit = true, NoFinalRelaxationLimit = true,
             // Kerne einzeln kurz vortesten, damit ein Einfrieren sofort einem Kern zuzuordnen ist.
             SingleCorePretest = true, NoGainStop = !StopAtNoGain, PretestMinutes = PretestSeconds / 60.0,
         }
@@ -173,7 +173,7 @@ public sealed record SearchPlan
             new("Kernzuordnung", string.Create(inv, $"je Kern 3 Lasttests, einmal mit CO {MappingProbeOffset}"), string.Create(inv, $"rund {mapping:0} min"), true),
         };
         if (MeasureScatter) steps.Add(new("Messstreuung", string.Create(inv, $"{ScatterRepeats} gleiche Messungen bei CO 0"), string.Create(inv, $"rund {scatter:0} min"), false));
-        steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer, Vortest je Kern"), $"rund {H(phaseOne / 60)} h", true));
+        steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer, Vortest, Endprüfung"), $"rund {H(phaseOne / 60)} h", true));
         if (PlatformPhases)
         {
             steps.Add(new("Phase 2: Curve Shaper", (Step >= 2 ? "Mittel, Hoch, Maximum" : "je Taktbereich tiefer") + (StopAtNoGain ? ", solange es nützt" : ", bis zum Fehler"), "mit Phase 3:", true));
@@ -232,7 +232,7 @@ public sealed record SearchPlan
                  gleicher Schritt erneut. Der Bericht nennt je CCD den Takt vor und nach Phase 3 und seinen Abstand zur Taktgrenze;
                  liegt ein CCD weit darunter (bei X3D-Prozessoren kann das CCD mit V-Cache deutlich unter der Grenze bleiben), kann die Anhebung dort nichts bewirken.
               8. Schlussprüfung des Gesamtergebnisses über {FinalMinutes:0.#} min. Besteht sie nicht, geht erst die Taktgrenze, dann der
-                 Curve Shaper schrittweise zurück und die Prüfung wird wiederholt.
+                 Curve Shaper schrittweise zurück, zuletzt CO, und die Prüfung wird wiederholt, so oft wie nötig.
               9.
             """).TrimEnd('\n', '\r');
         var platformTime = !PlatformPhases ? "" : string.Create(inv, $"""
@@ -270,7 +270,10 @@ public sealed record SearchPlan
                  {gain}
                  Temperaturgrenze erreicht oder Strg+C: kein Fehler der Werte; der Lauf wird unterbrochen und ist fortsetzbar.
               5. Endprüfung des Gesamtsystems über {FinalMinutes:0.#} min mit den gefundenen Werten. Besteht sie nicht, gehen die
-                 betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt.
+                 betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt, so oft wie nötig.
+                 Ohne erkennbaren Auslöser gehen alle abgesenkten Kerne zurück; Schluss ist erst bei CO 0 auf allen Kernen.
+                 Für alle Tests gilt: Stürzt der Rechner ab, bevor das Setzen der Testwerte bestätigt ist, gibt es kein
+                 Ergebnis und derselbe Test läuft erneut. Erst der dritte solche Absturz in Folge zählt als Fehler.
             {platform} Am Ende stehen alle Kerne wieder auf 0{(PlatformPhases ? ", Curve Shaper und Taktgrenze auf den beim Start gelesenen Werten" : "")}. Das Ergebnis steht im Bericht; ins UEFI überträgst du es selbst.
             Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min und davor rund {PretestMinutesPerRound:0} min Vortests
             (je offenem Kern einer), dazu die Endprüfung. Ein Einfrieren kostet zusätzlich einen Neustart von Hand.
@@ -551,7 +554,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             var stress = new HardwareStressPort(loadFactory(), output, plan.LoadStyle, cfg.CoreCount, cfg.CoresPerCcd, Path.Combine(directory, "testteil.txt"), view);
             var clock = new WallClock(file.StartedUtc, _now);
             // Ist Phase 1 schon abgeschlossen, liefert der Runner nur ihren gespeicherten Stand zurück.
-            state = new TunerRunner(cfg, smu, stress, view is null ? new FileCheckpointStore(CheckpointPath) : new ViewingCheckpointStore(new FileCheckpointStore(CheckpointPath), view), log, clock, stress.InterruptedPart).Run(resume: File.Exists(CheckpointPath), finishEarly: finishCoEarly);
+            state = new TunerRunner(cfg, smu, stress, view is null ? new FileCheckpointStore(CheckpointPath) : new ViewingCheckpointStore(new FileCheckpointStore(CheckpointPath), view), log, clock, stress.InterruptedPart, id => WriteConfirmed(EventsPath, id)).Run(resume: File.Exists(CheckpointPath), finishEarly: finishCoEarly);
             if (state.EarlyFinishNote is not null) output.WriteLine(state.EarlyFinishNote);
             if (plan.PlatformPhases && state.Phase == Phase.Done && state.FinalOffsets is { } phaseOne)
             {
@@ -575,7 +578,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 IStateStore<PlatformState> platformStore = new FileStateStore<PlatformState>(PlatformCheckpointPath);
                 if (view is not null) platformStore = new ViewingPlatformStore(platformStore, view);
                 platformState = new PlatformRunner(platformConfig, smu, new AnnouncingPlatformPort(platform!, output), stress,
-                    platformStore, log, clock, stress.InterruptedPart).Run(resume: File.Exists(PlatformCheckpointPath));
+                    platformStore, log, clock, stress.InterruptedPart, id => WriteConfirmed(EventsPath, id)).Run(resume: File.Exists(PlatformCheckpointPath));
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -663,6 +666,40 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         }
         if (!plan.PlatformPhases) return state.Phase == Phase.Done && restored;
         return platformState?.Phase == PlatformPhase.Done && restored && platformRestored;
+    }
+
+    /// <summary>
+    /// Ob laut Ereignisprotokoll die Werte dieses Tests gesetzt und durch Zurücklesen bestätigt wurden; null ohne lesbares
+    /// Protokoll. Gebraucht nur für Läufe, die mit einer Version vor 0.29.0 unterbrochen wurden. Liest nur.
+    /// </summary>
+    public static bool? WriteConfirmed(string eventsPath, int trial)
+    {
+        try
+        {
+            // Das Protokoll ist währenddessen zum Schreiben offen.
+            using var reader = new StreamReader(new FileStream(eventsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            var current = false;
+            var confirmed = false;
+            while (reader.ReadLine() is { } line)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var type = doc.RootElement.GetProperty("type").GetString();
+                    var data = doc.RootElement.GetProperty("data");
+                    if (type is "trial_started" or "platform_trial_started")
+                    {
+                        current = data.GetProperty("trial").GetInt32() == trial;
+                        if (current) confirmed = false;
+                    }
+                    else if (current && type is "smu_write" or "platform_write")
+                        confirmed |= data.GetProperty("purpose").GetString() == "trial" && data.GetProperty("ok").GetBoolean();
+                }
+                catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { /* beim Absturz abgerissene Zeile: bestätigt nichts */ }
+            }
+            return confirmed;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static void Save(string path, object value)

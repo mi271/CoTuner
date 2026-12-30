@@ -8,10 +8,12 @@ namespace CoTuner.Core;
 ///   3. Test ausführen.
 ///   4. Ergebnis in den Zustand übernehmen, bestätigten Vektor setzen und zurücklesen, Checkpoint schreiben.
 /// Stirbt der Prozess zwischen 1 und 4, steht der Test beim nächsten Start noch als "in Arbeit" im
-/// Checkpoint und wird als fehlgeschlagen gewertet, nie erneut angewendet.
+/// Checkpoint und wird als fehlgeschlagen gewertet, nie erneut angewendet. Ausnahme: War das Setzen der Werte noch nicht
+/// bestätigt, hat der Test nicht begonnen und wird wiederholt (<see cref="UnconfirmedStart"/>).
 /// </summary>
 public sealed class TunerRunner(
-    TunerConfig cfg, ISmuPort smu, IStressPort stress, ICheckpointStore store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null)
+    TunerConfig cfg, ISmuPort smu, IStressPort stress, ICheckpointStore store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null,
+    Func<int, bool?>? writeConfirmed = null)
 {
     private readonly Optimizer _optimizer = new(cfg, log);
 
@@ -45,6 +47,7 @@ public sealed class TunerRunner(
             trial = trial with { StartedAtMinutes = clock.NowMinutes };
 
             state.InFlight = trial;
+            state.InFlightWritten = false;
             state.NextTrialId = trial.Id + 1;
             store.Save(state);
             log.Write("trial_started", new
@@ -54,6 +57,10 @@ public sealed class TunerRunner(
             });
 
             if (!WriteAndVerify(state, trial.Vector, "trial")) break;
+            // Ab hier zählt ein Absturz für die Testwerte.
+            state.InFlightWritten = true;
+            state.UnconfirmedStart = null;
+            store.Save(state);
 
             Observation observation;
             try
@@ -124,8 +131,17 @@ public sealed class TunerRunner(
         if (state.InFlight is not { } trial) return;
         var elapsed = Math.Max(0, clock.NowMinutes - trial.StartedAtMinutes);
         var part = interruptedPart?.Invoke(trial.Id);
+        // Stände älterer Versionen kennen den Vermerk nicht: dann entscheidet das Ereignisprotokoll des Laufs.
+        var written = part is not null || (state.InFlightWritten ?? writeConfirmed?.Invoke(trial.Id) ?? true);
+        if (!written && _optimizer.ApplyUnconfirmedStart(state, trial))
+        {
+            state.InFlight = null;
+            store.Save(state);
+            return;
+        }
         _optimizer.Apply(state, trial,
-            new Observation(OutcomeKind.SystemCrash, elapsed, Detail: (part is null ? "" : $"Testteil {part}: ") + "Test war beim Start noch als laufend vermerkt") { Part = part });
+            new Observation(OutcomeKind.SystemCrash, elapsed, Detail: written ? (part is null ? "" : $"Testteil {part}: ") + "Test war beim Start noch als laufend vermerkt"
+                : $"{UnconfirmedStart.Detail}, {UnconfirmedStart.CountsAsFailureAt} mal in Folge mit denselben Werten") { Part = part });
         state.InFlight = null;
         store.Save(state);
     }

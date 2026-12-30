@@ -20,9 +20,15 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
         var next = NextCore(s);
         var marked = s.Cores.Where(c => c.Failed.Count > failedBefore[c.Core].Length)
             .Select(c => $"Kern {c.Core}: {string.Join(" ", c.Failed.Except(failedBefore[c.Core]))} gilt als nicht stabil").ToList();
-        if (marked.Count > 0 && s.Failures.Count > 0)
-            s.Failures[^1] = s.Failures[^1] with { Consequence = s.Failures[^1].Consequence + "; Ergebnis der Eingrenzung: " + string.Join("; ", marked) };
+        if (marked.Count > 0) AppendConsequence(s, "; Ergebnis der Eingrenzung: " + string.Join("; ", marked));
         return next;
+    }
+
+    /// <summary>Ergänzt den letzten Fehler, der ein Ergebnis war; Einträge ohne Stabilitätsergebnis dazwischen bleiben unberührt.</summary>
+    private static void AppendConsequence(TunerState s, string text)
+    {
+        var i = s.Failures.FindLastIndex(f => !f.NoResult);
+        if (i >= 0) s.Failures[i] = s.Failures[i] with { Consequence = s.Failures[i].Consequence + text };
     }
 
     private TrialSpec? NextCore(TunerState s)
@@ -171,6 +177,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
     public void Apply(TunerState s, TrialSpec t, Observation o)
     {
         var failedBefore = s.Cores.Select(c => c.Failed.ToArray()).ToArray();
+        var validatedBefore = (int[])s.Validated.Clone();
         ApplyCore(s, t, o);
         // Für den Bericht festhalten, was dieser Fehler war und was daraus folgte.
         var marked = s.Cores.Where(c => c.Failed.Count > failedBefore[c.Core].Length)
@@ -178,23 +185,40 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
         if (o.IsPass)
         {
             // Eine bestandene Eingrenzung kann den Auslöser eines früheren Fehlers benennen: dort nachtragen.
-            if (marked.Count > 0 && s.Failures.Count > 0)
-                s.Failures[^1] = s.Failures[^1] with { Consequence = s.Failures[^1].Consequence + $"; nach bestandener Eingrenzung (Test {t.Id}): {string.Join("; ", marked)}" };
+            if (marked.Count > 0) AppendConsequence(s, $"; nach bestandener Eingrenzung (Test {t.Id}): {string.Join("; ", marked)}");
             return;
         }
         var consequence = s.Phase == Phase.Halted ? $"Lauf angehalten ({s.HaltReason})"
             : marked.Count > 0 ? string.Join("; ", marked)
+            : t.Kind == TrialKind.FinalValidation && !s.Validated.SequenceEqual(validatedBefore) ?
+                $"kein Kern zuordenbar: Kern {string.Join(", ", s.Cores.Where(c => s.Validated[c.Core] != validatedBefore[c.Core]).Select(c => c.Core))} geht einen Punkt zurück, Endprüfung wird wiederholt"
             : s.Isolation is { } iso ? $"Auslöser wird eingegrenzt unter Kern {string.Join(", ", iso.Suspects)}"
             : o.IsInfrastructure ? "kein Stabilitätsergebnis, Test wird neu angesetzt"
             : "Test wird neu angesetzt oder gegengeprüft";
-        var test = t.Kind switch
-        {
-            TrialKind.Combo => "Rundentest", TrialKind.Isolation => $"Eingrenzung (Kern {string.Join(", ", t.Subset)})",
+        s.Failures.Add(new FailureRecord("Phase 1 (CO)", t.Id, TestName(t), o.Kind, t.Vector, null, null, o.SuspectCores, o.Detail, consequence) { NoResult = o.IsInfrastructure });
+    }
+
+    /// <summary>
+    /// Absturz, bevor das Setzen der Testwerte bestätigt war. Liefert true, wenn er ohne Ergebnis bleibt: Der Stand der Suche
+    /// ist dann unverändert und derselbe Test wird neu angesetzt. False heisst, der Absturz zählt jetzt als nicht bestanden.
+    /// </summary>
+    public bool ApplyUnconfirmedStart(TunerState s, TrialSpec t)
+    {
+        var start = UnconfirmedStart.Next(s.UnconfirmedStart, $"{t.Kind}|{t.Core}|{t.Candidate}|{string.Join(',', t.Vector)}");
+        if (start.Crashes >= UnconfirmedStart.CountsAsFailureAt) { s.UnconfirmedStart = null; return false; }
+        s.UnconfirmedStart = start;
+        s.SystemCrashes++;
+        s.Failures.Add(new FailureRecord("Phase 1 (CO)", t.Id, TestName(t), OutcomeKind.SystemCrash, t.Vector, null, null, null, UnconfirmedStart.Detail, start.Consequence) { NoResult = true });
+        log.Write("start_crash_inconclusive", new { trial = t.Id, kind = t.Kind, crashes = start.Crashes, vector = t.Vector });
+        return true;
+    }
+
+    private static string TestName(TrialSpec t) => t.Kind switch
+    {
+        TrialKind.Combo => "Rundentest", TrialKind.Isolation => $"Eingrenzung (Kern {string.Join(", ", t.Subset)})",
             TrialKind.FinalValidation => "Endprüfung", TrialKind.PerCore => $"Einzelkern {t.Core}", TrialKind.CounterTest => "Gegentest",
             TrialKind.PreTest => $"Vortest Kern {t.Core}", _ => "Ausgangstest",
         };
-        s.Failures.Add(new FailureRecord("Phase 1 (CO)", t.Id, test, o.Kind, t.Vector, null, null, o.SuspectCores, o.Detail, consequence));
-    }
 
     private void ApplyCore(TunerState s, TrialSpec t, Observation o)
     {
@@ -471,7 +495,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
     /// </summary>
     private void RelaxAfterFinal(TunerState s, TrialSpec t, Observation o)
     {
-        if (++s.FinalRelaxations > cfg.MaxFinalRelaxations)
+        if (++s.FinalRelaxations > cfg.MaxFinalRelaxations && !cfg.NoFinalRelaxationLimit)
         {
             Halt(s, HaltReason.FinalValidationFailed, $"Endprüfung auch nach {cfg.MaxFinalRelaxations} Rücknahmen nicht bestanden; keine Empfehlung.");
             return;
