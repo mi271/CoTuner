@@ -29,6 +29,7 @@ public static class Report
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"Testzeit:          {s.ElapsedMinutes / 60:F1} h"));
         sb.AppendLine($"Systemabstürze:    {s.SystemCrashes}");
         sb.AppendLine($"Budget erschöpft:  {(s.BudgetExhausted ? "ja" : "nein")}");
+        if (s.EarlyFinishNote is not null) sb.AppendLine(s.EarlyFinishNote);
         sb.AppendLine();
         sb.AppendLine("Kern  Status        Suchergebnis  Endwert  Fehlgeschlagen");
         foreach (var c in s.Cores)

@@ -484,8 +484,9 @@ public sealed class SearchRunTests : IDisposable
         var w = new World { LoadMs = 150, MsPerSecond = 10, PartialErrorAt = { [8] = -8 } };
         var (ok, output) = Execute(w, DescentPlan);
         Assert.True(ok, output);
-        // Der Fehler tritt in der Zweiergruppe aus Kern 0 und 8 auf; zwischen den beiden entscheidet ein weiterer Test.
-        Assert.Contains("Zuordnung:    Der Rechenfehler trat in einem Lastprozess auf (schwere Last), der an Kern 0, 8 gebunden war.", output);
+        // Der Fehler tritt in der Zweiergruppe aus Kern 0 und 8 auf. Im Vortest ist nur Kern 8 abgesenkt: Er ist der Auslöser,
+        // ohne weiteren Test zwischen den beiden.
+        Assert.Contains("Vortest, nur Kern 8 auf -8; 8 mal schwere Last auf einem Kernpaar, je 12 s", output);
         var state = new FileCheckpointStore(Path.Combine(_dir, "lauf", "checkpoint.json")).Load()!;
         Assert.Equal(Phase.Done, state.Phase);
         Assert.Equal(new[] { -9, -9, 0, 0, 0, 0, 0, 0, -7, -9, 0, 0, 0, 0, 0, 0 }, state.FinalOffsets);
@@ -493,7 +494,9 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal(CoreStatus.FloorReached, state.Cores[0].Status);
         Assert.Equal(CoreStatus.Converged, state.Cores[8].Status);
         var events = File.ReadAllText(Path.Combine(_dir, "lauf", "events.jsonl"));
-        Assert.Contains("\"suspects\":[0,8],\"changed\":[0,1,8,9],\"loadGroup\":[0,8]", events);
+        // Im Vortest war nur Kern 8 verändert: Zuordnung über die einzige Veränderung, keine Eingrenzung.
+        Assert.Contains("\"basis\":\"SingleVariable\"", events);
+        Assert.DoesNotContain("\"kind\":\"Isolation\"", events);
         // Geschrieben wurden nur die vier Kerne des Laufs, nie etwas unter der Untergrenze; am Ende steht alles auf 0.
         Assert.All(w.Writes, x => Assert.Contains(x.Core, new[] { 0, 1, 8, 9 }));
         Assert.All(w.Writes, x => Assert.InRange(x.Offset, -9, 0));
@@ -502,9 +505,11 @@ public sealed class SearchRunTests : IDisposable
         // Nur CO-Suche: Blatt mit CO, Curve Shaper und Taktgrenze als unverändert vermerkt; Fehler der Phase 1 in der Übersicht.
         Assert.Contains("CoTuner: Werte zum Übertragen ins UEFI", output);
         Assert.Contains("2. Curve Shaper und 3. Taktgrenze: in diesem Lauf nicht verändert", output);
-        Assert.Contains("Phase 1 (CO), Rundentest: Rechenfehler im Lasttest", output);
+        Assert.Contains("Phase 1 (CO), Vortest Kern 8: Rechenfehler im Lasttest", output);
         Assert.Contains("    Kern:         Der fehlgeschlagene Lastprozess rechnete auf Kern 0, 8.", output);
-        Assert.Contains("    Folge:        Auslöser wird eingegrenzt unter Kern 0, 8", output);
+        Assert.Contains("    Folge:        Kern 8: -8 gilt als nicht stabil", output);
+        // Jeder Endwert hat trotzdem einen Test der ganzen Runde bestanden; der Vortest allein bestätigt nichts.
+        Assert.Equal(new[] { -7, -6, 0 }, state.Cores[8].Passed.Take(3));
         Assert.Contains("Kern 8: -8 gilt als nicht stabil", output);
         Assert.Contains("-7,-7,0,0,0,0,0,0,-5,-7,0,0,0,0,0,0", output); // mit Reserve 2
         Assert.Contains("  Leistung:     effektiver Takt unter Volllast im Mittel", output);
@@ -522,7 +527,7 @@ public sealed class SearchRunTests : IDisposable
     }
 
     [Fact]
-    public void Abstieg_grenzt_ein_Einfrieren_nach_Neustarts_durch_Halbieren_ein_und_setzt_den_Wert_nie_wieder()
+    public void Abstieg_ordnet_ein_Einfrieren_im_Vortest_sofort_dem_Kern_zu_und_setzt_den_Wert_nie_wieder()
     {
         var w = new World { LoadMs = 150, MsPerSecond = 10, FreezeAt = { [1] = -8 } };
         var (ok, output) = Execute(w, DescentPlan);
@@ -537,10 +542,10 @@ public sealed class SearchRunTests : IDisposable
             (ok, output) = Execute(w, null);
         }
         Assert.True(ok, output);
-        Assert.Equal(2, reboots); // Runde mit -8, danach die Hälfte mit Kern 1
+        Assert.Equal(1, reboots); // Vortest von Kern 1 auf -8; kein Halbieren mehr nötig
         var state = new FileCheckpointStore(Path.Combine(_dir, "lauf", "checkpoint.json")).Load()!;
         Assert.Equal(Phase.Done, state.Phase);
-        Assert.Equal(2, state.SystemCrashes);
+        Assert.Equal(1, state.SystemCrashes);
         Assert.Equal(new[] { -9, -7, 0, 0, 0, 0, 0, 0, -9, -9, 0, 0, 0, 0, 0, 0 }, state.FinalOffsets);
         Assert.DoesNotContain(w.Writes.Skip(writesBefore), x => x.Core == 1 && x.Offset <= -8);
         Assert.All(w.Offsets, v => Assert.Equal(0, v));

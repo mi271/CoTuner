@@ -181,6 +181,14 @@ public static class LoadChangeProfile
     }
 
     /// <summary>
+    /// Lastfolge des kurzen Vortests: schwere Last nacheinander auf jedem Kernpaar (je ein Kern aus jedem CCD), mit allen
+    /// Übergängen dazwischen. Das ist der erste Block der Messfolge eines vollen Tests. Es läuft immer der ganze Block, nicht
+    /// nur das Paar des geprüften Kerns: Ein zu tiefer Wert kann sich auch zeigen, während der Kern selbst unbelastet ist.
+    /// </summary>
+    public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8) =>
+        [.. MeasurementStages(coreCount, coresPerCcd).Take(coresPerCcd)];
+
+    /// <summary>
     /// Leerlaufphase: Der Rechner steht fast die ganze Zeit im Leerlauf und wird in Abständen kurz geweckt (leichte Last
     /// von 2 s auf einem Kern, reihum über alle Kerne). Damit durchläuft jeder Kern wiederholt den Wechsel zwischen
     /// Schlafzustand und hohem Takt. Ein Einfrieren im Leerlauf kann das Programm nur am Neustart erkennen.

@@ -78,7 +78,18 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
                     {
                         var pending = s.ConfirmedVector();
                         if (!pending.SequenceEqual(s.Validated))
+                        {
+                            // Vortest: jeden abgesenkten Kern einzeln kurz prüfen, alle anderen auf dem bestätigten Wert. Ein
+                            // Fehler nennt so sofort den Kern. Bei nur einem abgesenkten Kern leistet das der Rundentest selbst.
+                            var changed = cfg.OrderedCores().Where(i => pending[i] != s.Validated[i]).ToList();
+                            if (cfg.SingleCorePretest && changed.Count > 1 && changed.Where(i => !s.PrePassed.Contains(i)).Cast<int?>().FirstOrDefault() is { } open)
+                            {
+                                var single = (int[])s.Validated.Clone();
+                                single[open] = pending[open];
+                                return NewTrial(s, TrialKind.PreTest, single, cfg.PretestMinutes, open, pending[open]);
+                            }
                             return NewTrial(s, TrialKind.Combo, pending, cfg.ComboMinutes);
+                        }
 
                         // Alles Bisherige ist bestätigt: jeder noch offene Kern sinkt um einen Schritt.
                         var movers = new List<int>();
@@ -95,6 +106,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
                             continue;
                         }
                         s.Round++;
+                        s.PrePassed.Clear();
                         log.Write("round_started", new { round = s.Round, cores = movers, vector = s.ConfirmedVector() });
                         continue;
                     }
@@ -178,7 +190,8 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
         var test = t.Kind switch
         {
             TrialKind.Combo => "Rundentest", TrialKind.Isolation => $"Eingrenzung (Kern {string.Join(", ", t.Subset)})",
-            TrialKind.FinalValidation => "Endprüfung", TrialKind.PerCore => $"Einzelkern {t.Core}", TrialKind.CounterTest => "Gegentest", _ => "Ausgangstest",
+            TrialKind.FinalValidation => "Endprüfung", TrialKind.PerCore => $"Einzelkern {t.Core}", TrialKind.CounterTest => "Gegentest",
+            TrialKind.PreTest => $"Vortest Kern {t.Core}", _ => "Ausgangstest",
         };
         s.Failures.Add(new FailureRecord("Phase 1 (CO)", t.Id, test, o.Kind, t.Vector, null, null, o.SuspectCores, o.Detail, consequence));
     }
@@ -231,7 +244,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
             ApplyResult(s, t, o);
         }
 
-        if (s.Phase is not (Phase.Halted or Phase.Done) && s.SystemCrashes > cfg.MaxSystemCrashes)
+        if (!cfg.NoCrashLimit && s.Phase is not (Phase.Halted or Phase.Done) && s.SystemCrashes > cfg.MaxSystemCrashes)
             Halt(s, HaltReason.SystemCrashLimit, $"{s.SystemCrashes} Systemabstürze.");
     }
 
@@ -289,6 +302,18 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
             case TrialKind.PerCore:
                 ApplyPerCore(s, t, o);
                 break;
+
+            case TrialKind.PreTest:
+            {
+                var core = t.Core!.Value;
+                if (o.IsPass)
+                {
+                    if (!s.PrePassed.Contains(core)) s.PrePassed.Add(core);
+                    log.Write("pretest_passed", new { core, value = t.Candidate });
+                }
+                else RecordFailure(s, core, t.Candidate!.Value, AttributionBasis.SingleVariable, "Vortest");
+                break;
+            }
 
             case TrialKind.Combo:
                 if (o.IsPass)
@@ -494,6 +519,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
     private void RecordFailure(TunerState s, int coreIndex, int value, AttributionBasis basis, string? detail)
     {
         var core = s.Cores[coreIndex];
+        s.PrePassed.Remove(coreIndex);
         core.Failed.Add(value);
         core.Failures++;
         var best = core.BestValidPass;
@@ -551,6 +577,41 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
     }
 
     /// <summary>Endvektor: bestätigter Wert plus Reserve Richtung 0, höchstens der Referenzwert.</summary>
+    /// <summary>
+    /// Der beste Stand, der als Ganzes einen Test bestanden hat: während einer Eingrenzung deren Ausgangsvektor (er enthält
+    /// die schon entlasteten Kerne mit dem tieferen Wert und hat so einen Test bestanden), sonst der bestätigte Vektor.
+    /// Liest nur.
+    /// </summary>
+    public static int[] BestPassedVector(TunerState s) => (int[])(s.Isolation?.Base ?? s.Validated).Clone();
+
+    /// <summary>
+    /// Schliesst die Suche auf Wunsch vorzeitig ab: Der beste bestandene Stand wird übernommen, offene Kandidaten und eine
+    /// laufende Eingrenzung entfallen, danach folgt die Endprüfung wie im normalen Ablauf. Nur während der Suche möglich.
+    /// </summary>
+    public bool FinishEarly(TunerState s)
+    {
+        if (s.Phase is not (Phase.Search or Phase.Isolation) || s.InFlight is not null) return false;
+        var keep = BestPassedVector(s);
+        var dropped = s.Cores.Where(c => c.Current != keep[c.Core]).Select(c => $"Kern {c.Core}: {c.Current} ungeprüft verworfen").ToList();
+        SetValidated(s, keep);
+        foreach (var c in s.Cores)
+        {
+            c.Current = keep[c.Core];
+            if (c.Status != CoreStatus.Active) continue;
+            c.Status = CoreStatus.Parked;
+            c.StatusReason = "Suche vorzeitig abgeschlossen";
+        }
+        s.Isolation = null;
+        s.TimeoutProbe = null;
+        s.RoundQueue.Clear();
+        s.PrePassed.Clear();
+        s.Phase = Phase.FinalValidation;
+        s.EarlyFinishNote = $"Suche auf Wunsch vorzeitig abgeschlossen nach {s.TrialsRun} Tests. Übernommen wurde der beste Stand, der als Ganzes einen Test bestanden hat: [{string.Join(" ", keep)}]."
+            + (dropped.Count > 0 ? " Nicht fertig geprüft: " + string.Join("; ", dropped) + "." : "");
+        log.Write("finished_early", new { vector = keep, trials = s.TrialsRun, dropped });
+        return true;
+    }
+
     public int[] FinalVector(TunerState s) =>
         s.Cores.Select(c => Math.Min(c.Current + cfg.SafetyMargin, cfg.ReferenceOffset)).ToArray();
 

@@ -15,7 +15,7 @@ public sealed class TunerRunner(
 {
     private readonly Optimizer _optimizer = new(cfg, log);
 
-    public TunerState Run(bool resume)
+    public TunerState Run(bool resume, bool finishEarly = false)
     {
         var errors = cfg.Validate();
         if (errors.Count > 0) throw new TunerStartException("Ungültige Konfiguration: " + string.Join(" ", errors));
@@ -33,6 +33,8 @@ public sealed class TunerRunner(
             if (state.ConfigHash != cfg.Hash())
                 throw new TunerStartException("Konfiguration weicht vom Checkpoint ab; Resume abgelehnt.");
             Recover(state);
+            // Vorzeitiges Abschliessen auf Wunsch: erst nachdem ein unterbrochener Test als nicht bestanden verbucht ist.
+            if (finishEarly && _optimizer.FinishEarly(state)) store.Save(state);
         }
 
         while (state.Phase is not (Phase.Done or Phase.Halted))

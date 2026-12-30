@@ -174,6 +174,21 @@ public static class Ui
     }
 
     /// <summary>Wertetabelle je CCD: eine Spalte je Kern, darunter beliebig viele Zeilen. Gilt für jede Kernzahl.</summary>
+    /// <summary>Was ein vorzeitiger Abschluss der CO-Suche je Kern übernimmt, daneben der Wert, der gerade noch in Prüfung war.</summary>
+    public static IEnumerable<Span[]> EarlyFinishLines(int[] keep, int[] validated, int[] current, int trials, int crashes, int coresPerCcd)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        yield return [new(" WAS ÜBERNOMMEN WIRD", Tone.Heading), new(string.Create(inv, $"   (Stand nach {trials} Tests, {crashes} Abstürzen)"), Tone.Dim)];
+        foreach (var line in CoreTable(keep.Length, coresPerCcd,
+                     ("CO übernommen", c => new Span(keep[c].ToString(inv), Tone.Strong)),
+                     ("in Prüfung", c => current[c] == keep[c] ? new Span("-", Tone.Dim) : new Span(current[c].ToString(inv), Tone.Warn))))
+            yield return line;
+        var deeper = Enumerable.Range(0, keep.Length).Where(c => keep[c] < validated[c]).ToArray();
+        if (deeper.Length > 0)
+            yield return [new("   Kern " + string.Join(", ", deeper) + ": Wert stammt aus einem bestandenen Test der laufenden Eingrenzung.", Tone.Dim)];
+        yield return [new("   \"in Prüfung\" nennt Werte, die noch nicht bestanden haben. Sie werden verworfen.", Tone.Dim)];
+    }
+
     public static IEnumerable<Span[]> CoreTable(int coreCount, int coresPerCcd, params (string Label, Func<int, Span> Cell)[] rows)
     {
         const int cell = 7;

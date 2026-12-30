@@ -339,7 +339,24 @@ public static partial class Program
                         if (OpenRunNote(layout.Root) is { } open) Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span(open.Length <= Ui.Width - 7 ? open : open[..(Ui.Width - 10)] + "..."));
                         else Ui.Text("Es ist kein unterbrochener Suchlauf vermerkt. Ein Versuch schadet nicht: Ohne offenen Lauf beginnt nichts.", Tone.Dim);
                         Ui.Blank();
-                        if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel"));
+                        var early = LatestRunDirectory(layout.Root) is { } latest ? SearchRun.EarlyFinishPreview(latest) : null;
+                        if (early is null)
+                        {
+                            if (ConfirmStart("Suchlauf fortsetzen")) Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel"));
+                            else leftEarly = true;
+                            break;
+                        }
+                        Ui.Keys(("ja", "Suchlauf fortsetzen"), ("a", "CO-Suche jetzt abschließen"), ("Esc", "zurück, nichts starten"));
+                        var resumeChoice = Ask("Eingabe");
+                        if (resumeChoice == "ja") { Main(Root("tune", "--resume", "letzter", "--start", "ja", "--anzeige", "tafel")); break; }
+                        if (resumeChoice != "a") { Ui.Text("Es wurde nichts gestartet.", Tone.Dim); leftEarly = true; break; }
+                        OpenView("CO-Suche vorzeitig abschließen", true,
+                            "Die Suche nach tieferen CO-Werten endet hier. Übernommen wird der beste Stand, der als Ganzes einen",
+                            "Test bestanden hat. Danach laufen Schlussprüfung, Curve Shaper und Taktgrenze wie im normalen Ablauf.",
+                            "Werte, die noch nicht fertig geprüft sind, werden verworfen. Das lässt sich nicht rückgängig machen.");
+                        foreach (var line in Ui.EarlyFinishLines(early.Value.Keep, early.Value.Validated, early.Value.Current, early.Value.Trials, early.Value.Crashes, CoresPerCcd)) Ui.Line(line);
+                        Ui.Blank();
+                        if (ConfirmStart("diese Werte übernehmen und abschließen")) Main(Root("tune", "--resume", "letzter", "--abschliessen", "ja", "--start", "ja", "--anzeige", "tafel"));
                         else leftEarly = true;
                         break;
                     case "4":

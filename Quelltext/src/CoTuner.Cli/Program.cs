@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.23.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.24.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -192,12 +192,15 @@ public static partial class Program
                    [--final-minutes <n>] [--step <n>] [--min-gain <MHz>] [--load wechsel|dauer] [--temp-limit <°C>]
                    [--phasen alle|co] [--start ja]
               tune --resume <ordner des laufs|letzter> --start ja
+              tune --resume <ordner des laufs|letzter> --abschliessen ja --start ja
                        Abstiegssuche auf der echten CPU über alle 16 Kerne. Startwert je CCD (Option oder
                        Abfrage), danach sinken alle noch offenen Kerne nach jeder bestandenen Runde um 2
                        Punkte (--step, 1 bis 5). Nach einem Fehler wird der Wert 1 Punkt über dem Fehlerwert geprüft;
                        er gilt nur, wenn er selbst besteht. Es gibt keine gewählte Untergrenze: Ein Kern sinkt, bis er nicht mehr stabil
                        ist oder den Wertebereich des Curve Optimizer (-50) ausschöpft; --floor begrenzt einen Lauf.
-                       Ein zuordenbarer Fehler nimmt nur den betroffenen Kern zurück, die anderen sinken
+                       Vor dem Test einer Runde wird jeder abgesenkte Kern einzeln kurz vorgetestet (rund 2 min,
+                       schwere Last auf jedem Kernpaar); ein Fehler dabei trifft genau diesen Kern. Ein bestandener
+                       Vortest bestätigt nichts. Ein zuordenbarer Fehler nimmt nur den betroffenen Kern zurück, die anderen sinken
                        weiter; ohne Zuordnung wird der Auslöser durch Halbieren gesucht. Je Runde Standard
                        12 min (halb Volllast, halb Lastwechsel), Endprüfung 60 min (--final-minutes).
                        Je Runde wird je Kern der Takt unter Last auf 2 Kernen gemessen, nur im eingeschwungenen
@@ -215,6 +218,9 @@ public static partial class Program
                        betroffenen Kern; dann eine Schlussprüfung. Mit "--phasen co" endet der Lauf nach Phase 1.
                        Am Ende stehen CO 0 und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
                        Nach einem Einfrieren: PC aus- und einschalten, dann "tune --resume letzter --start ja".
+                       Mit "--abschliessen ja" endet die CO-Suche vorzeitig: Der beste Stand, der als Ganzes einen
+                       Test bestanden hat, wird übernommen; danach Schlussprüfung und die weiteren Phasen.
+                       Die Zahl der Abstürze beendet einen Suchlauf nicht.
               tune --kurz ja [--minutes <n>] [--floor <wert>] [--load dauer|wechsel] [--start ja]
                        Kurzer Lauf zur Ablaufprüfung: nur Kern 0 und Kern 8, 5er-Schritte bis höchstens -20.
               topology Zeigt je logischem Prozessor die APIC-ID (CPUID). Bindet dazu den eigenen Prozess
@@ -669,6 +675,16 @@ public static partial class Program
             Console.Write(plan.Describe());
         }
         else Console.WriteLine($"Fortsetzen des Laufs in: {Path.GetFullPath(resumeDir)}");
+        var finishEarly = opt.GetValueOrDefault("abschliessen") == "ja";
+        if (finishEarly)
+        {
+            if (resumeDir is null) throw new ArgumentException("\"--abschliessen ja\" gilt nur zusammen mit \"--resume\".");
+            if (SearchRun.EarlyFinishPreview(resumeDir) is not { } early)
+                throw new ArgumentException("In diesem Lauf ist keine CO-Suche offen, die sich vorzeitig abschließen liesse.");
+            Console.WriteLine("Die CO-Suche wird vorzeitig abgeschlossen. Übernommen wird der beste Stand, der als Ganzes einen Test bestanden hat:");
+            Console.WriteLine("  CO je Kern: " + string.Join(",", early.Keep));
+            Console.WriteLine("Danach folgen Schlussprüfung und, je nach Umfang des Laufs, Curve Shaper und Taktgrenze. Noch nicht fertig geprüfte Werte werden verworfen.");
+        }
         Console.WriteLine("Offene Arbeit vorher speichern.");
         Console.WriteLine("Ein Einfrieren oder Absturz ist möglich. Dann: PC ausschalten, einschalten (danach ist CO 0 aktiv) und");
         Console.WriteLine("den Lauf mit \"tune --resume letzter --start ja\" fortsetzen. Beim Fortsetzen liest das Programm zuerst CO,");
@@ -736,7 +752,7 @@ public static partial class Program
                     new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "tune-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
                     whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view),
                 whea, sensors, tee, Version, platform: OperatingSystem.IsWindows() ? new ZenPlatformPort() : null, view: view);
-            try { ok = run.Execute(plan); }
+            try { ok = run.Execute(plan, finishEarly); }
             finally { LastTune = (runDir, run.CoRestored, run.PlatformRestored); }
         }
         finally
@@ -966,7 +982,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.23.0";
+    public const string Version = "0.24.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1096,11 +1112,16 @@ public static partial class Program
     }
 
     /// <summary>Hinweis auf einen Suchlauf, der nicht zu Ende ging; null, wenn der jüngste Lauf abgeschlossen oder angehalten ist.</summary>
-    internal static string? OpenRunNote(string root)
+    internal static string? LatestRunDirectory(string root)
     {
         var runs = Path.Combine(root, "runs");
-        var dir = (Directory.Exists(runs) ? Directory.GetDirectories(runs, "tune-*") : [])
+        return (Directory.Exists(runs) ? Directory.GetDirectories(runs, "tune-*") : [])
             .Where(d => File.Exists(Path.Combine(d, "lauf.json"))).OrderBy(d => d, StringComparer.Ordinal).LastOrDefault();
+    }
+
+    internal static string? OpenRunNote(string root)
+    {
+        var dir = LatestRunDirectory(root);
         if (dir is null) return null;
         try
         {
@@ -1476,7 +1497,7 @@ public static partial class Program
     {
         var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen" };
         known.Add("elevated");
-        known.UnionWith(["anzeige", "ansicht", "seite", "dir"]);
+        known.UnionWith(["anzeige", "ansicht", "seite", "dir", "abschliessen"]);
         var d = new Dictionary<string, string>();
         for (var i = 0; i < args.Length; i += 2)
         {

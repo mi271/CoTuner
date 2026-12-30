@@ -95,6 +95,8 @@ public sealed record PlatformConfig
     /// <summary>Wie viele CO-Punkte ein Kern je Taktschritt zurückgenommen werden darf, bevor der Schritt verworfen wird.</summary>
     public int MaxCoRelaxPerCore { get; init; } = 2;
     public int MaxSystemCrashes { get; init; } = 6;
+    /// <summary>Die Zahl der Systemabstürze beendet den Lauf nicht. Nicht Teil der gespeicherten Konfiguration und ihres Prüfwerts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NoCrashLimit { get; init; }
     public int MaxFinalRelaxations { get; init; } = 5;
     /// <summary>Wie oft ein Test ohne Stabilitätsergebnis (Fehler des Testwerkzeugs) unverändert wiederholt wird.</summary>
     public int MaxToolErrorRetries { get; init; } = 2;
@@ -208,8 +210,10 @@ public sealed record PlatformLift(int[] Cores, int[] ProbeCo, int Points = 3)
         foreach (var c in state.Cores)
         {
             if (c.Core < 0 || c.Core >= phaseOne.Length) continue;
-            var below = phaseOne[c.Core] - 1;
-            if (below < PlatformConfig.HardCoFloor || !c.Failed.Contains(below)) continue;
+            // Der am wenigsten negative gescheiterte Wert, höchstens MaxDepth unter dem Ergebnis. Nach einem vorzeitigen
+            // Abschluss kann der Wert dazwischen ungeprüft sein; versucht wird dann der Wert, der tatsächlich eingefroren ist.
+            if (c.FailBound is not { } below || below >= phaseOne[c.Core] || below < phaseOne[c.Core] - MaxDepth) continue;
+            if (below < PlatformConfig.HardCoFloor) continue;
             if (!crashed.TryGetValue(c.Core, out var set) || !set.Contains(below)) continue;
             if (other.TryGetValue(c.Core, out var hard) && hard.Contains(below)) continue;
             probe[c.Core] = below;
@@ -438,7 +442,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             decision = "kein Stabilitätsergebnis, Lauf angehalten";
             Halt(s, $"Test {t.Id}: {o.Kind} ({o.Detail}). Kein Stabilitätsergebnis.");
         }
-        else if (o.Kind == OutcomeKind.SystemCrash && ++s.SystemCrashes > cfg.MaxSystemCrashes)
+        else if (o.Kind == OutcomeKind.SystemCrash && ++s.SystemCrashes > cfg.MaxSystemCrashes && !cfg.NoCrashLimit)
         {
             decision = "Absturzgrenze erreicht, Lauf angehalten";
             Halt(s, $"Mehr als {cfg.MaxSystemCrashes} Systemabstürze.");

@@ -278,6 +278,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
     public Observation Run(TrialSpec trial)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (trial.Kind == TrialKind.PreTest && style == LoadStyle.Mixed) return RunPretest(trial);
         var single = trial.Core is not null && trial.Kind is TrialKind.PerCore or TrialKind.CounterTest ? trial.Core : null;
         var total = Math.Max(1, (int)Math.Round(trial.Minutes * 60));
         var idle = style == LoadStyle.Mixed && single is null ? Math.Clamp((int)Math.Round(trial.IdleMinutes * 60), 0, total / 2) : 0;
@@ -290,6 +291,24 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
         view.Safe(v => { v.TestStarted(trial, Describe(trial), total); v.Part(PartSteady); });
         var finished = RunParts(trial, single, total, idle, seconds, steady);
+        view.Safe(v => v.TestFinished(trial, finished));
+        return finished;
+    }
+
+    /// <summary>
+    /// Kurzer Vortest: nur die schwere Last nacheinander auf jedem Kernpaar. Es gelten dieselben Regeln wie im vollen Test
+    /// (Rechenfehler, WHEA, Sensoren, vollständiges Protokoll). Bestanden heisst nur: Der volle Test lohnt sich.
+    /// </summary>
+    private Observation RunPretest(TrialSpec trial)
+    {
+        var stages = LoadChangeProfile.PretestStages(coreCount, coresPerCcd);
+        var planned = LoadChangeProfile.NominalSeconds(stages);
+        output.WriteLine();
+        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; {stages.Count} mal schwere Last auf einem Kernpaar, je {LoadChangeProfile.MeasureSeconds} s, zusammen rund {planned} s");
+        output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
+        view.Safe(v => { v.TestStarted(trial, Describe(trial), planned); v.Part(PartChange); });
+        Mark(trial.Id, PartChange);
+        var finished = Tag(load.RunStages(trial.Id, stages).Observation, PartChange);
         view.Safe(v => v.TestFinished(trial, finished));
         return finished;
     }
@@ -354,6 +373,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         TrialKind.Isolation => $"Eingrenzung, Kerne {string.Join(", ", t.Subset)}",
         TrialKind.FinalValidation => "Endvalidierung",
         TrialKind.CounterTest => "Gegentest mit bestätigten Werten",
+        TrialKind.PreTest => $"Vortest, nur Kern {t.Core} auf {t.Candidate}",
         _ => t.Kind.ToString(),
     };
 }

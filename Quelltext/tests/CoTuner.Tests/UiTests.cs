@@ -29,10 +29,10 @@ public class UiTests
         FitsWindow(lines, Ui.Rows - 5); // Titel (2), Tastenzeile (2), Eingabe (1)
         var text = Text(lines);
         foreach (var expected in new[] { "CCD0  -18", "CCD1  -15", "Kernzuordnung", "Messstreuung", "Phase 1: CO", "Phase 2: Curve Shaper", "Phase 3: Taktgrenze", "Schlussprüfung",
-                     "rund 6,6 bis 12,0 h", "rund 49 min", "WAS GESCHRIEBEN WIRD", "Offene Arbeit vorher speichern.", "Menüpunkt 3", "Strg+C" })
+                     "rund 11,7 bis 17,1 h", "rund 49 min", "WAS GESCHRIEBEN WIRD", "Offene Arbeit vorher speichern.", "Menüpunkt 3", "Strg+C" })
             Assert.Contains(expected, text);
         // Dieselben Zeiten wie im ausführlichen Plantext.
-        Assert.Contains("insgesamt rund 6.6 bis 12.0 Stunden", Plan(true).Describe());
+        Assert.Contains("insgesamt rund 11.7 bis 17.1 Stunden", Plan(true).Describe());
         Assert.Contains("rund 49 Minuten", Plan(true).Describe()); // gemessen: rund 61 s je Schritt, 48 Schritte
         // Schreibende Abschnitte tragen die Bedeutung "schreibt", lesende "liest nur": fest vergeben, nicht aus dem Text erraten.
         Assert.Contains(lines, l => l.Any(s => s.Text.Contains("Vorprüfung")) && l.Any(s => s.Tone == Tone.ReadOnly) && !l.Any(s => s.Tone == Tone.Writes));

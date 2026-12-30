@@ -87,6 +87,18 @@ public sealed record TunerConfig
     public double MaxRuntimeHours { get; init; } = 400;
     public int MaxFailuresPerCore { get; init; } = 8;
     public int MaxSystemCrashes { get; init; } = 12;
+    /// <summary>
+    /// Die Zahl der Systemabstürze beendet den Lauf nicht. Bewusst nicht Teil der gespeicherten Konfiguration und ihres
+    /// Prüfwerts: Ein mit Absturzgrenze begonnener Lauf lässt sich so ohne Grenze fortsetzen.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NoCrashLimit { get; init; }
+    /// <summary>
+    /// Nur Abstieg: Vor dem Rundentest wird jeder abgesenkte Kern einzeln kurz vorgetestet (alle anderen auf dem bestätigten
+    /// Wert). Wie <see cref="NoCrashLimit"/> nicht Teil der gespeicherten Konfiguration, damit ältere Läufe fortsetzbar bleiben.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool SingleCorePretest { get; init; }
+    /// <summary>Geplante Dauer eines Vortests in Minuten (für Anzeige und Simulation).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public double PretestMinutes { get; init; } = 2;
     public int MaxToolErrorRetries { get; init; } = 2;
     public int MaxInconclusiveRetriesPerCore { get; init; } = 2;
 

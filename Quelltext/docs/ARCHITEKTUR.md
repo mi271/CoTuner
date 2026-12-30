@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.23.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.24.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -65,13 +65,28 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
    grösser als 30 MHz, wird das Kriterium "kein Gewinn mehr" abgeschaltet, statt etwas zu behaupten.
 4. Start mit dem vom Benutzer genannten Wert je CCD. Nach jeder bestandenen Runde sinken alle noch offenen Kerne
    um 2 Punkte (`--step`, 1 bis 5).
-5. Besteht eine Runde nicht, wird der Auslöser gesucht: Ist der Fehler einer Kerngruppe zuzuordnen, geht nur
+5. Vortest (`TrialKind.PreTest`): Bevor eine Runde mit mehr als einem abgesenkten Kern getestet wird, läuft
+   je abgesenktem Kern ein kurzer Test, in dem nur dieser Kern auf dem neuen Wert steht und alle anderen auf
+   dem bestätigten Stand. Last: die acht Stufen "schwere Last auf einem Kernpaar" mit ihren Übergängen
+   (`LoadChangeProfile.PretestStages`), ohne vorangehende Volllast. Ein Fehler im Vortest ist diesem Kern
+   zugeordnet (`AttributionBasis.SingleVariable`). Ein bestandener Vortest bestätigt nichts; er entscheidet
+   nur, ob der Kern in den Test der Runde mitgeht. Die Reihenfolge ist fest (Kernnummer) und hängt nicht von
+   früheren Fehlern ab.
+   Besteht eine Runde nicht, wird der Auslöser gesucht: Ist der Fehler einer Kerngruppe zuzuordnen, geht nur
    diese zurück; sonst wird die Gruppe halbiert. Der betroffene Kern fällt auf seinen letzten bestandenen Wert.
    Der Wert einen Punkt über dem Fehlerwert ist bei 2er-Schritten noch nie getestet; er wird in der nächsten
    Runde geprüft und gilt nur, wenn er selbst besteht. Danach ist der Kern gefunden, die anderen sinken weiter.
 6. Ein Kern gilt auch als gefunden, wenn sein Takt unter Last über zwei Runden (4 Punkte; bei 1er-Schritten
    drei Runden) nicht mehr messbar steigt.
-7. Eine feste Untergrenze gibt es nicht; die Schranke ist der Wertebereich des Curve Optimizer (bis -50).
+7. Die Zahl der Abstürze beendet weder Phase 1 noch die Phasen 2 und 3 (`NoCrashLimit`; der Schalter gehört
+   nicht zum Prüfwert der Konfiguration, damit ältere Läufe fortsetzbar bleiben). Angehalten wird weiterhin,
+   wenn ein bereits bestätigter Stand selbst scheitert. Unverändert begrenzt: 8 Fehler je Kern (der Kern
+   bleibt dann auf seinem besten Wert), 2000 Tests und 96 Stunden Testzeit (danach Endprüfung mit dem
+   bestätigten Stand), 5 Rücknahmen in der Endprüfung.
+8. Vorzeitig abschließen (`Optimizer.FinishEarly`, `tune --resume … --abschliessen ja`): Übernommen wird der
+   beste Stand, der als Ganzes einen Test bestanden hat. Mitten in einer Eingrenzung ist das deren
+   Ausgangsstand, sonst der bestätigte Stand. Angefangene Werte verfallen ungeprüft. Danach Endprüfung.
+9. Eine feste Untergrenze gibt es nicht; die Schranke ist der Wertebereich des Curve Optimizer (bis -50).
 
 ### Phase 2: Curve Shaper
 

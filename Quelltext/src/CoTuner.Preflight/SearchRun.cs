@@ -71,7 +71,7 @@ public sealed record SearchPlan
         StartCo = phaseOneResult, CoReference = 0, ShaperStep = Step >= 2 ? 2 : 1, ShaperFirstStep = 1, ShaperFirstRegion = Step >= 2 ? PlatformConfig.IdleRegions : 0,
         GainWindow = GainWindow, ShaperFloor = PlatformConfig.HardShaperFloor,
         BoostStepMHz = 25, MaxBoostRaiseMHz = PlatformConfig.HardMaxBoostRaiseMHz,
-        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20,
+        Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true,
         IdleMinutes = Math.Round(Minutes * 0.2, 2), FinalIdleMinutes = Math.Round(FinalMinutes * 0.25, 2),
     };
 
@@ -115,6 +115,9 @@ public sealed record SearchPlan
         return e;
     }
 
+    /// <summary>Geplante Dauer eines Vortests: schwere Last nacheinander auf jedem Kernpaar, je 12 s und 1 s Pause.</summary>
+    public static int PretestSeconds => LoadChangeProfile.NominalSeconds(LoadChangeProfile.PretestStages());
+
     public TunerConfig ToConfig() => Descent
         ? new()
         {
@@ -122,6 +125,10 @@ public sealed record SearchPlan
             StartOffsetPerCcd = StartPerCcd, SafetyMargin = 0, MinGainMHz = MinGainMHz, GainWindow = GainWindow, TunedCores = Cores.Length == 16 ? [] : Cores,
             BaselineMinutes = Minutes, PerCoreMinutes = Minutes, ComboMinutes = Minutes, FinalValidationMinutes = FinalMinutes,
             MaxTrials = 2000, MaxRuntimeHours = 96, MaxSystemCrashes = 20, MaxFailuresPerCore = 8,
+            // Keine Absturzgrenze. Der Wert darüber bleibt nur stehen, damit ältere Läufe fortsetzbar sind.
+            NoCrashLimit = true,
+            // Kerne einzeln kurz vortesten, damit ein Einfrieren sofort einem Kern zuzuordnen ist.
+            SingleCorePretest = true, PretestMinutes = PretestSeconds / 60.0,
         }
         : new()
         {
@@ -144,12 +151,15 @@ public sealed record SearchPlan
     /// Der Plan der Abstiegssuche als Übersicht: Abschnitte mit Dauer und ob sie auf die CPU schreiben. Die Zeiten sind
     /// dieselben Schätzungen wie im ausführlichen Text (10 Punkte in Phase 1, keine Fehlersuche, kein Einfrieren).
     /// </summary>
+    /// <summary>Vortests einer Runde, wenn noch alle Kerne offen sind (obere Schätzung).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public double PretestMinutesPerRound => Cores.Length * PretestSeconds / 60.0;
+
     public PlanOverview Overview()
     {
         var inv = CultureInfo.InvariantCulture;
         var mapping = Cores.Length * 3 * MappingStepSeconds / 60.0;
         var scatter = MeasureScatter ? ScatterRepeats * LoadChangeProfile.NominalSeconds(LoadChangeProfile.MeasurementStages()) / 60.0 : 0;
-        var phaseOne = ExampleRounds * Minutes + FinalMinutes;
+        var phaseOne = ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes;
         static string H(double hours) => hours.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
         var steps = new List<PlanStep>
         {
@@ -157,7 +167,7 @@ public sealed record SearchPlan
             new("Kernzuordnung", string.Create(inv, $"je Kern 3 Lasttests, einmal mit CO {MappingProbeOffset}"), string.Create(inv, $"rund {mapping:0} min"), true),
         };
         if (MeasureScatter) steps.Add(new("Messstreuung", string.Create(inv, $"{ScatterRepeats} gleiche Messungen bei CO 0"), string.Create(inv, $"rund {scatter:0} min"), false));
-        steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer{(Step > 1 ? ", bei Fehler 1 zurück" : ", offene Kerne")}"), $"rund {H(phaseOne / 60)} h", true));
+        steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer, Vortest je Kern"), $"rund {H(phaseOne / 60)} h", true));
         if (PlatformPhases)
         {
             steps.Add(new("Phase 2: Curve Shaper", Step >= 2 ? "Mittel, Hoch, Maximum, solange es nützt" : "je Taktbereich tiefer, solange es nützt", "mit Phase 3:", true));
@@ -226,8 +236,8 @@ public sealed record SearchPlan
 
             """);
         var prelude = Cores.Length * 3 * MappingStepSeconds / 60.0 + (MeasureScatter ? measureSeconds / 60.0 : 0);
-        var low = prelude + ExampleRounds * Minutes + FinalMinutes + (PlatformPhases ? PlatformTests.Min * Minutes + FinalMinutes : 0);
-        var typical = prelude + ExampleRounds * Minutes + FinalMinutes + (PlatformPhases ? PlatformTests.Example * Minutes + FinalMinutes : 0);
+        var low = prelude + ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes + (PlatformPhases ? PlatformTests.Min * Minutes + FinalMinutes : 0);
+        var typical = prelude + ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes + (PlatformPhases ? PlatformTests.Example * Minutes + FinalMinutes : 0);
         var total = string.Create(inv, $"Gesamter Lauf mit diesen Beispielannahmen (10 Punkte in Phase 1, keine Fehlersuche, kein Einfrieren): Vorlauf rund {prelude:0} min,\ninsgesamt rund {low / 60:F1}{(PlatformPhases ? $" bis {typical / 60:F1}" : "")} Stunden. Der Lauf ist nach einer Unterbrechung fortsetzbar.\n");
         return string.Create(inv, $"""
               1. Vorprüfung: alle 16 Kerne müssen auf CO 0 stehen, WHEA-Protokoll und Sensoren lesbar.
@@ -241,8 +251,15 @@ public sealed record SearchPlan
                  Je Runde ein Test über {Minutes:0.#} min: {load}.
                  Rechenfehler eines an Kerne gebundenen Lastprozesses: Nur diese Kerne kommen in Frage. Ist es genau einer,
                  geht er auf seinen letzten bestandenen Wert zurück; die anderen sinken weiter.{between}
-                 Fehler ohne Zuordnung (Einfrieren, Absturz, Hänger, Fehler unter Volllast): Der Auslöser wird durch
+                 Vortest: Vor dem Test der Runde wird jeder abgesenkte Kern einzeln geprüft, alle anderen stehen dabei auf
+                 ihrem bestätigten Wert. Der Vortest dauert rund {PretestSeconds / 60.0:0.#} min und fährt schwere Last nacheinander auf jedem Kernpaar
+                 mit den Übergängen dazwischen. Friert der Rechner dabei ein, steht der Auslöser fest: nur dieser Kern geht zurück.
+                 Ein bestandener Vortest bestätigt nichts; jeder Wert gilt erst, wenn er den Test der Runde bestanden hat.
+                 Fehler ohne Zuordnung im Test der Runde (Einfrieren, Absturz, Hänger, Fehler unter Volllast): Der Auslöser wird durch
                  Halbieren der in dieser Runde abgesenkten Kerne gesucht. Zwischen den Tests stehen nur bestätigte Werte.
+                 Die Zahl der Abstürze beendet den Lauf nicht. Er hält nur an, wenn ein bereits bestätigter Stand selbst scheitert.
+                 Über Menüpunkt 3 lässt sich die CO-Suche vorzeitig abschließen: Dann gilt der beste Stand, der als Ganzes
+                 einen Test bestanden hat, und es folgen Endprüfung und die weiteren Phasen.
                  Leistung: Je Runde wird je Kern der Takt unter schwerer Last in seiner Zweiergruppe gemessen (nur eingeschwungene
                  Messpunkte), dazu der Takt unter leichter Last und der mittlere Takt unter Volllast für den Bericht.
                  {gain}
@@ -250,9 +267,9 @@ public sealed record SearchPlan
               5. Endprüfung des Gesamtsystems über {FinalMinutes:0.#} min mit den gefundenen Werten. Besteht sie nicht, gehen die
                  betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt.
             {platform} Am Ende stehen alle Kerne wieder auf 0{(PlatformPhases ? ", Curve Shaper und Taktgrenze auf den beim Start gelesenen Werten" : "")}. Das Ergebnis steht im Bericht; ins UEFI überträgst du es selbst.
-            Zeitbedarf Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min, dazu die Endprüfung. Sinkt der
-            beste Kern zum Beispiel 10 Punkte unter den Startwert, sind das rund {(ExampleRounds * Minutes + FinalMinutes) / 60:F1} Stunden ohne Fehlersuche. Jeder Fehler
-            ohne Zuordnung kostet bis zu 4 weitere Tests, ein Einfrieren zusätzlich einen Neustart von Hand.
+            Zeitbedarf Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min und davor rund {PretestMinutesPerRound:0} min Vortests
+            (je offenem Kern einer), dazu die Endprüfung. Sinkt der beste Kern zum Beispiel 10 Punkte unter den Startwert, sind das rund
+            {(ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes) / 60:F1} Stunden ohne Fehlersuche. Ein Einfrieren kostet zusätzlich einen Neustart von Hand.
             Phase 1 enthält keine Leerlaufphase; der Leerlauf wird ab dem Eingangstest der Phase 2 geprüft.
             {platformTime}{total}
             """);
@@ -349,7 +366,16 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
     }
 
     /// <returns>true, wenn der Lauf regulär zu Ende ging (Phase Done) und alle Kerne nachweislich auf 0 stehen.</returns>
-    public bool Execute(SearchPlan? newPlan)
+    /// <summary>Der Stand, den ein vorzeitiger Abschluss übernähme, und der bestätigte Stand daneben; null ohne offene Suche. Liest nur.</summary>
+    public static (int[] Keep, int[] Validated, int[] Current, int Trials, int Crashes)? EarlyFinishPreview(string directory)
+    {
+        var path = Path.Combine(directory, "checkpoint.json");
+        if (!File.Exists(path) || new FileCheckpointStore(path).Load() is not { } state) return null;
+        if (state.Phase is not (Phase.Search or Phase.Isolation)) return null;
+        return (Optimizer.BestPassedVector(state), (int[])state.Validated.Clone(), [.. state.Cores.Select(c => c.Current)], state.TrialsRun, state.SystemCrashes);
+    }
+
+    public bool Execute(SearchPlan? newPlan, bool finishCoEarly = false)
     {
         var resume = newPlan is null;
         SearchRunFile file;
@@ -505,7 +531,8 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             var stress = new HardwareStressPort(loadFactory(), output, plan.LoadStyle, cfg.CoreCount, cfg.CoresPerCcd, Path.Combine(directory, "testteil.txt"), view);
             var clock = new WallClock(file.StartedUtc, _now);
             // Ist Phase 1 schon abgeschlossen, liefert der Runner nur ihren gespeicherten Stand zurück.
-            state = new TunerRunner(cfg, smu, stress, view is null ? new FileCheckpointStore(CheckpointPath) : new ViewingCheckpointStore(new FileCheckpointStore(CheckpointPath), view), log, clock, stress.InterruptedPart).Run(resume: File.Exists(CheckpointPath));
+            state = new TunerRunner(cfg, smu, stress, view is null ? new FileCheckpointStore(CheckpointPath) : new ViewingCheckpointStore(new FileCheckpointStore(CheckpointPath), view), log, clock, stress.InterruptedPart).Run(resume: File.Exists(CheckpointPath), finishEarly: finishCoEarly);
+            if (state.EarlyFinishNote is not null) output.WriteLine(state.EarlyFinishNote);
             if (plan.PlatformPhases && state.Phase == Phase.Done && state.FinalOffsets is { } phaseOne)
             {
                 output.WriteLine();

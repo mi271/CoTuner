@@ -32,6 +32,11 @@ public enum TrialKind
     FinalValidation,
     /// <summary>Gegentest nach zweimaligem Timeout: gleiches Lastprofil, aber nur bestätigte Werte.</summary>
     CounterTest,
+    /// <summary>
+    /// Kurzer Vortest: Genau ein Kern steht auf seinem neuen Wert, alle anderen auf dem bestätigten. Ein Fehler ist damit
+    /// sofort diesem Kern zuzuordnen. Ein bestandener Vortest bestätigt nichts; das tut erst der volle Rundentest.
+    /// </summary>
+    PreTest,
 }
 
 public enum OutcomeKind
@@ -198,6 +203,10 @@ public sealed class TunerState
     public string? HaltDetail { get; set; }
     /// <summary>Gesetzt, wenn der Lauf ohne Stabilitätsergebnis unterbrochen wurde (Temperaturgrenze, Abbruch durch den Benutzer). Der Lauf ist fortsetzbar.</summary>
     public string? PausedDetail { get; set; }
+    /// <summary>Gesetzt, wenn die Suche auf Wunsch vorzeitig abgeschlossen wurde: was dabei übernommen wurde.</summary>
+    public string? EarlyFinishNote { get; set; }
+    /// <summary>Kerne, deren neuer Wert in dieser Runde den Vortest bestanden hat (noch nicht bestätigt).</summary>
+    public List<int> PrePassed { get; set; } = [];
     public List<CoreState> Cores { get; set; } = [];
     /// <summary>Letzter Vektor, der einen Kombinationstest bestanden hat.</summary>
     public int[] Validated { get; set; } = [];

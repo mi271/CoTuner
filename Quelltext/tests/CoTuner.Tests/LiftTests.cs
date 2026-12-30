@@ -242,7 +242,7 @@ public class LiftTests
     }
 
     [Fact]
-    public void Gebremst_ist_nur_ein_Kern_dessen_naechsttieferer_Wert_an_einem_Einfrieren_gescheitert_ist()
+    public void Gebremst_ist_nur_ein_Kern_dessen_Wert_knapp_unter_dem_Ergebnis_an_einem_Einfrieren_gescheitert_ist()
     {
         var state = new TunerState();
         for (var c = 0; c < 4; c++) state.Cores.Add(new CoreState { Core = c });
@@ -255,10 +255,12 @@ public class LiftTests
         state.Failures.Add(new FailureRecord("Phase 1 (CO)", 9, "Rundentest", OutcomeKind.ComputeError, [], null, null, [2], null, "Kern 2: -26 gilt als nicht stabil"));
         state.Failures.Add(new FailureRecord("Phase 1 (CO)", 11, "Eingrenzung (Kern 3)", OutcomeKind.SystemCrash, [], null, null, null, null, "Kern 3: -27 gilt als nicht stabil"));
         var lift = PlatformLift.From(state, [-26, -25, -25, -25])!;
-        Assert.Equal(new[] { 1 }, lift.Cores);
-        Assert.Equal(new[] { -26, -26, -25, -25 }, lift.ProbeCo);
+        // Kern 3: Der Wert dazwischen (-26) ist ungeprüft, etwa nach einem vorzeitigen Abschluss; versucht wird der eingefrorene Wert.
+        Assert.Equal(new[] { 1, 3 }, lift.Cores);
+        Assert.Equal(new[] { -26, -26, -25, -27 }, lift.ProbeCo);
         Assert.Equal(3, lift.Points);
-        Assert.Null(PlatformLift.From(state, [-26, -24, -25, -25])); // Kern 1 wurde später weiter zurückgenommen: -25 ist nicht eingefroren
+        Assert.Empty(new PlatformConfig { StartCo = [-26, -25, -25, -25], Lift = lift }.Validate());
+        Assert.Null(PlatformLift.From(state, [-26, -23, -25, -24])); // mehr als 2 Punkte über dem eingefrorenen Wert: kein Versuch
         Assert.Null(PlatformLift.From(new TunerState(), [-26]));
     }
 }
