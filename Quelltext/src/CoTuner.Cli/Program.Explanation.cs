@@ -185,8 +185,9 @@ public static partial class Program
                      zurück. Jeden einzeln über 60 Minuten zu prüfen, würde den Lauf sehr verlängern. Das
                      wiederholt sich, bis die Prüfung besteht, notfalls bis CO 0.
 
-        Shaper:      Zuerst ein Eingangstest. Dann sinken Mittel, Hoch und Maximum nacheinander: erst 1
-                     Punkt, danach 2er-Schritte, bei einem Fehler wird der Wert dazwischen geprüft.
+        Shaper:      Zuerst ein Eingangstest, bei einem Fehler mit derselben Rücknahme. Dann sinken
+                     Mittel, Hoch und Maximum nacheinander: erst 1 Punkt, danach 2er-Schritte, bei einem
+                     Fehler wird der Wert dazwischen geprüft.
                      Minimum und Niedrig sinken nicht, weil dort kein Taktgewinn messbar wäre und das
                      Risiko im Leerlauf stiege.
 

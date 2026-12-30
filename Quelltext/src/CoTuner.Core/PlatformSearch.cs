@@ -104,8 +104,9 @@ public sealed record PlatformConfig
     [System.Text.Json.Serialization.JsonIgnore] public bool NoCrashLimit { get; init; }
     public int MaxFinalRelaxations { get; init; } = 5;
     /// <summary>
-    /// Die Zahl der Rücknahmen in der Schlussprüfung beendet den Lauf nicht. Nach Taktgrenze und Curve Shaper gehen dann auch
-    /// die CO-Werte schrittweise zurück; Schluss ist erst beim Rückfallwert. Nicht Teil des Prüfwerts.
+    /// Die Zahl der Rücknahmen in Eingangstest und Schlussprüfung beendet den Lauf nicht. Im Eingangstest gehen die CO-Werte
+    /// schrittweise zurück, in der Schlussprüfung nach Taktgrenze und Curve Shaper; Schluss ist erst beim Rückfallwert.
+    /// Nicht Teil des Prüfwerts.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool NoFinalRelaxationLimit { get; init; }
     /// <summary>Wie oft ein Test ohne Stabilitätsergebnis (Fehler des Testwerkzeugs) unverändert wiederholt wird.</summary>
@@ -514,7 +515,9 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         var changed = false;
         for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, s.Shaper.Length); r++)
         {
-            var value = Math.Min(Math.Max(s.ShaperStart[r], cfg.IdleCap), s.Shaper[r] + cfg.IdleShaperStep);
+            // Curve Shaper plus CO bleibt für jeden Kern höchstens 0, auch wenn CO inzwischen zurückgenommen wurde.
+            var cap = Math.Min(cfg.IdleCap, cfg.CoReference - s.Co.Max());
+            var value = Math.Min(Math.Max(s.ShaperStart[r], cap), s.Shaper[r] + cfg.IdleShaperStep);
             if (value <= s.Shaper[r]) continue;
             s.Shaper[r] = value;
             s.RegionResult[r] = $"nach Einfrieren im Leerlauf auf {value} angehoben";
@@ -533,15 +536,54 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
     private string? IdleCoRelief(PlatformState s)
     {
         if (s.IdleCoReliefs >= cfg.MaxIdleCoReliefs || s.Co.All(v => v >= cfg.CoReference)) return null;
-        s.Co = s.Co.Select(v => Math.Min(cfg.CoReference, v + 1)).ToArray();
+        RelaxAllCo(s);
         s.CoTrial = null;
         s.IdleCoReliefs++;
         log.Write("idle_co_relief", new { co = s.Co, count = s.IdleCoReliefs });
         return $"Einfrieren im Leerlauf, Curve Shaper ausgeschöpft: CO aller Kerne um einen Punkt zurückgenommen auf [{string.Join(" ", s.Co)}], gleicher Test wird wiederholt";
     }
 
+    /// <summary>Alle Kerne unter dem Rückfallwert gehen einen CO-Punkt zurück. Eine Anhebung des Curve Shapers weicht dafür so weit, dass Curve Shaper plus CO für jeden Kern höchstens 0 bleibt.</summary>
+    private void RelaxAllCo(PlatformState s)
+    {
+        s.Co = s.Co.Select(v => Math.Min(cfg.CoReference, v + 1)).ToArray();
+        MakeRoom(s);
+    }
+
+    private void MakeRoom(PlatformState s)
+    {
+        var room = cfg.CoReference - s.Co.Max();
+        for (var r = 0; r < s.Shaper.Length; r++)
+            if (s.Shaper[r] > room) s.Shaper[r] = Math.Max(s.ShaperStart[r], room);
+    }
+
+    /// <summary>
+    /// Eingangstest nicht bestanden, Regel wie bei der Endprüfung der CO-Suche: Ein eindeutiger Kern geht einen Punkt zurück,
+    /// sonst alle in Frage kommenden; danach läuft der Eingangstest erneut. Ein erster Hänger wird nur wiederholt.
+    /// </summary>
+    private string RelaxAfterBaseline(PlatformState s, Observation o)
+    {
+        if (o.Kind == OutcomeKind.Hang && !(s.History.LastOrDefault() is { Kind: PlatformTrialKind.Baseline, Outcome: OutcomeKind.Hang } h && h.Co.SequenceEqual(s.Co) && h.Shaper.SequenceEqual(s.Shaper)))
+            return "Eingangstest: Lastprogramm reagierte nicht mehr, Test wird einmal wiederholt";
+        var lowered = Enumerable.Range(0, s.Co.Length).Where(c => s.Co[c] < cfg.CoReference).ToArray();
+        if (lowered.Length == 0)
+        {
+            Halt(s, "Eingangstest auch mit CO auf dem Rückfallwert nicht bestanden; Ursache liegt nicht in den gesuchten Werten.");
+            return "Eingangstest nicht bestanden, Lauf angehalten";
+        }
+        var relaxed = o.Kind == OutcomeKind.ComputeError && o.SuspectCores is { Length: > 0 } group ? lowered.Where(group.Contains).ToArray() : lowered;
+        if (relaxed.Length == 0) relaxed = lowered;
+        s.Co = s.Co.Select((v, c) => relaxed.Contains(c) ? v + 1 : v).ToArray();
+        MakeRoom(s);
+        log.Write("baseline_relaxed", new { cores = relaxed, co = s.Co, reason = o.Kind });
+        return relaxed.Length == 1
+            ? $"Eingangstest nicht bestanden: Kern {relaxed[0]} geht auf {s.Co[relaxed[0]]} zurück, Test wird wiederholt"
+            : $"Eingangstest nicht bestanden: {(relaxed.Length == lowered.Length ? "alle abgesenkten Kerne" : "Kern " + string.Join(", ", relaxed))} einen Punkt zurück, Test wird wiederholt";
+    }
+
     private string ApplyBaseline(PlatformState s, Observation o, double? light)
     {
+        if (!o.IsPass && cfg.NoFinalRelaxationLimit) return RelaxAfterBaseline(s, o);
         if (!o.IsPass && o.Part == "Leerlauf")
         {
             Halt(s, $"Einfrieren im Leerlauf, das sich weder mit dem Curve Shaper im zulässigen Rahmen (höchstens {cfg.IdleCap:+0;-0;0} in den unteren Taktbereichen) noch mit {cfg.MaxIdleCoReliefs} CO-Punkten Rücknahme auffangen liess. Suche mit höheren (weniger negativen) CO-Startwerten wiederholen.");
@@ -554,6 +596,13 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         }
         Remember(s, o, light);
         s.Phase = cfg.Lift is not null ? PlatformPhase.Lift : PlatformPhase.Shaper;
+        if (cfg.Lift is not null && !s.Co.SequenceEqual(cfg.StartCo))
+        {
+            // Der Versuch ginge vom Ergebnis der Phase 1 aus. Hat schon dieses nicht bestanden, wäre ein noch tieferer Wert sinnlos.
+            s.LiftNotes.Add("Anhebungsversuch entfällt: Die CO-Werte wurden im Eingangstest zurückgenommen.");
+            s.LiftStage = 2;
+            s.Phase = PlatformPhase.Shaper;
+        }
         return "Ausgangspunkt bestätigt";
     }
 
@@ -748,11 +797,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
                 Halt(s, "Schlussprüfung auch mit CO auf dem Rückfallwert nicht bestanden; Ursache liegt nicht in den gesuchten Werten.");
                 return "Schlussprüfung nicht bestanden, Lauf angehalten";
             }
-            s.Co = s.Co.Select(v => Math.Min(cfg.CoReference, v + 1)).ToArray();
-            // Curve Shaper plus CO bleibt für jeden Kern höchstens 0: Eine Anhebung der unteren Taktbereiche weicht dafür zurück.
-            var room = cfg.CoReference - s.Co.Max();
-            for (var r = 0; r < s.Shaper.Length; r++)
-                if (s.Shaper[r] > room) s.Shaper[r] = Math.Max(s.ShaperStart[r], room);
+            RelaxAllCo(s);
             return $"Schlussprüfung nicht bestanden: CO aller abgesenkten Kerne um einen Punkt zurück auf [{string.Join(" ", s.Co)}]";
         }
         Halt(s, "Das Ergebnis der Phase 1 besteht die Schlussprüfung nicht. Phase 1 wiederholen.");

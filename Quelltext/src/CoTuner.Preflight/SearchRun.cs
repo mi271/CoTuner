@@ -225,7 +225,9 @@ public sealed record SearchPlan
                  15 s wird ein Kern kurz geweckt. Friert der Rechner in dieser Phase ein, werden nach dem Fortsetzen zuerst die
                  Taktbereiche Minimum und Niedrig um 3 Punkte angehoben (mehr Spannung bei niedrigem Takt) und derselbe Test läuft
                  erneut. Obergrenze: +15, und nie höher, als dass Curve Shaper plus CO bei jedem Kern höchstens 0 ergibt. Ist das
-                 ausgeschöpft, gehen alle CO-Werte einen Punkt zurück (höchstens 3 mal); danach hält der Lauf an.
+                 ausgeschöpft, gehen alle CO-Werte einen Punkt zurück (höchstens 3 mal); danach gilt die Regel des jeweiligen Tests.
+                 Besteht der Eingangstest nicht, geht der betroffene Kern einen CO-Punkt zurück, ohne eindeutigen Kern alle
+                 abgesenkten; dann läuft er erneut, notfalls bis CO 0. Der Anhebungsversuch entfällt in diesem Fall.
               7. Phase 3, Taktgrenze: in Schritten von 25 MHz über den gelesenen Wert, höchstens +200 MHz. Ein Schritt wird nur
                  übernommen, wenn der Test besteht UND der Takt unter leichter Last in mindestens einem CCD im Mittel um
                  mindestens {threshold} steigt. Rechenfehler an genau einem Kern: dessen CO einen Punkt zurück (höchstens 2 je Schritt),

@@ -9,7 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
     <Deterministic>true</Deterministic>
-    <Version>0.29.0</Version>
+    <Version>0.29.1</Version>
     <Authors>mi271</Authors>
     <Company>mi271</Company>
     <Product>CoTuner</Product>

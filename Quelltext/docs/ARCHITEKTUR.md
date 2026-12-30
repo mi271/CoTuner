@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.29.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.29.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -136,6 +136,10 @@ nicht messbar, jeder Schritt würde wieder zurückgenommen, und weniger Spannung
 Risiko im Leerlauf. AMD nennt keine Grenzen der Bereiche; die Annahme stützt sich auf eine veröffentlichte
 Messung an einem Ryzen 9 9950X (siehe Quellen), nach der der Bereich Niedrig oberhalb von rund 4700 MHz nicht
 mehr wirkt. Auf anderer Hardware ist das nicht nachgemessen.
+
+**Eingangstest nicht bestanden** (`RelaxAfterBaseline`): Regel wie bei der Endprüfung der CO-Suche. Ein eindeutiger
+Kern geht einen CO-Punkt zurück, sonst alle abgesenkten; dann läuft der Eingangstest erneut. Schluss ist erst bei CO 0.
+Ein erster Hänger wird nur wiederholt. Wurden Werte zurückgenommen, entfällt der Anhebungsversuch.
 
 **Anhebungsversuch** (`PlatformLift`, Phase `Lift` zwischen Eingangstest und Absenken). Er findet nur statt,
 wenn in Phase 1 bei mindestens einem Kern der Wert direkt unter seinem Ergebnis geprüft wurde und laut

@@ -228,4 +228,71 @@ public class UnconfirmedStartTests
         Assert.All(s.Co, v => Assert.Equal(0, v));
         Assert.Equal(2 + 2 + 20 + 1, steps); // Taktgrenze, Curve Shaper, CO, dann die Prüfung mit CO 0
     }
+
+    [Theory]
+    [InlineData(-9)]
+    [InlineData(-2)]
+    public void Eingangstest_nimmt_CO_zurueck_statt_anzuhalten_und_haelt_erst_beim_Rueckfallwert(int weakest)
+    {
+        var cfg = new PlatformConfig { StartCo = [-20, weakest, -15, -12], NoCrashLimit = true, NoFinalRelaxationLimit = true, Lift = new PlatformLift([0], [-21, weakest, -15, -12]) };
+        Assert.Empty(cfg.Validate());
+        (PlatformOptimizer, PlatformState) New() => (new PlatformOptimizer(cfg, new JsonlEventLog(new Harness(1))), new PlatformState
+        {
+            Co = (int[])cfg.StartCo.Clone(), ShaperStart = new int[5], Shaper = new int[5], BoostStartMHz = 5750, BoostLimitMHz = 5750, RegionResult = new string?[5], RelaxUsed = new int[4], NextTrialId = 1,
+        });
+        PlatformTrial Step(PlatformOptimizer opt, PlatformState s, Observation o)
+        {
+            var t = opt.Next(s)!;
+            PlatformGuard.Check(t.Co, t.Settings, s, cfg);
+            Assert.True(t.Co.Max() + t.Shaper.Max() <= 0); // nie mehr Spannung als ab Werk
+            opt.Apply(s, t, o);
+            return t;
+        }
+
+        var (opt, s) = New();
+        // Eindeutiger Kern: nur dieser. Gruppe: nur sie. Einfrieren oder Volllast: alle. Hänger: erst beim zweiten Mal.
+        Step(opt, s, new Observation(OutcomeKind.ComputeError, 5) { SuspectCores = [2] });
+        Assert.Equal([-20, weakest, -14, -12], s.Co);
+        Step(opt, s, new Observation(OutcomeKind.ComputeError, 5) { SuspectCores = [0, 3] });
+        Assert.Equal([-19, weakest, -14, -11], s.Co);
+        Step(opt, s, new Observation(OutcomeKind.SystemCrash, 5) { Part = "Lastwechsel" });
+        Assert.Equal([-18, weakest + 1, -13, -10], s.Co);
+        Step(opt, s, new Observation(OutcomeKind.Hang, 5));
+        Assert.Equal([-18, weakest + 1, -13, -10], s.Co);
+        Step(opt, s, new Observation(OutcomeKind.Hang, 5));
+        Assert.Equal([-17, weakest + 2, -12, -9], s.Co);
+        Assert.Contains("wiederholt", s.History[^1].Decision);
+        Step(opt, s, new Observation(OutcomeKind.Pass, 12));
+        // Kein tieferer Versuch mit Werten, die schon ohne ihn nicht bestanden haben.
+        Assert.Equal(PlatformTrialKind.Shaper, Step(opt, s, new Observation(OutcomeKind.Pass, 12)).Kind);
+        Assert.Contains(s.LiftNotes, n => n.Contains("entfällt"));
+
+        // Unverändert bestanden: Der Anhebungsversuch findet statt wie bisher.
+        (opt, s) = New();
+        Step(opt, s, new Observation(OutcomeKind.Pass, 12));
+        Assert.Equal(PlatformPhase.Lift, s.Phase);
+
+        // Nie bestanden, auch im Leerlauf: Schluss erst bei CO 0.
+        foreach (var part in new[] { "Lastwechsel", "Leerlauf" })
+        {
+            (opt, s) = New();
+            var last = new PlatformTrial();
+            for (var n = 0; s.Phase == PlatformPhase.Baseline; n++) { Assert.True(n < 100); last = Step(opt, s, new Observation(OutcomeKind.SystemCrash, 5) { Part = part }); }
+            Assert.Equal(PlatformPhase.Halted, s.Phase);
+            Assert.Contains("Rückfallwert", s.HaltDetail);
+            Assert.All(last.Co, v => Assert.Equal(0, v));
+            Assert.All(s.Shaper, v => Assert.Equal(0, v));
+        }
+    }
+
+    [Fact]
+    public void Lauf_kommt_nach_nicht_bestandenem_Eingangstest_von_selbst_zum_Ende()
+    {
+        var sc = Platform();
+        var cfg = PlatformCfg(sc) with { StartCo = [.. sc.SingleThreshold.Select(v => v - 2)] };
+        var r = PlatformDryRun.Execute(cfg, sc, 1);
+        Assert.Equal(PlatformPhase.Done, r.State.Phase);
+        Assert.Contains(r.State.History, h => h.Kind == PlatformTrialKind.Baseline && h.Outcome != OutcomeKind.Pass);
+        Assert.All(Enumerable.Range(0, cfg.StartCo.Length), c => Assert.True(r.State.Co[c] > cfg.StartCo[c]));
+    }
 }
