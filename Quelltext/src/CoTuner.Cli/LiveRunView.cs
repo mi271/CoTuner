@@ -16,6 +16,8 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
     /// <summary>Zeichen des Lebenszeichens; reine ASCII-Zeichen, damit jede Konsolenschrift sie darstellt.</summary>
     public const string Alive = "|/-\\";
+    /// <summary>So viele Einträge zeigt "Letzte Ereignisse" höchstens; ältere stehen nur noch im Protokoll.</summary>
+    public const int MaxEvents = 5;
     private readonly object _sync = new();
     private Timer? _ticker;
     private bool _closed;
@@ -108,6 +110,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             {
                 foreach (var c in _tested) _results[c] = (trial.Vector[c], true);
                 _last = (string.Create(inv, $"{subject} bestanden{(o.PerformanceMHz is { } mhz ? $", Volllast-Takt {mhz:F0} MHz" : "")}"), Tone.Good);
+                Add($"{subject} bestanden", Tone.Good);
             }
             else if (o.IsInfrastructure)
             {
@@ -150,7 +153,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     private void Add(string text, Tone tone)
     {
         _messages.Add((_now(), ViewingEventLog.SingleLine(text), tone));
-        if (_messages.Count > 4) _messages.RemoveAt(0);
+        if (_messages.Count > MaxEvents) _messages.RemoveAt(0);
     }
 
     public static string Kind(OutcomeKind kind) => kind switch

@@ -5,6 +5,7 @@ using CoTuner.Preflight;
 namespace CoTuner.Tests;
 
 /// <summary>Schreibtest an einem Kern (0 -> -1 -> 0, ein Kern, ohne Last) gegen eine nachgebildete SMU.</summary>
+[Collection("Konsolenausgabe")] // leitet Console.Out um; gilt für den ganzen Prozess, daher nie gleichzeitig
 public class WriteTestTests
 {
     /// <summary>Nachgebildete CPU mit einstellbarem Fehlverhalten.</summary>

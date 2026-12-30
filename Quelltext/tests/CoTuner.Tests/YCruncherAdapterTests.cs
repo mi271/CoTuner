@@ -9,6 +9,7 @@ namespace CoTuner.Tests;
 /// Der y-cruncher-Adapter gegen einen nachgebildeten y-cruncher. Die Protokolltexte folgen dem Aufbau der
 /// nachgebildeten Protokolle unter fixtures; Fehlerbilder sind nachgebildet, nicht gemessen.
 /// </summary>
+[Collection("Konsolenausgabe")] // leitet Console.Out um; gilt für den ganzen Prozess, daher nie gleichzeitig
 public sealed class YCruncherAdapterTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("cotuner-yc-").FullName;

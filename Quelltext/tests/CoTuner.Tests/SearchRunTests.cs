@@ -9,6 +9,7 @@ namespace CoTuner.Tests;
 /// Kurzer Suchlauf gegen eine vollständig nachgebildete Umgebung: CPU mit CO-Registern, Lasttest, Sensoren
 /// (VID hängt vom CO-Wert des tatsächlich belasteten Kerns ab) und Ereignisprotokoll.
 /// </summary>
+[Collection("Konsolenausgabe")] // leitet Console.Out um; gilt für den ganzen Prozess, daher nie gleichzeitig
 public sealed class SearchRunTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("cotuner-tune-").FullName;

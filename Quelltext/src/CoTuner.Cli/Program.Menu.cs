@@ -506,6 +506,7 @@ public static partial class Program
                 {
                     clock = now.AddMinutes(42 + 12 * n);
                     var done = new TrialSpec { Id = n, Kind = TrialKind.Combo, Vector = confirmed, Minutes = 12 };
+                    view.TestStarted(done, "Rundentest aller Kerne mit den neuen Werten", 720);
                     if (n == 38)
                     {
                         view.TestFinished(done, new Observation(OutcomeKind.ComputeError, 9.1) { Part = "Lastwechsel", SuspectCores = [5], LoadKind = "schwere Last" });
@@ -561,7 +562,9 @@ public static partial class Program
                 for (var n = 1; n <= 4; n++)
                 {
                     clock = now.AddSeconds(n * 400);
-                    view.TestFinished(new TrialSpec { Id = n, Vector = active }, new Observation(OutcomeKind.Pass, 6.7));
+                    var done = new TrialSpec { Id = n, Vector = active };
+                    view.TestStarted(done, n % 2 == 1 ? "Testteil Volllast" : "Testteil Lastwechsel", 400);
+                    view.TestFinished(done, new Observation(OutcomeKind.Pass, 6.7));
                 }
                 view.Stage("Stabilitätstest, Zyklus 2 von 6");
                 view.TestStarted(new TrialSpec { Id = 5, Vector = active }, "Testteil Lastwechsel", 480);

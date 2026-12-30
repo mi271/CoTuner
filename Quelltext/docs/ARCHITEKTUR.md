@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.28.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.28.2. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -66,6 +66,9 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
   ergeben nichts.
 - Die Laufanzeige nennt keine Testnummern und keine Zähler; "Letztes Ergebnis" nennt Kern und Wert. Die Nummern
   stehen weiter im Protokoll und in den Dateinamen.
+- "Letzte Ereignisse" zeigt die letzten fünf Einträge (`LiveRunView.MaxEvents`): bestandene Tests (grün, mit Kern
+  und, falls bei allen geprüften Kernen gleich, dem Wert), Fehler, Tests ohne Stabilitätsergebnis und Entscheidungen
+  des Suchverfahrens. Ältere Einträge stehen nur im Protokoll.
 
 ### Phase 1: Curve Optimizer (Abstiegssuche)
 

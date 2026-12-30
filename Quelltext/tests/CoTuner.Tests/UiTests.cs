@@ -120,14 +120,14 @@ public class UiTests
         var labels = view.Render().Where(l => l.Length > 1 && new[] { "Abschnitt", "Test", "Fortschritt", "Temperatur", "Letztes Ergebnis", "Aktuell" }.Contains(l[0].Text.Trim())).ToList();
         Assert.True(labels.Count >= 5);
         Assert.All(labels, l => { Assert.Equal(LiveRunView.LabelWidth, l[0].Text.Length); Assert.EndsWith(" ", l[0].Text); Assert.False(l[1].Text.StartsWith(' ')); });
-        // Auch voll belegt (Phasen 2 und 3, vier Meldungen) bleibt die Anzeige unter der Fensterhöhe; ältere Meldungen stehen im Protokoll.
+        // Auch voll belegt (Phasen 2 und 3, fünf Meldungen) bleibt die Anzeige unter der Fensterhöhe; ältere Meldungen stehen im Protokoll.
         for (var n = 0; n < 9; n++) view.Message("Meldung " + n, Tone.None);
-        // Die Liste zeigt Fehler und Entscheidungen; ihre Überschrift nennt beides neutral.
+        // Die Liste zeigt bestandene Tests, Fehler und Entscheidungen; ihre Überschrift ist neutral.
         Assert.Contains(view.Render(), l => l.Length > 0 && l[0].Text == " LETZTE EREIGNISSE");
         Assert.DoesNotContain("ENTSCHEIDUNGEN UND FEHLER", Text(view.Render()));
         FitsWindow(view.Render(), Ui.Rows - 3);
-        Assert.DoesNotContain("Meldung 4", Text(view.Render()));
-        Assert.Contains("Meldung 8", Text(view.Render()));
+        Assert.DoesNotContain("Meldung 3", Text(view.Render()));
+        for (var n = 4; n < 9; n++) Assert.Contains("Meldung " + n, Text(view.Render()));
         // Die laufende Anzeige nennt keine Dauer laut Plan: die Angabe galt dem ganzen Lauf und war neben dem Abschnitt missverständlich.
         Assert.DoesNotContain("laut Plan", Text(view.Render()));
         // Fehler aus 0.22.0: Bei langem Abschnittstext wurde die Dauer rechts abgeschnitten. Lange Texte werden jetzt selbst
@@ -323,6 +323,38 @@ public class UiTests
         view = resumed;
         Assert.Equal("Fehler", Stand(9));
         Assert.All(view.Render(), l => Assert.True(l.Sum(s => s.Text.Length) <= Ui.Width - 1));
+    }
+
+    [Fact]
+    public void Letzte_Ereignisse_fuehren_bestandene_Tests_gruen_auf()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => clock, _ => { });
+        int[] confirmed = [.. Enumerable.Repeat(-32, 16)];
+        var state = new TunerState { Validated = confirmed };
+        for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Status = CoreStatus.Active });
+        view.CoState(state);
+        TrialSpec Pre(int core) => new() { Id = core + 1, Kind = TrialKind.PreTest, Core = core, Candidate = -33, Minutes = 2, Vector = [.. confirmed.Select((v, c) => c == core ? -33 : v)] };
+        // Nur die Zeilen der Liste: Uhrzeit, gegebenenfalls Fehlerbalken, Text.
+        List<Span> Events() => [.. view.Render().SkipWhile(l => l.Length == 0 || l[0].Text != " LETZTE EREIGNISSE").Skip(1).TakeWhile(l => l.Length == 3).Select(l => l[2])];
+        void Run(TrialSpec trial, Observation o) { view.TestStarted(trial, "Vortest", 104); view.TestFinished(trial, o); }
+
+        Run(Pre(5), new Observation(OutcomeKind.Pass, 2));
+        Assert.Equal([new Span("Kern 5: Vortest mit -33 bestanden", Tone.Good)], Events());
+        // Fehler, Entscheidung und Test ohne Stabilitätsergebnis stehen weiter in der Liste, und keiner davon als bestanden.
+        Run(Pre(6), new Observation(OutcomeKind.ComputeError, 1));
+        view.Message("Kern 6: -33 nicht bestanden, zurück auf -32", Tone.Warn);
+        Run(Pre(7), new Observation(OutcomeKind.ThermalAbort, 1, Detail: "95 °C erreicht"));
+        Assert.Equal([Tone.Good, Tone.Bad, Tone.Warn, Tone.Warn], Events().Select(e => e.Tone));
+        Assert.Single(Events(), e => e.Text.EndsWith(" bestanden", StringComparison.Ordinal));
+        // Voller Test aller Kerne; danach ist die Liste voll und der älteste Eintrag fällt heraus.
+        Run(new TrialSpec { Id = 20, Kind = TrialKind.Combo, Minutes = 12, Vector = [.. Enumerable.Repeat(-33, 16)] }, new Observation(OutcomeKind.Pass, 12) { PerformanceMHz = 4700 });
+        Assert.Equal(5, Events().Count);
+        Assert.Equal(new Span("Kern 0 bis 15: voller Test mit -33 bestanden", Tone.Good), Events()[^1]);
+        Run(Pre(8), new Observation(OutcomeKind.Pass, 2));
+        Assert.Equal(LiveRunView.MaxEvents, Events().Count);
+        Assert.DoesNotContain(Events(), e => e.Text.StartsWith("Kern 5:", StringComparison.Ordinal));
+        FitsWindow(view.Render(), Ui.Rows - 3);
     }
 
     private sealed class NullLog : IEventLog { public void Write(string type, object data) { } }
