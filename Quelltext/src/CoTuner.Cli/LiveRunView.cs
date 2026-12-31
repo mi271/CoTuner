@@ -36,7 +36,8 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
     private int[] _tested = [];
     /// <summary>Letztes Ergebnis je geprüftem Kern; bleibt stehen, bis derselbe Kern mit einem anderen Wert geprüft wird.</summary>
     private readonly Dictionary<int, (int Value, bool Passed)> _results = [];
-    private int[]? _confirmed, _platformCo, _shaper;
+    private int[]? _confirmed, _platformCo, _shaper, _shaperTest, _coTest;
+    private int? _boostTest;
     private CoreStatus[]? _status;
     private HashSet<int> _loaded = [];
     private int? _boost;
@@ -145,9 +146,37 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         }
     }
 
+    /// <summary>
+    /// Zusatz zum Testnamen in Endprüfung und Folgeschritten: was dieser Test gegenüber dem bestätigten Stand anders setzt,
+    /// etwa " mit Maximum +1". Leer, wenn der Test die bestätigten Werte prüft.
+    /// </summary>
+    private string TestedChange()
+    {
+        var inv = CultureInfo.InvariantCulture;
+        if (_shaper is not { } sh || _shaperTest is not { } test || test.Length != sh.Length) return "";
+        var parts = new List<string>();
+        for (var i = 0; i < sh.Length; i++)
+            if (test[i] != sh[i]) parts.Add((i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "B" + i) + " " + test[i].ToString("+0;-0;0", inv));
+        if (_boostTest is { } b && _boost is { } confirmed && b != confirmed) parts.Add("Taktgrenze " + b.ToString(inv) + " MHz");
+        if (_coTest is { } co && _platformCo is { } now && co.Length == now.Length)
+        {
+            var deltas = Enumerable.Range(0, co.Length).Select(i => co[i] - now[i]).Where(d => d != 0).Distinct().ToList();
+            if (deltas.Count == 1) parts.Add($"CO {Math.Abs(deltas[0]).ToString(inv)} {(deltas[0] < 0 ? "tiefer" : "höher")}");
+            else if (deltas.Count > 1) parts.Add("geänderten CO-Werten");
+        }
+        return parts.Count == 0 ? "" : " mit " + string.Join(", ", parts);
+    }
+
     public void PlatformState(PlatformState state)
     {
-        lock (_sync) { _platformCo = [.. state.Co]; _shaper = [.. state.Shaper]; _boost = state.BoostLimitMHz; }
+        lock (_sync)
+        {
+            _platformCo = [.. state.Co]; _shaper = [.. state.Shaper]; _boost = state.BoostLimitMHz;
+            // Der laufende Test kann andere Werte prüfen als die bestätigten: Beides wird getrennt gezeigt.
+            _shaperTest = state.InFlight is { } t ? [.. t.Shaper] : null;
+            _boostTest = state.InFlight?.BoostLimitMHz;
+            _coTest = state.InFlight is { } u ? [.. u.Co] : null;
+        }
     }
 
     private void Add(string text, Tone tone)
@@ -188,7 +217,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
             if (_trial is { } t)
             {
                 var elapsed = Math.Min((now - _trialStart).TotalSeconds, _totalSeconds);
-                lines.Add(Fit([Label("Test"), new(_description, Tone.Strong), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 1));
+                lines.Add(Fit([Label("Test"), new(_description + TestedChange(), Tone.Strong), new(_part.Length > 0 ? "   Teil: " : "", Tone.Dim), new(_part, Tone.Strong)], 1));
                 lines.Add([Label("Fortschritt"), new(Ui.Bar(elapsed / Math.Max(1, _totalSeconds), 28), Tone.Heading),
                     new(string.Create(inv, $"  {Ui.Clock(elapsed)} von {Ui.Clock(_totalSeconds)}")), new("   Rest rund " + Ui.Clock(_totalSeconds - elapsed), Tone.Dim)]);
             }
@@ -244,8 +273,26 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                 }
                 lines.AddRange(Ui.CoreTable(count, coresPerCcd, [.. rows]));
                 if (_shaper is { } sh)
-                    lines.Add([new(" Curve Shaper", Tone.Heading), new("  ", Tone.Dim), new(string.Join("  ", sh.Select((x, i) => (i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "B" + i) + " " + x.ToString(inv))), Tone.Strong),
-                        new("    Taktgrenze ", Tone.Dim), new(_boost is { } b ? b.ToString(inv) + " MHz" : "-", Tone.Strong)]);
+                {
+                    // Wie beim CO: bestätigter Stand und Werte des laufenden Tests untereinander; im Test abweichende Werte hervorgehoben.
+                    var testing = _trial is not null && _shaperTest is { } st2 && st2.Length == sh.Length ? st2 : null;
+                    Span[] Row(string label, int[] values, int? boost, int[]? reference, int? referenceBoost)
+                    {
+                        var row = new List<Span> { new(" Curve Shaper", Tone.Heading), new(" " + label.PadRight(10), Tone.Dim) };
+                        for (var i = 0; i < values.Length; i++)
+                        {
+                            row.Add(new((i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "B" + i) + " ", Tone.Dim));
+                            row.Add(new(values[i].ToString("+0;-0;0", inv) + "  ", reference is not null && reference[i] != values[i] ? Tone.Writes : Tone.Strong));
+                        }
+                        row.Add(new(" Taktgrenze ", Tone.Dim));
+                        row.Add(new(boost is { } b ? b.ToString(inv) + " MHz" : "-", referenceBoost is not null && referenceBoost != boost ? Tone.Writes : Tone.Strong));
+                        return [.. row];
+                    }
+                    lines.Add(Row("bestätigt", sh, _boost, null, null));
+                    lines.Add(testing is null
+                        ? [new(" Curve Shaper", Tone.Heading), new(" im Test   ", Tone.Dim), new("gerade kein Test", Tone.Dim)]
+                        : Row("im Test", testing, _boostTest ?? _boost, sh, _boost));
+                }
                 lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
             }
             lines.Add([new(" LETZTE EREIGNISSE", Tone.Heading), new("   (neueste unten; alles Weitere im Protokoll)", Tone.Dim)]);

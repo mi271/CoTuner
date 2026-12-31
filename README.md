@@ -1,4 +1,4 @@
-# CoTuner 0.31.0
+# CoTuner 0.31.1
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, prüft das Ergebnis 60 Minuten und stabilisiert es bei Bedarf über den Curve Shaper. Ziel: mehr Leistung bei stabilem

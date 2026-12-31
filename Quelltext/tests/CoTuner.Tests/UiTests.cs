@@ -53,7 +53,7 @@ public class UiTests
             "Maximum +2: Die Endprüfung der CO-Suche ist dort 4 mal abgestürzt (Test 78, 79, 80 und 81), ohne Anhebung.",
             "Kern 11: in Test 88 und 103 im Leerlauf eingefroren, als nur er geweckt war (CO -33). Startwert deshalb -32 statt -38.",
         ]);
-        var lines = Ui.TakeoverLines(plan, @"C:\Tools\CoTuner-0.31.0\runs\tune-20000109-200000", 8).ToList();
+        var lines = Ui.TakeoverLines(plan, @"C:\Tools\CoTuner-0.31.1\runs\tune-20000109-200000", 8).ToList();
         FitsWindow(lines, Ui.Rows - 7); // Titel (2), Einleitung und Leerzeile (2), Tastenzeile (2), Eingabe (1)
         // Je CCD ein Kopf mit acht Kernnummern und darunter genau zwei Wertezeilen; nie 16 Werte in einer Zeile.
         var heads = lines.Where(l => l.Length > 0 && l[0].Text.StartsWith(" CCD", StringComparison.Ordinal)).ToList();
@@ -459,6 +459,47 @@ public class UiTests
         view.Loaded([3, 11]);
         Assert.Equal(new[] { "idle", "idle", "idle", "testet", "idle", "idle", "idle", "idle" }, Words(0));
         Assert.DoesNotContain("sucht", string.Concat(view.Render().SelectMany(l => l.Select(x => x.Text))));
+    }
+
+    [Fact]
+    public void Laufanzeige_zeigt_Curve_Shaper_und_Taktgrenze_bestaetigt_und_im_Test_und_nennt_im_Testnamen_was_geprueft_wird()
+    {
+        var clock = new DateTime(2000, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var view = new LiveRunView("Suchlauf", 8, 95, "x.txt", () => "", () => clock, _ => { });
+        int[] co = [-31, -31, -31, -30, -32, -32, -32, -28, -31, -27, -30, -32, -25, -27, -25, -32];
+        var spec = new TrialSpec { Id = 5, Kind = TrialKind.FinalValidation, Vector = co, Minutes = 60 };
+        string Line(string start) => Text(view.Render().Where(l => string.Concat(l.Select(x => x.Text)).TrimStart().StartsWith(start.TrimStart(), StringComparison.Ordinal)));
+        // Bestätigt ist Maximum +2; der laufende Test prüft Maximum +1.
+        view.PlatformState(new PlatformState { Co = co, Shaper = [0, 0, 0, 0, 2], BoostLimitMHz = 5750,
+            InFlight = new PlatformTrial { Id = 5, Kind = PlatformTrialKind.Trim, Co = co, Shaper = [0, 0, 0, 0, 1], BoostLimitMHz = 5750 } });
+        view.TestStarted(spec, "Endprüfung", 3600);
+        Assert.Contains("Endprüfung mit Maximum +1", Line(" Test "));
+        Assert.Contains("Maximum +2", Line(" Curve Shaper bestätigt"));
+        Assert.Contains("Maximum +1", Line(" Curve Shaper im Test"));
+        Assert.DoesNotContain("+2", Line(" Curve Shaper im Test"));
+        // Nur der abweichende Wert ist hervorgehoben.
+        var testing = view.Render().Single(l => string.Concat(l.Select(x => x.Text)).TrimStart().StartsWith("Curve Shaper im Test", StringComparison.Ordinal));
+        Assert.Equal("+1", Assert.Single(testing, x => x.Tone == Tone.Writes).Text.Trim());
+        Assert.All(view.Render(), l => Assert.True(string.Concat(l.Select(x => x.Text)).Length <= Ui.Width));
+        // Test mit den bestätigten Werten: kein Zusatz im Namen, nichts hervorgehoben.
+        view.PlatformState(new PlatformState { Co = co, Shaper = [0, 0, 0, 0, 2], BoostLimitMHz = 5750,
+            InFlight = new PlatformTrial { Id = 6, Kind = PlatformTrialKind.Final, Co = co, Shaper = [0, 0, 0, 0, 2], BoostLimitMHz = 5750 } });
+        view.TestStarted(spec with { Id = 6 }, "Endprüfung", 3600);
+        Assert.DoesNotContain(" mit ", Line(" Test "));
+        Assert.DoesNotContain(view.Render().Single(l => string.Concat(l.Select(x => x.Text)).TrimStart().StartsWith("Curve Shaper im Test", StringComparison.Ordinal)), x => x.Tone == Tone.Writes);
+        // Folgeschritte: tiefere CO-Werte und angehobene Taktgrenze stehen ebenfalls im Testnamen und in der Zeile "im Test".
+        var deeper = co.Select(v => v - 1).ToArray();
+        view.PlatformState(new PlatformState { Co = co, Shaper = [0, 0, 0, 0, 2], BoostLimitMHz = 5750,
+            InFlight = new PlatformTrial { Id = 7, Kind = PlatformTrialKind.Deepen, Co = deeper, Shaper = [0, 0, 0, 0, 3], BoostLimitMHz = 5775 } });
+        view.TestStarted(spec with { Id = 7, Vector = deeper }, "Endprüfung", 3600);
+        Assert.Contains("Endprüfung mit Maximum +3, Taktgrenze 5775 MHz, CO 1 tiefer", Line(" Test "));
+        Assert.Contains("Taktgrenze 5775 MHz", Line(" Curve Shaper im Test"));
+        Assert.Contains("Taktgrenze 5750 MHz", Line(" Curve Shaper bestätigt"));
+        // Ohne laufenden Test steht in der zweiten Zeile kein Wert.
+        view.TestFinished(spec with { Id = 7, Vector = deeper }, new Observation(OutcomeKind.Pass, 60));
+        view.PlatformState(new PlatformState { Co = deeper, Shaper = [0, 0, 0, 0, 3], BoostLimitMHz = 5775 });
+        Assert.Contains("gerade kein Test", Line(" Curve Shaper im Test"));
+        Assert.Contains("Maximum +3", Line(" Curve Shaper bestätigt"));
     }
 
     private sealed class ThrowingView : IRunView

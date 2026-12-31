@@ -615,6 +615,38 @@ public static partial class Program
                 view.Close();
                 break;
             }
+            case "endpruefung":
+            {
+                // Endprüfung, in der ein anderer Curve-Shaper-Wert geprüft wird als der bestätigte.
+                var clock = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
+                var view = new LiveRunView("Suchlauf (Vorschau mit künstlichen Werten)", CoresPerCcd, 95, Path.Combine("runs", "menue-ausgaben", "20000110-000000-suchlauf.txt"),
+                    () => "", () => clock, draw: null);
+                int[] co = [-24, -24, -22, -24, -24, -21, -24, -24, -23, -23, -23, -25, -20, -23, -23, -23];
+                var search = new TunerState { Validated = co, Round = 7, TrialsRun = 60, Phase = Phase.Done };
+                for (var c = 0; c < 16; c++) search.Cores.Add(new CoreState { Core = c, Current = co[c], Status = CoreStatus.Converged });
+                view.CoState(search);
+                view.Stage("Schritt 2 und 3: Endprüfung, bei Bedarf Stabilisieren");
+                view.PlatformState(new PlatformState { Co = co, Shaper = [0, 0, 0, 0, 2], BoostLimitMHz = 5750 });
+                var passed = new TrialSpec { Id = 61, Kind = TrialKind.FinalValidation, Vector = co, Minutes = 60 };
+                view.TestStarted(passed, "Endprüfung", 3600);
+                clock = clock.AddMinutes(61);
+                view.TestFinished(passed, new Observation(OutcomeKind.Pass, 60) { PerformanceMHz = 4931 });
+                view.Message("Endprüfung bestanden; als Nächstes wird Maximum mit +1 geprüft", Tone.Strong);
+                view.PlatformState(new PlatformState { Co = co, Shaper = [0, 0, 0, 0, 2], BoostLimitMHz = 5750,
+                    InFlight = new PlatformTrial { Id = 62, Kind = PlatformTrialKind.Trim, Co = co, Shaper = [0, 0, 0, 0, 1], BoostLimitMHz = 5750 } });
+                view.TestStarted(new TrialSpec { Id = 62, Kind = TrialKind.FinalValidation, Vector = co, Minutes = 60 }, "Endprüfung", 3600);
+                view.Part("Lastwechsel"); view.Loaded([1, 9]);
+                clock = clock.AddSeconds(338);
+                var busy = new[] { 1, 9 };
+                view.Sample(new SensorSample(clock, 55.8, new SortedDictionary<int, double> { [0] = 54.9, [1] = 52.2 }, 71,
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => busy.Contains(c) ? 5150.0 : 3600.0)),
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => busy.Contains(c) ? 2772.0 + c : 4.0 + 7 * c)),
+                    new SortedDictionary<int, double>(Enumerable.Range(0, 16).ToDictionary(c => c, c => busy.Contains(c) ? 100.0 : 0.0)),
+                    new SortedDictionary<int, double>()));
+                view.Redraw(force: true);
+                view.Close();
+                break;
+            }
             case "stabilitaet":
             {
                 var now = new DateTime(2000, 1, 10, 3, 12, 0, DateTimeKind.Utc);
@@ -675,7 +707,7 @@ public static partial class Program
                 Console.WriteLine(TransferSheet.Render(new TunerConfig(), state, platform, true, Version, new DateTime(2000, 1, 12, 9, 30, 0)));
                 break;
             }
-            default: return Fail("--ansicht erwartet start, erklaerung, plan, test, fehler, stabilitaet, ergebnis, ergebnis-fehler oder blatt.");
+            default: return Fail("--ansicht erwartet start, erklaerung, plan, test, endpruefung, fehler, stabilitaet, ergebnis, ergebnis-fehler oder blatt.");
         }
         Console.Out.Flush();
         return 0;
