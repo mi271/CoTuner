@@ -613,41 +613,47 @@ public sealed class SearchRunTests : IDisposable
     }
 
     [Fact]
-    public void Abstuerze_immer_nach_demselben_Kernpaar_werden_als_Haeufung_erkannt_und_das_Paar_laeuft_danach_zuerst_und_mehrfach()
+    public void Abstuerze_immer_am_selben_Uebergang_werden_als_Haeufung_erkannt_und_der_Uebergang_laeuft_danach_zuerst_und_mehrfach()
     {
-        // Der Rechner friert viermal ein, sobald die Last auf Kern 1 und 9 beginnt und irgendein Kern auf einem neuen, tieferen Wert steht:
-        // unabhängig davon, welcher Kern gerade geprüft wird. Die Reihenfolge der Paare wechselt je Test.
+        // Der Rechner friert dreimal ein, sobald die Last auf Kern 1 und 9 beginnt und irgendein Kern auf einem neuen, tieferen Wert steht:
+        // unabhängig davon, welcher Kern gerade geprüft wird. Davor endete jeweils die Last auf Kern 0 und 8. Die Reihenfolge der
+        // Paare beginnt je Test an anderer Stelle.
         var crashes = 0;
         var w = new World { LoadMs = 150, MsPerSecond = 10 };
-        w.FreezeWhen = (cores, co) => cores.SequenceEqual(new[] { 1, 9 }) && crashes < 4 && co.Min() <= -4 && ++crashes > 0;
+        string? before = null;
+        w.FreezeWhen = (cores, co) =>
+        {
+            if (cores.Length != 2) return false;
+            var last = before;
+            before = string.Join("+", cores);
+            return cores.SequenceEqual(new[] { 1, 9 }) && last == "0+8" && crashes < 3 && co.Min() <= -4 && ++crashes > 0;
+        };
         var (ok, output) = Execute(w, DescentPlan);
         var all = output;
         for (var reboots = 0; !ok && reboots < 8; reboots++)
         {
             w.Reboot();
+            before = null;
             (ok, output) = Execute(w, null);
             all += output;
         }
         Assert.True(ok, output);
-        Assert.Equal(4, crashes);
+        Assert.Equal(3, crashes);
+        // Die Stelle steht im Laufordner: je Absturz Test, Stufe, Kerne und der Übergang.
         var sites = CrashSites.Read(Path.Combine(_dir, "lauf"));
-        Assert.Equal(4, sites.Count);
-        // Die Stelle steht im Laufordner: je Absturz Test, Stufe und Kerne. Die Stufe davor oder die Stufe selbst, je nach letztem Messpunkt.
-        Assert.All(sites, s => Assert.True(s.Index >= 1 && s.Cores.Length == 2));
-        Assert.Equal(4, sites.Select(s => s.Trial).Distinct().Count());
+        Assert.Equal(3, sites.Count);
+        Assert.Equal(3, sites.Select(s => s.Trial).Distinct().Count());
+        Assert.All(sites, s => Assert.Equal(("0+8", "1+9"), (string.Join("+", s.From!), string.Join("+", s.To!))));
         Assert.Contains("Absturzstelle: Test", all);
-        if (CrashSites.Focus(sites) is { } focus)
-        {
-            // Mit erkannter Häufung beginnt jeder weitere Lastwechsel mit diesem Paar, dreimal hintereinander; es entfällt nichts.
-            Assert.Contains("Schwerpunkt:", all);
-            var key = $"[{string.Join(" ", focus.Cores)}] bei";
-            var loads = w.Loads.ToList();
-            var triple = Enumerable.Range(0, loads.Count - 2).Any(i => loads[i].StartsWith(key) && loads[i + 1].StartsWith(key) && loads[i + 2].StartsWith(key));
-            Assert.True(triple, "Das Paar des Schwerpunkts lief nie dreimal hintereinander.");
-        }
-        // In diesem nachgebildeten Lauf ist die Häufung eindeutig: Alle vier Abstürze passen zum selben Kernpaar.
-        Assert.NotNull(CrashSites.Focus(sites));
-        Assert.Contains("Häufung nach Kernen", all);
+        var focus = CrashSites.Focus(sites)!;
+        Assert.Equal(("0+8", "1+9"), (string.Join("+", focus.From), string.Join("+", focus.To)));
+        // Mit erkannter Häufung beginnt jeder weitere Lastwechsel mit diesem Übergang, dreimal hintereinander; es entfällt nichts.
+        Assert.Contains("Schwerpunkt:", all);
+        Assert.Contains("zwischen der Last auf Kern 0 und 8 und der Last auf Kern 1 und 9", all);
+        var loads = w.Loads.Select(l => l[..l.IndexOf(']')]).ToList();
+        var pattern = new[] { "[0 8", "[1 9", "[0 8", "[1 9", "[0 8", "[1 9" };
+        Assert.True(Enumerable.Range(0, loads.Count - 5).Any(i => loads.Skip(i).Take(6).SequenceEqual(pattern)), "Der Übergang lief nie dreimal hintereinander.");
+        Assert.Contains("Häufung an einem Übergang", all);
         Assert.All(w.Offsets, v => Assert.Equal(0, v));
     }
 

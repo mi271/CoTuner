@@ -191,23 +191,30 @@ public static class LoadChangeProfile
     public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8, int? wakeCore = null, int shift = 0) =>
         [.. MeasurementStages(coreCount, coresPerCcd, shift: shift).Take(coresPerCcd), .. wakeCore is { } core ? WakeStages(core) : []];
 
-    /// <summary>Wie oft die Stufe eines erkannten Schwerpunkts zusätzlich am Anfang läuft.</summary>
+    /// <summary>Wie oft der Übergang eines erkannten Schwerpunkts zusätzlich am Anfang läuft.</summary>
     public const int FocusRepeats = 2;
 
     /// <summary>
-    /// Schwerpunkt: Häufen sich die Abstürze eines Laufs nach der schweren Last auf denselben Kernen, läuft diese Stufe
-    /// zuerst und <see cref="FocusRepeats"/> mal zusätzlich. Ein instabiler Wert zeigt sich so früher. Die übrigen Stufen
-    /// folgen unverändert; es entfällt nichts. Gibt es keine solche Stufe in der Folge, bleibt die Folge, wie sie ist.
+    /// Schwerpunkt: Häufen sich die Abstürze eines Laufs am Übergang zwischen zwei Laststufen (Ende der schweren Last auf den Kernen
+    /// <paramref name="from"/>, Beginn der schweren Last auf <paramref name="to"/>), läuft dieser Übergang zuerst und
+    /// <see cref="FocusRepeats"/> mal zusätzlich: erst die eine Stufe, direkt danach die andere, mit ihren Rechenverfahren und ihrer
+    /// Pause. Ein instabiler Wert zeigt sich so früher. Die übrigen Stufen folgen unverändert; es entfällt nichts. Enthält die
+    /// Folge nicht beide Stufen, bleibt sie, wie sie ist.
     /// </summary>
-    public static IReadOnlyList<LoadStage> WithFocus(IReadOnlyList<LoadStage> stages, IReadOnlyCollection<int>? focusCores, int repeats = FocusRepeats)
+    public static IReadOnlyList<LoadStage> WithFocus(IReadOnlyList<LoadStage> stages, IReadOnlyCollection<int>? from, IReadOnlyCollection<int>? to, int repeats = FocusRepeats)
     {
-        if (focusCores is null || focusCores.Count == 0) return stages;
-        var at = -1;
-        for (var i = 0; i < stages.Count && at < 0; i++)
-            if (stages[i].Layers is [{ Light: false } layer] && layer.Cores.Count == focusCores.Count && layer.Cores.All(focusCores.Contains)) at = i;
-        if (at < 0) return stages;
-        var focus = stages[at] with { Label = "Schwerpunkt: " + stages[at].Label };
-        return [.. Enumerable.Repeat(focus, repeats + 1), .. stages.Where((_, i) => i != at)];
+        if (from is null || to is null || from.Count == 0 || to.Count == 0) return stages;
+        int Find(IReadOnlyCollection<int> cores)
+        {
+            for (var i = 0; i < stages.Count; i++)
+                if (stages[i].Layers is [{ Light: false } layer] && layer.Cores.Count == cores.Count && layer.Cores.All(cores.Contains)) return i;
+            return -1;
+        }
+        var (a, b) = (Find(from), Find(to));
+        if (a < 0 || b < 0 || a == b) return stages;
+        var first = stages[a] with { Label = "Schwerpunkt: " + stages[a].Label };
+        var second = stages[b] with { Label = "Schwerpunkt: " + stages[b].Label };
+        return [.. Enumerable.Range(0, repeats + 1).SelectMany(_ => new[] { first, second }), .. stages.Where((_, i) => i != a && i != b)];
     }
 
     /// <summary>Wie oft der geprüfte Kern im Vortest aus der Ruhe geweckt wird, und die Ruhe danach in Sekunden.</summary>

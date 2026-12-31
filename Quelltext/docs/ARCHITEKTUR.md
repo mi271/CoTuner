@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.32.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.33.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -415,3 +415,17 @@ Skript baut `app\` (portabel), `Readme.txt` (aus der Erklärung) und `CoTuner.ex
 - Suchlogik, Schreibgrenzen, Konfiguration und Laufdateien sind gegenüber 0.31.1 unverändert; Läufe ab 0.30.0 lassen sich
   fortsetzen.
 - Die Versionsnummer steht an zwei Stellen (`Program.Version`, `Directory.Build.props`); ein Test vergleicht sie.
+
+## Ab 0.33.0: Häufung am Übergang statt am Kernpaar
+
+- Anlass: In den Protokollen lag ein Teil der Abstürze nach dem Lastende eines Paars erst beim Start der nächsten Last. Ob das
+  Ende der einen oder der Beginn der anderen Last auslöst, ist offen; gezählt und wiederholt wird deshalb der Übergang.
+- `testteil.txt` im Lastwechsel hat ein achtes Feld: Kerne der folgenden Stufe. `CrashSite` führt dazu `Next` (Phase Pause) und
+  `Previous` (Phase Last); `From`/`To` leiten daraus den Übergang ab. Einträge aus 0.31.x/0.32.0 bleiben lesbar; kennen sie nur
+  eine Seite, zählen sie mit, wenn diese passt.
+- `CrashSites.Focus`: letzte 5 Stellen, 3 von 3, 4 von 4 oder 4 von 5 am selben Übergang, mindestens ein Eintrag mit beiden
+  Seiten. Die Sonderregel für nicht eindeutige Stellen entfällt, weil Pause und Lastbeginn zum selben Übergang gehören.
+- `LoadChangeProfile.WithFocus(stages, from, to)`: stellt beide Stufen an den Anfang, dreimal im Wechsel (von, nach, von, nach,
+  von, nach), dann die übrigen Stufen. Es entfällt keine Stufe. Fehlt eine der beiden Stufen in der Folge, bleibt sie unverändert.
+- Grenze: Die Reihenfolge der Paare wechselt zyklisch, das folgende Paar eines Paars ist deshalb fast immer dasselbe. Ende des
+  einen und Beginn des anderen Paars lassen sich so nicht trennen; nur die Stelle im Ablauf wird davon unabhängig.

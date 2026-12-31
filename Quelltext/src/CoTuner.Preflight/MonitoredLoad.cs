@@ -320,26 +320,31 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>Wechselt die Reihenfolge der Kernpaare je Test; der Schwerpunkt aus bisherigen Abstürzen dieses Laufs läuft zuerst.</summary>
+    /// <summary>Wechselt die Reihenfolge der Kernpaare je Test; der Übergang, an dem sich die Abstürze dieses Laufs häufen, läuft zuerst.</summary>
     private IReadOnlyList<LoadStage> Arrange(IReadOnlyList<LoadStage> stages)
     {
         if (markerPath is null || CrashSites.Focus(CrashSites.Read(Path.GetDirectoryName(markerPath)!)) is not { } focus) return stages;
-        var arranged = LoadChangeProfile.WithFocus(stages, focus.Cores);
+        var arranged = LoadChangeProfile.WithFocus(stages, focus.From, focus.To);
         if (!ReferenceEquals(arranged, stages))
-            output.WriteLine($"  Schwerpunkt:  {focus.Count} der letzten {focus.Of} Abstürze im Lastwechsel folgten auf die Last auf Kern {string.Join(" und ", focus.Cores)}. Diese Stufe läuft zuerst und {LoadChangeProfile.FocusRepeats} mal zusätzlich.");
+            output.WriteLine($"  Schwerpunkt:  {focus.Count} der letzten {focus.Of} Abstürze im Lastwechsel lagen zwischen der Last auf Kern {string.Join(" und ", focus.From)} und der Last auf Kern {string.Join(" und ", focus.To)}. Dieser Übergang läuft zuerst und {LoadChangeProfile.FocusRepeats} mal zusätzlich.");
         return arranged;
     }
 
-    /// <summary>Hält vor und nach jeder Laststufe fest, wo der Lastwechsel steht: Nummer der Stufe, ihre Kerne, Last oder Pause, Kerne der Stufe davor.</summary>
-    private Action<LoadStage, bool> SiteHook(int trialId)
+    /// <summary>
+    /// Hält vor und nach jeder Laststufe fest, wo der Lastwechsel steht: Nummer der Stufe, ihre Kerne, Last oder Pause, Kerne der
+    /// Stufe davor und der Stufe danach.
+    /// </summary>
+    private Action<LoadStage, bool> SiteHook(int trialId, IReadOnlyList<LoadStage> stages)
     {
+        static List<int> CoresOf(LoadStage stage) => [.. stage.Layers.SelectMany(l => l.Cores).Distinct().OrderBy(c => c)];
         var index = -1;
         IReadOnlyList<int> previous = [];
         return (stage, starting) =>
         {
             if (starting) index++;
-            var cores = stage.Layers.SelectMany(l => l.Cores).Distinct().OrderBy(c => c).ToList();
-            Mark(trialId, PartChange, null, string.Create(System.Globalization.CultureInfo.InvariantCulture, $";{index + 1};{string.Join('+', cores)};{(starting ? CrashSites.Loading : CrashSites.Pausing)};{string.Join('+', previous)}"));
+            var cores = CoresOf(stage);
+            IReadOnlyList<int> next = index + 1 < stages.Count ? CoresOf(stages[index + 1]) : [];
+            Mark(trialId, PartChange, null, string.Create(System.Globalization.CultureInfo.InvariantCulture, $";{index + 1};{string.Join('+', cores)};{(starting ? CrashSites.Loading : CrashSites.Pausing)};{string.Join('+', previous)};{string.Join('+', next)}"));
             if (!starting) previous = cores;
         };
     }
@@ -398,7 +403,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
         view.Safe(v => { v.TestStarted(trial, Describe(trial), planned); v.Part(PartChange); });
         Mark(trial.Id, PartChange);
-        var finished = Tag(load.RunStages(trial.Id, stages, stageHook: SiteHook(trial.Id)).Observation, PartChange);
+        var finished = Tag(load.RunStages(trial.Id, stages, stageHook: SiteHook(trial.Id, stages)).Observation, PartChange);
         view.Safe(v => v.TestFinished(trial, finished));
         return finished;
     }
@@ -443,7 +448,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         output.WriteLine($"  Lastwechsel:  {stages.Count} Stufenfolgen, {(single is { } k ? $"Kern {k} im Mittelpunkt" : "alle Kerne")}; erste Folge: Kerne unter Last {stages[0].Levels()}");
         Mark(trial.Id, PartChange);
         view.Safe(v => v.Part(PartChange));
-        var secondRun = load.RunStages(trial.Id, stages, firstAttempt: 2, stageHook: SiteHook(trial.Id));
+        var secondRun = load.RunStages(trial.Id, stages, firstAttempt: 2, stageHook: SiteHook(trial.Id, stages));
         var second = Tag(secondRun.Observation, PartChange);
         if (second.IsPass && single is null)
         {

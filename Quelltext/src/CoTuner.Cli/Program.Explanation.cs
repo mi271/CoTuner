@@ -128,8 +128,8 @@ public static partial class Program
                      Wert fällt so nach wenigen Minuten auf. Das Aufwärmen davor ist Volllast.
 
         Häufung:     Nach einem Absturz im Lastwechsel steht die Stelle in absturzstellen.jsonl im
-                     Laufordner. Folgen 3 von 3 oder 4 der letzten 5 Abstürze auf die Last desselben
-                     Kernpaars, läuft dieses Paar künftig zuerst und dreimal. Der Rest bleibt.
+                     Laufordner. Liegen 3 von 3 oder 4 der letzten 5 am selben Übergang (ein Kernpaar
+                     endet, das nächste beginnt), läuft er künftig zuerst und dreimal. Der Rest bleibt.
 
         Bestanden:   Nur ohne Rechenfehler, Absturz, Hänger und WHEA-Fehler und mit vollständigem
                      Protokoll. Unklares gilt nie als bestanden; dann wird wiederholt oder pausiert.

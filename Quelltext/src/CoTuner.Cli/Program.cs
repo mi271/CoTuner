@@ -1030,7 +1030,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.32.0";
+    public const string Version = "0.33.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =

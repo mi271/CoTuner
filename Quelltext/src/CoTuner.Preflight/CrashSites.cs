@@ -12,19 +12,36 @@ namespace CoTuner.Preflight;
 /// Nur wenn die Stelle nicht eindeutig ist: Der Vermerk stand schon auf dem Beginn der nächsten Stufe, im letzten Messpunkt lief
 /// deren Last aber noch nicht. Dann sind <see cref="Cores"/> die Kerne der beendeten Stufe und <see cref="Other"/> die der beginnenden.
 /// </param>
-public sealed record CrashSite(int Trial, int Index, int[] Cores, string Phase, string MarkerUtc, int[]? Other = null)
+/// <param name="Next">Phase "Pause": Kerne der Stufe, die als nächste begonnen hätte (ab 0.33.0 vermerkt).</param>
+/// <param name="Previous">Phase "Last": Kerne der Stufe, deren Last davor endete (ab 0.33.0 vermerkt).</param>
+public sealed record CrashSite(int Trial, int Index, int[] Cores, string Phase, string MarkerUtc, int[]? Other = null, int[]? Next = null, int[]? Previous = null)
 {
+    /// <summary>Kerne der Stufe, deren Last zuletzt endete; null, wenn unbekannt (Absturz in der Last der ersten Stufe).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int[]? From => Phase == CrashSites.PhaseLoad ? (Previous is { Length: > 0 } ? Previous : null) : Cores;
+
+    /// <summary>Kerne der Stufe, die gerade begann oder lief; null, wenn unbekannt (ältere Einträge, letzte Stufe).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int[]? To => Phase == CrashSites.PhaseLoad ? Cores : Other is { Length: > 0 } ? Other : Next is { Length: > 0 } ? Next : null;
+
     public string Describe() => string.Create(CultureInfo.InvariantCulture,
-        $"Test {Trial}, Lastwechsel, {(Phase == CrashSites.PhaseLoad ? "während" : "nach")} Stufe {Index} (Last auf Kern {string.Join(" und ", Cores)}){(Other is { Length: > 0 } ? $", vor oder beim Beginn der Last auf Kern {string.Join(" und ", Other)}" : "")}");
+        $"Test {Trial}, Lastwechsel, {(Phase == CrashSites.PhaseLoad ? "während" : "nach")} Stufe {Index} (Last auf Kern {string.Join(" und ", Cores)})") +
+        (Phase == CrashSites.PhaseLoad
+            ? From is { } f ? $", davor Last auf Kern {string.Join(" und ", f)}" : ""
+            : To is { } t ? $", vor oder beim Beginn der Last auf Kern {string.Join(" und ", t)}" : "");
 }
 
-/// <summary>Häufung: <see cref="Count"/> der letzten <see cref="Of"/> Abstürze im Lastwechsel gehören zur Last auf denselben Kernen.</summary>
-public sealed record CrashFocus(int[] Cores, int Count, int Of);
+/// <summary>
+/// Häufung: <see cref="Count"/> der letzten <see cref="Of"/> Abstürze im Lastwechsel liegen am selben Übergang, also zwischen dem
+/// Ende der Last auf <see cref="From"/> und der Last auf <see cref="To"/>.
+/// </summary>
+public sealed record CrashFocus(int[] From, int[] To, int Count, int Of);
 
 /// <summary>
 /// Absturzstellen eines Laufs (Datei <c>absturzstellen.jsonl</c> im Laufordner) und die Erkennung einer Häufung.
 /// Die Regeln entstehen nur aus den Abstürzen des eigenen Laufs: keine festen Kernnummern, keine Taktwerte.
-/// Kernpaar und Stelle im Ablauf werden getrennt gezählt; weil die Reihenfolge der Paare je Test wechselt, fallen beide nicht zusammen.
+/// Übergang (welches Kernpaar endet, welches beginnt) und Stelle im Ablauf werden getrennt gezählt; weil die Reihenfolge der Paare je
+/// Test wechselt, fallen beide nicht zusammen.
 /// </summary>
 public static class CrashSites
 {
@@ -38,11 +55,10 @@ public static class CrashSites
     public const int MinSites = 3;
 
     /// <summary>
-    /// Nötige Übereinstimmungen bei eindeutigen Stellen: 3 von 3, 4 von 4, 4 von 5. Bei acht gleich wahrscheinlichen Stellen entsteht
-    /// das zufällig in höchstens rund 2 von 100 Fällen; 3 von 4 (rund 6 von 100) reicht nicht. Zählt eine nicht eindeutige Stelle mit
-    /// (sie passt zu zwei Kernpaaren), müssen alle betrachteten Stellen übereinstimmen und es müssen mindestens vier sein (rund 3 von 100).
+    /// Nötige Übereinstimmungen: 3 von 3, 4 von 4, 4 von 5. Bei acht gleich wahrscheinlichen Stellen entsteht das zufällig in
+    /// höchstens rund 2 von 100 Fällen; 3 von 4 (rund 6 von 100) reicht nicht.
     /// </summary>
-    public static int Required(int sites, bool ambiguous = false) => ambiguous ? Math.Max(4, sites) : sites >= Window ? Window - 1 : sites;
+    public static int Required(int sites) => sites >= Window ? Window - 1 : sites;
 
     private static readonly JsonSerializerOptions Line = new() { WriteIndented = false };
 
@@ -79,6 +95,7 @@ public static class CrashSites
             if (!int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var index) || index < 1) return null;
             var cores = ParseCores(parts[4]);
             var previous = parts.Length > 6 ? ParseCores(parts[6]) : [];
+            var next = parts.Length > 7 ? ParseCores(parts[7]) : [];
             if (cores.Length == 0) return null;
             var directory = Path.GetDirectoryName(markerPath)!;
             var stamp = File.GetLastWriteTimeUtc(markerPath).ToString("O", CultureInfo.InvariantCulture);
@@ -94,7 +111,9 @@ public static class CrashSites
                 cores = previous;
                 phase = PhasePause;
             }
-            var site = new CrashSite(trialId, index, cores, phase, stamp, other);
+            var site = new CrashSite(trialId, index, cores, phase, stamp, other,
+                Next: phase == PhasePause && other is null && next.Length > 0 ? next : null,
+                Previous: phase == PhaseLoad && previous.Length > 0 ? previous : null);
             using var fs = new FileStream(Path.Combine(directory, FileName), FileMode.Append, FileAccess.Write, FileShare.Read);
             fs.Write(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(site, Line) + "\n"));
             fs.Flush(flushToDisk: true);
@@ -131,19 +150,24 @@ public static class CrashSites
 
     private static string Key(int[] cores) => string.Join('+', cores.OrderBy(c => c));
 
-    /// <summary>Häufung nach Kernen der Laststufe; null bei zu wenigen Abstürzen oder ohne Häufung (dann bleibt alles wie ohne diese Erkennung).</summary>
+    /// <summary>
+    /// Häufung nach Übergang: Ende der Last auf einem Kernpaar und Beginn der Last auf dem folgenden. Der Absturz kann in der Pause
+    /// dazwischen, beim Start der nächsten Last oder in ihr liegen; alle drei zählen zum selben Übergang. Einträge, die nur eine Seite
+    /// kennen (ältere Versionen, erste oder letzte Stufe), zählen mit, wenn diese Seite passt; mindestens ein Eintrag muss beide
+    /// Seiten nennen. Null bei zu wenigen Abstürzen oder ohne Häufung: Dann bleibt alles wie ohne diese Erkennung.
+    /// </summary>
     public static CrashFocus? Focus(IReadOnlyList<CrashSite> sites)
     {
         var recent = sites.TakeLast(Window).ToList();
         if (recent.Count < MinSites) return null;
         CrashFocus? best = null;
-        foreach (var key in recent.SelectMany(s => s.Other is { Length: > 0 } o ? new[] { Key(s.Cores), Key(o) } : [Key(s.Cores)]).Distinct())
+        foreach (var full in recent.Where(s => s.From is not null && s.To is not null))
         {
-            var sure = recent.Count(s => Key(s.Cores) == key && s.Other is not { Length: > 0 });
-            var maybe = recent.Count(s => s.Other is { Length: > 0 } o && (Key(s.Cores) == key || Key(o) == key));
-            var count = sure + maybe;
-            if (count >= Required(recent.Count, maybe > 0) && (best is null || count > best.Count))
-                best = new CrashFocus([.. key.Split('+').Select(int.Parse)], count, recent.Count);
+            var (from, to) = (Key(full.From!), Key(full.To!));
+            if (from == to || (best is not null && Key(best.From) == from && Key(best.To) == to)) continue;
+            var count = recent.Count(s => (s.From is null || Key(s.From) == from) && (s.To is null || Key(s.To) == to) && (s.From is not null || s.To is not null));
+            if (count >= Required(recent.Count) && (best is null || count > best.Count))
+                best = new CrashFocus([.. full.From!.OrderBy(c => c)], [.. full.To!.OrderBy(c => c)], count, recent.Count);
         }
         return best;
     }
@@ -163,10 +187,10 @@ public static class CrashSites
         if (sites.Count == 0) return [];
         var lines = new List<string> { $"Abstürze im Lastwechsel mit bekannter Stelle: {sites.Count}." };
         if (Focus(sites) is { } focus)
-            lines.Add($"Häufung nach Kernen: {focus.Count} der letzten {focus.Of} bei der Last auf Kern {string.Join(" und ", focus.Cores)}. Diese Stufe läuft in jedem Test zuerst und mehrfach.");
+            lines.Add($"Häufung an einem Übergang: {focus.Count} der letzten {focus.Of} zwischen der Last auf Kern {string.Join(" und ", focus.From)} und der Last auf Kern {string.Join(" und ", focus.To)}. Dieser Übergang läuft in jedem Test zuerst und mehrfach.");
         if (PositionCluster(sites) is { } position)
             lines.Add($"Häufung nach Stelle im Ablauf: {position.Count} der letzten {position.Of} bei Stufe {position.Index}, unabhängig von den Kernen.");
-        if (lines.Count == 1) lines.Add(sites.Count < MinSites ? $"Für eine Häufung sind mindestens {MinSites} nötig." : "Keine Häufung an einem Kernpaar oder einer Stelle.");
+        if (lines.Count == 1) lines.Add(sites.Count < MinSites ? $"Für eine Häufung sind mindestens {MinSites} nötig." : "Keine Häufung an einem Übergang oder einer Stelle.");
         return lines;
     }
 }

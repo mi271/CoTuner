@@ -1,4 +1,4 @@
-# CoTuner 0.32.0
+# CoTuner 0.33.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, prüft das Ergebnis 60 Minuten und stabilisiert es bei Bedarf über den Curve Shaper. Ziel:
@@ -91,9 +91,11 @@ der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in e
    Ein voller Test der CO-Suche dauert 12 Minuten: 2 Aufwärmen, 8 Lastwechsel, 2 Volllast. Der Vortest weckt
    den geprüften Kern am Ende mehrmals aus dem Leerlauf.
    Im Lastwechsel beginnen die Kernpaare in jedem Test mit einem anderen Paar. Nach einem Absturz dort steht die
-   Stelle (Stufe, Kerne, Last oder Pause) in `absturzstellen.jsonl` im Laufordner. Folgen mindestens 3 von 3 oder
-   4 der letzten 5 Abstürze auf die Last desselben Kernpaars, läuft dieses Paar künftig zuerst und dreimal; ein
-   instabiler Wert fällt so früher auf. Der volle Test bleibt vollständig. Ohne Häufung ändert sich nichts.
+   Stelle (Stufe, Kerne, Last oder Pause) in `absturzstellen.jsonl` im Laufordner. Liegen mindestens 3 von 3 oder
+   4 der letzten 5 Abstürze am selben Übergang (die Last auf einem Kernpaar endet, die auf dem nächsten beginnt), läuft
+   dieser Übergang künftig zuerst und dreimal: erst das eine Paar, direkt danach das andere, mit ihren Rechenverfahren
+   und ihrer Pause. Ein instabiler Wert fällt so früher auf. Der volle Test bleibt vollständig. Ohne Häufung ändert
+   sich nichts.
 2. **Endprüfung:** alle Werte gemeinsam 60 Minuten: 3 Aufwärmen, 30 Lastwechsel, 15 Leerlauf mit kurzem
    Aufwecken einzelner Kerne, 12 Volllast. Besteht sie, ist der Lauf fertig und das Blatt wird geschrieben.
 3. **Stabilisieren**, nur wenn die Endprüfung nicht besteht; danach läuft sie erneut:

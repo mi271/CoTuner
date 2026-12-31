@@ -42,44 +42,69 @@ public class CrashSiteTests
     }
 
     [Fact]
-    public void Schwerpunkt_stellt_die_Stufe_nach_vorn_wiederholt_sie_und_laesst_keine_Stufe_weg()
+    public void Schwerpunkt_stellt_den_Uebergang_nach_vorn_wiederholt_ihn_und_laesst_keine_Stufe_weg()
     {
         var stages = LoadChangeProfile.PretestStages(16, 8, wakeCore: 3, shift: 2);
-        var focused = LoadChangeProfile.WithFocus(stages, [12, 4]);
-        Assert.Equal(stages.Count + LoadChangeProfile.FocusRepeats, focused.Count);
-        for (var i = 0; i <= LoadChangeProfile.FocusRepeats; i++) Assert.Equal([4, 12], focused[i].Layers[0].Cores);
-        // alle ursprünglichen Stufen sind weiter enthalten, das Paar des Schwerpunkts genau dreimal
+        var focused = LoadChangeProfile.WithFocus(stages, [12, 4], [5, 13]);
+        Assert.Equal(stages.Count + 2 * LoadChangeProfile.FocusRepeats, focused.Count);
+        // dreimal der Übergang: erst 4/12, direkt danach 5/13, mit Rechenverfahren und Pause der ursprünglichen Stufen
+        var from = stages.Single(st => st.Layers[0].Cores.SequenceEqual(new[] { 4, 12 }));
+        var to = stages.Single(st => st.Layers[0].Cores.SequenceEqual(new[] { 5, 13 }));
+        for (var i = 0; i <= LoadChangeProfile.FocusRepeats; i++)
+        {
+            Assert.Equal((from.Layers[0], from.PauseSeconds), (focused[2 * i].Layers[0], focused[2 * i].PauseSeconds));
+            Assert.Equal((to.Layers[0], to.PauseSeconds), (focused[2 * i + 1].Layers[0], focused[2 * i + 1].PauseSeconds));
+        }
+        // alle ursprünglichen Stufen sind weiter enthalten, die beiden des Übergangs genau dreimal
         foreach (var st in stages) Assert.Contains(focused, f => f.Layers[0].Cores.SequenceEqual(st.Layers[0].Cores) && f.Layers[0].Light == st.Layers[0].Light);
         Assert.Equal(LoadChangeProfile.FocusRepeats + 1, focused.Count(f => f.Layers[0].Cores.SequenceEqual(new[] { 4, 12 })));
-        // Kerne, die in dieser Folge keine eigene Stufe haben, ändern nichts.
-        Assert.Same(stages, LoadChangeProfile.WithFocus(stages, [4, 5]));
-        Assert.Same(stages, LoadChangeProfile.WithFocus(stages, null));
+        Assert.Equal(LoadChangeProfile.FocusRepeats + 1, focused.Count(f => f.Layers[0].Cores.SequenceEqual(new[] { 5, 13 })));
+        // Fehlt eine der beiden Stufen in der Folge, ändert sich nichts.
+        Assert.Same(stages, LoadChangeProfile.WithFocus(stages, [4, 12], [4, 5]));
+        Assert.Same(stages, LoadChangeProfile.WithFocus(stages, [4, 12], [3])); // Aufwecken eines Kerns ist keine schwere Stufe
+        Assert.Same(stages, LoadChangeProfile.WithFocus(stages, null, [5, 13]));
+        // Auch im vollen Lastwechsel: sechs Stufen vorn, danach alle übrigen.
+        var full = LoadChangeProfile.StagesForAllCores(480, shift: 3);
+        var fullFocused = LoadChangeProfile.WithFocus(full, [4, 12], [5, 13]);
+        Assert.Equal(full.Count + 2 * LoadChangeProfile.FocusRepeats, fullFocused.Count);
+        Assert.Equal(new[] { 4, 5, 4, 5, 4, 5 }, fullFocused.Take(6).Select(f => f.Layers[0].Cores[0]));
     }
 
     [Fact]
-    public void Haeufung_braucht_3_von_3_oder_4_von_5_und_zaehlt_Kerne_und_Stelle_getrennt()
+    public void Haeufung_braucht_3_von_3_oder_4_von_5_am_selben_Uebergang_und_zaehlt_Uebergang_und_Stelle_getrennt()
     {
-        Assert.Null(CrashSites.Focus([Site(1, 5, 4, 12), Site(2, 5, 4, 12)]));
-        Assert.Equal([4, 12], CrashSites.Focus([Site(1, 5, 4, 12), Site(2, 1, 4, 12), Site(3, 7, 12, 4)])!.Cores);
+        // Pause nach 4/12, als Nächstes hätte 5/13 begonnen
+        CrashSite After(int trial, int index, int[] ended, int[]? next) => new(trial, index, ended, CrashSites.PhasePause, trial.ToString(), Next: next);
+        // Last auf 5/13 lief schon, davor endete 4/12
+        CrashSite During(int trial, int index, int[] running, int[]? previous) => new(trial, index, running, CrashSites.PhaseLoad, trial.ToString(), Previous: previous);
+        // Vermerk stand auf dem Beginn von 5/13, die Last lief aber noch nicht (Schreibweise seit 0.31.0)
+        CrashSite Between(int trial, int index, int[] ended, int[] starting) => new(trial, index, ended, CrashSites.PhasePause, trial.ToString(), starting);
+
+        Assert.Null(CrashSites.Focus([After(1, 5, [4, 12], [5, 13]), During(2, 3, [5, 13], [4, 12])]));
+        // Pause, Lastbeginn und laufende Last zählen zum selben Übergang.
+        var three = new[] { After(1, 5, [4, 12], [5, 13]), During(2, 3, [5, 13], [4, 12]), Between(3, 7, [12, 4], [13, 5]) };
+        var focus = CrashSites.Focus(three)!;
+        Assert.Equal(("4+12", "5+13", 3, 3), (string.Join("+", focus.From), string.Join("+", focus.To), focus.Count, focus.Of));
         // 3 von 4 reicht nicht, 4 von 5 reicht
-        var four = new[] { Site(1, 5, 4, 12), Site(2, 1, 4, 12), Site(3, 7, 4, 12), Site(4, 2, 0, 8) };
+        var four = new[] { three[0], three[1], three[2], After(4, 2, [0, 8], [1, 9]) };
         Assert.Null(CrashSites.Focus(four));
-        Assert.NotNull(CrashSites.Focus([.. four, Site(5, 3, 4, 12)]));
+        Assert.Equal(4, CrashSites.Focus([.. four, After(5, 3, [4, 12], [5, 13])])!.Count);
         // Nur die letzten fünf zählen: Eine alte Häufung verfällt, wenn die Abstürze woanders liegen.
-        Assert.Null(CrashSites.Focus([.. four, Site(5, 3, 4, 12), Site(6, 1, 1, 9), Site(7, 1, 2, 10)]));
-        // Gleiche Stelle, wechselnde Kerne: keine Häufung nach Kernen, aber eine nach Stelle.
-        var position = new[] { Site(1, 5, 4, 12), Site(2, 5, 5, 13), Site(3, 5, 6, 14) };
+        Assert.Null(CrashSites.Focus([.. four, After(5, 3, [4, 12], [5, 13]), After(6, 1, [1, 9], [2, 10]), After(7, 1, [2, 10], [3, 11])]));
+        // Gleiches endendes Paar, aber verschiedene folgende Paare: kein gemeinsamer Übergang.
+        Assert.Null(CrashSites.Focus([After(1, 5, [4, 12], [5, 13]), After(2, 5, [4, 12], [6, 14]), After(3, 5, [4, 12], [7, 15])]));
+        // Einträge, die nur eine Seite kennen, zählen mit, wenn sie passt; allein begründen sie keinen Übergang.
+        Assert.Null(CrashSites.Focus([After(1, 5, [4, 12], null), After(2, 5, [4, 12], null), After(3, 5, [4, 12], null)]));
+        Assert.NotNull(CrashSites.Focus([After(1, 5, [4, 12], null), During(2, 1, [5, 13], null), After(3, 5, [4, 12], [5, 13])]));
+        Assert.Null(CrashSites.Focus([After(1, 5, [3, 11], null), During(2, 1, [5, 13], null), After(3, 5, [4, 12], [5, 13])]));
+        // Gleiche Stelle, wechselnde Übergänge: keine Häufung am Übergang, aber eine nach Stelle.
+        var position = new[] { After(1, 5, [4, 12], [5, 13]), After(2, 5, [5, 13], [6, 14]), After(3, 5, [6, 14], [7, 15]) };
         Assert.Null(CrashSites.Focus(position));
         Assert.Equal(5, CrashSites.PositionCluster(position)!.Value.Index);
-        Assert.Null(CrashSites.PositionCluster([Site(1, 5, 4, 12), Site(2, 1, 4, 12), Site(3, 7, 4, 12)]));
-        // Nicht eindeutige Stellen zählen für beide Kernpaare, verlangen aber vier von vier.
-        CrashSite Unsure(int trial, int[] ended, int[] starting) => new(trial, 2, ended, CrashSites.PhasePause, trial.ToString(), starting);
-        var unsure = new[] { Unsure(1, [0, 8], [1, 9]), Unsure(2, [3, 11], [1, 9]), Unsure(3, [6, 14], [1, 9]) };
-        Assert.Null(CrashSites.Focus(unsure));
-        Assert.Equal([1, 9], CrashSites.Focus([.. unsure, Unsure(4, [7, 15], [1, 9])])!.Cores);
-        Assert.Null(CrashSites.Focus([.. unsure, Unsure(4, [7, 15], [1, 9]), Site(5, 3, 2, 10)]));
+        Assert.Null(CrashSites.PositionCluster(three));
         Assert.Empty(CrashSites.Summary([]));
         Assert.Contains(CrashSites.Summary(position), l => l.Contains("Stelle im Ablauf"));
+        Assert.Contains(CrashSites.Summary(three), l => l.Contains("zwischen der Last auf Kern 4 und 12 und der Last auf Kern 5 und 13"));
     }
 
     [Fact]
@@ -90,13 +115,14 @@ public class CrashSiteTests
         {
             var marker = Path.Combine(dir, "testteil.txt");
             // Vermerk "Pause nach Stufe 3, Kerne 4 und 12"
-            File.WriteAllText(marker, "17;Lastwechsel;;3;4+12;P;3+11");
+            File.WriteAllText(marker, "17;Lastwechsel;;3;4+12;P;3+11;5+13");
             Assert.Equal("Lastwechsel", HardwareStressPort.ReadMarker(marker, 17));
             Assert.Null(HardwareStressPort.ReadMarkerCore(marker, 17));
             Assert.Null(CrashSites.Record(marker, 18)); // anderer Test
             var site = CrashSites.Record(marker, 17)!;
             Assert.Equal((3, CrashSites.PhasePause), (site.Index, site.Phase));
             Assert.Equal([4, 12], site.Cores);
+            Assert.Equal(("4+12", "5+13"), (string.Join("+", site.From!), string.Join("+", site.To!))); // die folgende Stufe steht im Vermerk
             CrashSites.Record(marker, 17); // derselbe Vermerk noch einmal: kein zweiter Eintrag
             Assert.Single(CrashSites.Read(dir));
 
@@ -112,12 +138,20 @@ public class CrashSiteTests
             Assert.Equal([5, 13], before.Other!); // nicht eindeutig: Pause nach 4/12 oder Beginn von 5/13
 
             // Lief die Last schon, gilt die Stufe selbst.
-            File.WriteAllText(marker, "19;Lastwechsel;;4;5+13;L;4+12");
+            File.WriteAllText(marker, "19;Lastwechsel;;4;5+13;L;4+12;6+14");
             File.SetLastWriteTimeUtc(marker, DateTime.UtcNow.AddSeconds(10));
             File.WriteAllLines(Path.Combine(dir, "sensoren_test-0019-stufen.csv"), [head, Row("4=2.0 5=97.0 12=1.0 13=99.0")]);
             var during = CrashSites.Record(marker, 19)!;
             Assert.Equal((4, CrashSites.PhaseLoad), (during.Index, during.Phase));
             Assert.Equal([5, 13], during.Cores);
+            Assert.Equal(("4+12", "5+13"), (string.Join("+", during.From!), string.Join("+", during.To!)));
+            // Alle drei Einträge beschreiben denselben Übergang und überstehen Schreiben und Lesen.
+            Assert.All(CrashSites.Read(dir), x => Assert.Equal(("4+12", "5+13"), (string.Join("+", x.From!), string.Join("+", x.To!))));
+            Assert.NotNull(CrashSites.Focus(CrashSites.Read(dir)));
+            // Ein Eintrag in der Schreibweise von 0.31.0 (ohne die neuen Felder) bleibt lesbar.
+            File.AppendAllText(Path.Combine(dir, CrashSites.FileName), "{\"Trial\":9,\"Index\":2,\"Cores\":[1,9],\"Phase\":\"Pause\",\"MarkerUtc\":\"x\",\"Other\":null}\n");
+            Assert.Null(CrashSites.Read(dir)[^1].To);
+            File.WriteAllLines(Path.Combine(dir, CrashSites.FileName), File.ReadAllLines(Path.Combine(dir, CrashSites.FileName)).SkipLast(1));
 
             Assert.Equal(3, CrashSites.Read(dir).Count);
             // Der Vermerk des Leerlaufs mit gewecktem Kern bleibt lesbar wie bisher.
