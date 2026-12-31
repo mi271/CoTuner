@@ -72,6 +72,11 @@ public sealed record TunerConfig
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool NoFinalRelaxationLimit { get; init; }
     /// <summary>
+    /// Die CO-Suche endet ohne eigene Endprüfung: Der Stand am Ende der Suche ist ihr Ergebnis. Die lange Endprüfung läuft
+    /// danach in dem Teil, der auch den Curve Shaper setzen darf (<see cref="PlatformConfig.Stabilize"/>). Nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool SkipFinalValidation { get; init; }
+    /// <summary>
     /// Ergebnisse ohne klare Aussage (Lastprogramm hängt wiederholt, Gegentest mit bestätigten Werten scheitert, Hilfsprogramm
     /// oder Messung versagt wiederholt) unterbrechen den Lauf fortsetzbar, statt ihn zu beenden; Werte ändern sich dadurch
     /// nie. Nicht Teil des Prüfwerts.

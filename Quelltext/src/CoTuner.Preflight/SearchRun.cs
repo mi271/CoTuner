@@ -78,6 +78,8 @@ public sealed record SearchPlan
         GainWindow = GainWindow, ShaperFloor = PlatformConfig.HardShaperFloor,
         BoostStepMHz = 25, MaxBoostRaiseMHz = PlatformConfig.HardMaxBoostRaiseMHz,
         Minutes = Minutes, FinalMinutes = FinalMinutes, MinGainMHz = MinGainMHz, MaxSystemCrashes = 20, NoCrashLimit = true, NoFinalRelaxationLimit = true, PauseWhenUnclear = true, NoGainStop = !StopAtNoGain,
+        // Verfahren ab 0.30.0: Endprüfung hier, bei Fehlern erst Curve Shaper anheben, dann CO zurück. Kein Absenken über den Curve Shaper.
+        Stabilize = true, CoFloor = Floor,
         IdleMinutes = Math.Round(Minutes * 0.2, 2), FinalIdleMinutes = Math.Round(FinalMinutes * 0.25, 2),
     };
 
@@ -103,9 +105,9 @@ public sealed record SearchPlan
             if (ScatterRepeats is < 2 or > 6) e.Add("Wiederholungen der Streuungsmessung: 2 bis 6.");
             if (MeasureScatter && LoadStyle != LoadStyle.Mixed) e.Add("Die Streuungsmessung setzt Wechsellast voraus.");
             if (FinalMinutes is < 2 or > 720) e.Add("Dauer der Endprüfung: 2 bis 720 Minuten.");
-            if (PlatformPhases && LoadStyle != LoadStyle.Mixed) e.Add("Die Phasen 2 und 3 setzen Wechsellast voraus (sonst fehlt die Taktmessung bei geringer Last).");
+            if (PlatformPhases && LoadStyle != LoadStyle.Mixed) e.Add("Endprüfung und Stabilisieren setzen Wechsellast voraus (sonst fehlt die Taktmessung bei geringer Last).");
         }
-        else if (PlatformPhases) e.Add("Die Phasen 2 und 3 gibt es nur mit der Abstiegssuche.");
+        else if (PlatformPhases) e.Add("Endprüfung und Stabilisieren gibt es nur mit der Abstiegssuche.");
         else
         {
             if (Cores.Length != 2 || Cores.Distinct().Count() != 2 || Cores.Any(c => !ShortCores.Contains(c)))
@@ -121,8 +123,11 @@ public sealed record SearchPlan
         return e;
     }
 
+    /// <summary>Dauer der Vorprüfung unter Last bei CO 0 in Minuten: vier Fünftel Lastwechsel, ein Fünftel Leerlauf.</summary>
+    public const int PrecheckMinutes = 10;
+
     /// <summary>Geplante Dauer eines Vortests: schwere Last nacheinander auf jedem Kernpaar, je 12 s und 1 s Pause.</summary>
-    public static int PretestSeconds => LoadChangeProfile.NominalSeconds(LoadChangeProfile.PretestStages());
+    public static int PretestSeconds => LoadChangeProfile.NominalSeconds(LoadChangeProfile.PretestStages(wakeCore: 0));
 
     public TunerConfig ToConfig() => Descent
         ? new()
@@ -133,6 +138,8 @@ public sealed record SearchPlan
             MaxTrials = 2000, MaxRuntimeHours = 96, MaxSystemCrashes = 20, MaxFailuresPerCore = 8,
             // Keine Absturzgrenze und keine Grenze der Rücknahmen in der Endprüfung. Die Zahlenwerte bleiben nur stehen, damit ältere Läufe fortsetzbar sind.
             NoCrashLimit = true, NoFinalRelaxationLimit = true, PauseWhenUnclear = true,
+            // Mit Curve Shaper läuft die Endprüfung nach der CO-Suche in dem Teil, der ihn setzen darf.
+            SkipFinalValidation = PlatformPhases,
             // Kerne einzeln kurz vortesten, damit ein Einfrieren sofort einem Kern zuzuordnen ist.
             SingleCorePretest = true, NoGainStop = !StopAtNoGain, PretestMinutes = PretestSeconds / 60.0,
         }
@@ -165,25 +172,24 @@ public sealed record SearchPlan
         var inv = CultureInfo.InvariantCulture;
         var mapping = Cores.Length * 3 * MappingStepSeconds / 60.0;
         var scatter = MeasureScatter ? ScatterRepeats * LoadChangeProfile.NominalSeconds(LoadChangeProfile.MeasurementStages()) / 60.0 : 0;
-        var phaseOne = ExampleRounds * (Minutes + PretestMinutesPerRound) + FinalMinutes;
         static string H(double hours) => hours.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
         var steps = new List<PlanStep>
         {
-            new("Vorprüfung", "CO überall 0, WHEA und Sensoren lesbar", "unter 1 min", false),
+            new("Vorprüfung", "CO 0, Sensoren; auf Wunsch 10 min Last", "1 bis 11 min", false),
             new("Kernzuordnung", string.Create(inv, $"je Kern 3 Lasttests, einmal mit CO {MappingProbeOffset}"), string.Create(inv, $"rund {mapping:0} min"), true),
         };
         if (MeasureScatter) steps.Add(new("Messstreuung", string.Create(inv, $"{ScatterRepeats} gleiche Messungen bei CO 0"), string.Create(inv, $"rund {scatter:0} min"), false));
-        steps.Add(new("Phase 1: CO", string.Create(inv, $"je Runde {Step} tiefer, Vortest, Endprüfung"), $"rund {H(phaseOne / 60)} h", true));
+        var search = ExampleRounds * (Minutes + PretestMinutesPerRound);
+        steps.Add(new("CO-Suche", string.Create(inv, $"je Runde {Step} tiefer, Vortest, voller Test"), $"rund {H((search + (PlatformPhases ? 0 : FinalMinutes)) / 60)} h", true));
         if (PlatformPhases)
         {
-            steps.Add(new("Phase 2: Curve Shaper", (Step >= 2 ? "Mittel, Hoch, Maximum" : "je Taktbereich tiefer") + (StopAtNoGain ? ", solange es nützt" : ", bis zum Fehler"), "mit Phase 3:", true));
-            steps.Add(new("Phase 3: Taktgrenze", "je 25 MHz höher, höchstens +200 MHz", $"{H((PlatformTests.Min * Minutes + FinalMinutes) / 60)} bis {H((PlatformTests.Example * Minutes + FinalMinutes) / 60)} h", true));
-            steps.Add(new("Schlussprüfung", string.Create(inv, $"Gesamtergebnis {FinalMinutes:0.#} min unter Last"), "darin enthalten", true));
+            steps.Add(new("Endprüfung", string.Create(inv, $"alle Werte gemeinsam {FinalMinutes:0.#} min, mit Leerlauf"), string.Create(inv, $"{FinalMinutes:0.#} min"), true));
+            steps.Add(new("Stabilisieren", "nach Absturz: Shaper anheben, CO zurück", "je Versuch bis 60 min", true));
+            steps.Add(new("Danach wählbar", "CO tiefer, Taktgrenze (Menüpunkt 3)", "nur auf Wunsch", true));
         }
         var prelude = mapping + scatter;
-        var low = prelude + phaseOne + (PlatformPhases ? PlatformTests.Min * Minutes + FinalMinutes : 0);
-        double? high = PlatformPhases ? prelude + phaseOne + PlatformTests.Example * Minutes + FinalMinutes : null;
-        return new PlanOverview(steps, low / 60, high / 60);
+        var low = prelude + search + FinalMinutes;
+        return new PlanOverview(steps, low / 60, null);
     }
 
     private string DescribeDescent()
@@ -203,54 +209,64 @@ public sealed record SearchPlan
                  Messung Gewinn und Zufall nicht trennen; dann endet kein Kern und kein Schritt wegen "kein Gewinn".
 
             """);
+        var (warm, change, steady) = HardwareStressPort.Split((int)Math.Round(Minutes * 60));
         var load = LoadStyle == LoadStyle.Mixed
-            ? "erste Hälfte Volllast auf allen Kernen (schwere Last), zweite Hälfte Lastwechsel: Kernpaare unter schwerer Last,\n     dieselben Paare unter leichter Last (ein Thread, skalar, hoher Takt), dann Teillast auf 1, 2, 4 und 8 Kernen, Volllast und Sprünge"
+            ? string.Create(inv, $"{warm / 60.0:0.#} min Aufwärmen unter Volllast, {change / 60.0:0.#} min Lastwechsel (Kernpaare unter schwerer Last,\n     dieselben Paare unter leichter Last mit hohem Takt, dann Teillast auf 1, 2, 4 und 8 Kernen, Volllast und Sprünge),\n     zuletzt {steady / 60.0:0.#} min Volllast. Der Lastwechsel steht vorn, weil Abstürze erfahrungsgemäss dort auftreten")
             : "Volllast auf allen Kernen";
-        var shaperWalk = Step >= 2
-            ? "die Taktbereiche Mittel, Hoch und Maximum nacheinander: erst 1 Punkt\n     tiefer. Scheitert das, ist der Bereich fertig. Besteht es, weiter in 2er-Schritten; scheitert ein 2er-Schritt, wird der\n     Wert dazwischen geprüft. Minimum und Niedrig werden nicht abgesenkt: Sie wirken bei niedrigem Takt, den die Messung\n     unter Last nicht erfasst; tiefere Werte dort brächten nur Risiko im Leerlauf."
-            : "Taktbereich für Taktbereich (Minimum, Niedrig, Mittel, Hoch,\n     Maximum) je Runde einen Punkt tiefer, bis zum ersten Fehler.";
         var between = Step < 2 ? "" : string.Create(inv, $"\n     Liegt zwischen dem Fehlerwert und dem letzten bestandenen Wert noch ein ungeprüfter Wert (bei {Step}er-Schritten: 1 Punkt\n     über dem Fehlerwert), wird er in der nächsten Runde geprüft. Er gilt nur, wenn er selbst besteht.");
+        var (finalWarm, finalChange, finalSteady) = HardwareStressPort.Split((int)Math.Round(FinalMinutes * 0.75 * 60));
+        var coFinal = PlatformPhases ? "" : string.Create(inv, $"""
+
+              5. Endprüfung aller Kerne gemeinsam über {FinalMinutes:0.#} min mit den gefundenen Werten. Besteht sie nicht, gehen die
+                 betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt, so oft wie nötig.
+                 Ohne erkennbaren Auslöser gehen alle abgesenkten Kerne zurück; Schluss ist erst bei CO 0 auf allen Kernen.
+                 Ein Lauf nur mit CO enthält keine Leerlaufphase und kann den Curve Shaper nicht zum Stabilisieren nutzen.
+            """).TrimEnd('\n', '\r');
         var platform = !PlatformPhases ? "  6." : string.Create(inv, $"""
-              6. Phase 2, Curve Shaper: Eingangstest ({Minutes:0.#} min), dann {shaperWalk}
-                 Für alle drei Temperaturstufen gleich, höchstens bis -50. Ein Bereich endet auch, wenn {GainWindow} Schritte in Folge
-                 weniger als {threshold} Gewinn messen (Takt unter schwerer Last auf 2 Kernen, Mittel aller Kerne); die Schritte ohne
-                 Gewinn werden dann zurückgenommen. CO bleibt unverändert.
-                 Anhebungsversuch, nur wenn ein Kern in Phase 1 an einem Einfrieren gescheitert ist (nicht an einem Rechenfehler):
-                 Nach dem Eingangstest werden Minimum und Niedrig um 3 Punkte angehoben und diese Kerne mit dem Wert getestet, bei
-                 dem sie eingefroren sind. Besteht der Test nicht, wird zurückgestellt und dasselbe mit dem Taktbereich Maximum
-                 versucht (höchstens +3). Behalten wird ein Versuch nur, wenn der Test besteht und der Takt nicht messbar sinkt;
-                 sonst bleibt alles beim Ergebnis der Phase 1. Nimmt die CPU den angehobenen Wert nicht an, wird der Versuch
-                 übersprungen und im Bericht genannt. Das sind höchstens 2 zusätzliche Tests, in denen der Rechner einfrieren kann.
-                 Ab hier enthält jeder Test am Ende eine Leerlaufphase ({Minutes * 0.2 * 60:0} s, in der Schlussprüfung {FinalMinutes * 0.25:0.#} min): Leerlauf, alle
-                 15 s wird ein Kern kurz geweckt. Friert der Rechner in dieser Phase ein, werden nach dem Fortsetzen zuerst die
-                 Taktbereiche Minimum und Niedrig um 3 Punkte angehoben (mehr Spannung bei niedrigem Takt) und derselbe Test läuft
-                 erneut. Obergrenze: +15, und nie höher, als dass Curve Shaper plus CO bei jedem Kern höchstens 0 ergibt. Ist das
-                 ausgeschöpft, gehen alle CO-Werte einen Punkt zurück (höchstens 3 mal); danach gilt die Regel des jeweiligen Tests.
-                 Nimmt die CPU die Anhebung nicht an, geht stattdessen sofort CO auf allen Kernen einen Punkt zurück.
-                 Unklare Ergebnisse (Lastprogramm hängt wiederholt, Hilfsprogramm oder Messung versagt wiederholt) ändern keinen
-                 Wert: Der Lauf wird unterbrochen, nennt den Grund und lässt sich mit Menüpunkt 3 fortsetzen.
-                 Besteht der Eingangstest nicht, geht der betroffene Kern einen CO-Punkt zurück, ohne eindeutigen Kern alle
-                 abgesenkten; dann läuft er erneut, notfalls bis CO 0. Der Anhebungsversuch entfällt in diesem Fall.
-              7. Phase 3, Taktgrenze: in Schritten von 25 MHz über den gelesenen Wert, höchstens +200 MHz. Ein Schritt wird nur
-                 übernommen, wenn der Test besteht UND der Takt unter leichter Last in mindestens einem CCD im Mittel um
-                 mindestens {threshold} steigt. Rechenfehler an genau einem Kern: dessen CO einen Punkt zurück (höchstens 2 je Schritt),
-                 gleicher Schritt erneut. Der Bericht nennt je CCD den Takt vor und nach Phase 3 und seinen Abstand zur Taktgrenze;
-                 liegt ein CCD weit darunter (bei X3D-Prozessoren kann das CCD mit V-Cache deutlich unter der Grenze bleiben), kann die Anhebung dort nichts bewirken.
-              8. Schlussprüfung des Gesamtergebnisses über {FinalMinutes:0.#} min. Besteht sie nicht, geht erst die Taktgrenze, dann der
-                 Curve Shaper schrittweise zurück, zuletzt CO, und die Prüfung wird wiederholt, so oft wie nötig.
+              5. Schritt 2, Endprüfung über {FinalMinutes:0.#} min mit allen gefundenen Werten, Curve Shaper wie beim Start gelesen:
+                 {finalWarm / 60.0:0.#} min Aufwärmen, {finalChange / 60.0:0.#} min Lastwechsel, {FinalMinutes * 0.25:0.#} min Leerlauf (alle 15 s wird ein Kern kurz geweckt), {finalSteady / 60.0:0.#} min Volllast.
+                 Bestanden: Das Ergebnis wird gespeichert, der Lauf endet. Über Menüpunkt 3 sind danach zwei Folgeschritte
+                 wählbar: "CO tiefer versuchen" und "Taktgrenze anheben".
+              6. Schritt 3, Stabilisieren, nur wenn die Endprüfung nicht besteht. Je nach Fehlerbild:
+                 - Absturz beim Aufwärmen oder im Lastwechsel: Taktbereich Maximum des Curve Shapers +{PlatformConfig.HardTopLiftCeiling / 3}, höchstens bis +{PlatformConfig.HardTopLiftCeiling}.
+                   CO bleibt dabei stehen. Ist +{PlatformConfig.HardTopLiftCeiling} erreicht, gehen alle abgesenkten Kerne einen CO-Punkt zurück; Maximum bleibt.
+                 - Einfrieren im Leerlauf, während ein Kern geweckt wurde: nur dieser Kern geht einen CO-Punkt zurück.
+                 - Einfrieren im Leerlauf ohne erkennbaren Kern: Minimum und Niedrig +3, höchstens bis +15; danach CO zurück.
+                 - Absturz unter der Volllast am Ende: alle abgesenkten Kerne einen CO-Punkt zurück.
+                 - Rechenfehler: die Kerne des betroffenen Lastprozesses einen CO-Punkt zurück, ohne Zuordnung alle abgesenkten.
+                 - Unklares Ergebnis (Lastprogramm hängt wiederholt, Hilfsprogramm oder Messung versagt): nichts ändert sich,
+                   der Lauf wird unterbrochen und lässt sich mit Menüpunkt 3 fortsetzen.
+                 Nach jeder Änderung läuft die Endprüfung erneut, so oft wie nötig; Schluss ist erst bei CO 0.
+                 Curve Shaper plus CO bleibt bei jedem Kern höchstens 0: Kein Kern erhält mehr Spannung als ab Werk (unter der
+                 Annahme, dass sich beide Werte addieren). Alle drei Temperaturstufen erhalten denselben Wert.
+                 Nimmt die CPU eine Anhebung nicht an (Zurücklesen weicht ab), geht stattdessen CO einen Punkt zurück.
+                 Besteht die Endprüfung mit angehobenem Maximum, wird einmal ein Punkt weniger geprüft; besteht auch das,
+                 gilt der niedrigere Wert.
+              7. Folgeschritt "CO tiefer versuchen" (Menüpunkt 3, nur auf Wunsch): Maximum +{PlatformConfig.HardTopLiftCeiling / 3}, dann alle abgesenkten Kerne
+                 je Prüfung einen CO-Punkt tiefer, höchstens {PlatformConfig.MaxDeepenDepth} Punkte unter das Ergebnis der CO-Suche. Scheitert eine Prüfung
+                 mit einem Absturz unter wechselnder Last, steigt Maximum noch einmal (bis +{PlatformConfig.HardTopLiftCeiling}) und dieselben Werte laufen erneut.
+                 Sonst endet der Schritt; das letzte bestandene Ergebnis bleibt.
+              8. Folgeschritt "Taktgrenze anheben" (Menüpunkt 3, nur auf Wunsch): in Schritten von 25 MHz, höchstens +200 MHz,
+                 je Schritt ein Test von {Minutes:0.#} min. Ein Schritt bleibt nur, wenn der Test besteht UND der Takt unter leichter Last in
+                 mindestens einem CCD um mindestens {threshold} steigt. Danach folgt eine Endprüfung über {FinalMinutes:0.#} min; besteht
+                 sie nicht, geht die Taktgrenze schrittweise zurück.
               9.
             """).TrimEnd('\n', '\r');
         var platformTime = !PlatformPhases ? "" : string.Create(inv, $"""
-            Phasen 2 und 3: Obergrenze ohne Fehler und ohne Abbruch nach Gewinn: {PlatformTests.Max} Tests. Schreibbar in diesen Phasen: Curve Shaper -50 bis 0
-            (Minimum und Niedrig bis +15, Maximum nur im Anhebungsversuch bis +3), Taktgrenze 5750 bis 5950 MHz, CO nur zwischen dem
-            Ergebnis der Phase 1 und 0; einzige Ausnahme sind die Kerne des Anhebungsversuchs mit ihrem in Phase 1 eingefrorenen Wert.
+            Schreibbar nach der CO-Suche: Curve Shaper Minimum und Niedrig 0 bis +15, Maximum 0 bis +{PlatformConfig.HardTopLiftCeiling}, Mittel und Hoch
+            unverändert; Taktgrenze 5750 bis 5950 MHz nur im Folgeschritt; CO zwischen dem Ergebnis der CO-Suche und 0, im
+            Folgeschritt "CO tiefer versuchen" bis {PlatformConfig.MaxDeepenDepth} Punkte darunter. Jeder gescheiterte Versuch in Schritt 3 kostet bis zu
+            {FinalMinutes:0.#} min und einen Neustart von Hand. Nicht geprüft ist, ob der Taktbereich Maximum auf dieser CPU bei hohem Takt
+            so wirkt wie angenommen; das zeigt erst der Verlauf.
 
             """);
         var prelude = Cores.Length * 3 * MappingStepSeconds / 60.0 + (MeasureScatter ? measureSeconds / 60.0 : 0);
         // Eine Schätzung der Gesamtdauer steht hier bewusst nicht mehr: sie beruhte auf Beispielannahmen und war geraten.
         var total = string.Create(inv, $"Vorlauf (Zuordnung und Messstreuung) rund {prelude:0} min. Der Lauf ist nach einer Unterbrechung fortsetzbar.\n");
         return string.Create(inv, $"""
-              1. Vorprüfung: alle 16 Kerne müssen auf CO 0 stehen, WHEA-Protokoll und Sensoren lesbar.
+              1. Vorprüfung: alle 16 Kerne müssen auf CO 0 stehen, WHEA-Protokoll und Sensoren lesbar. Auf Wunsch folgt ein
+                 Lasttest von {PrecheckMinutes} min bei CO 0 (Lastwechsel und Leerlauf, ohne Schreibzugriff). Besteht er nicht, liegt die
+                 Ursache nicht an CO, und die Suche beginnt nicht. Er findet grobe Probleme, seltene nicht.
               2. Prüfung der Kernzuordnung über den effektiven Takt: je Kern 3 Lasttests von rund {MappingStepSeconds:0} s (CO 0, Kern auf
                  {MappingProbeOffset}, wieder CO 0), rund {Cores.Length * 3 * MappingStepSeconds / 60.0:F0} Minuten. Ist die Zuordnung nicht bestätigt, beginnt die Suche nicht.
             {scatter.TrimEnd('\n', '\r')}
@@ -263,26 +279,24 @@ public sealed record SearchPlan
                  geht er auf seinen letzten bestandenen Wert zurück; die anderen sinken weiter.{between}
                  Vortest: Vor dem Test der Runde wird jeder abgesenkte Kern einzeln geprüft, alle anderen stehen dabei auf
                  ihrem bestätigten Wert. Der Vortest dauert rund {PretestSeconds / 60.0:0.#} min und fährt schwere Last nacheinander auf jedem Kernpaar
-                 mit den Übergängen dazwischen. Friert der Rechner dabei ein, steht der Auslöser fest: nur dieser Kern geht zurück.
+                 mit den Übergängen dazwischen; danach wird der geprüfte Kern {LoadChangeProfile.PretestWakes} mal aus der Ruhe geweckt (kurze leichte Last).
+                 Friert der Rechner dabei ein, steht der Auslöser fest: nur dieser Kern geht zurück.
                  Ein bestandener Vortest bestätigt nichts; jeder Wert gilt erst, wenn er den Test der Runde bestanden hat.
                  Fehler ohne Zuordnung im Test der Runde (Einfrieren, Absturz, Hänger, Fehler unter Volllast): Der Auslöser wird durch
                  Halbieren der in dieser Runde abgesenkten Kerne gesucht. Zwischen den Tests stehen nur bestätigte Werte.
                  Die Zahl der Abstürze beendet den Lauf nicht. Er hält nur an, wenn ein bereits bestätigter Stand selbst scheitert.
                  Über Menüpunkt 4 lässt sich die CO-Suche vorzeitig abschließen: Dann gilt der beste Stand, der als Ganzes
-                 einen Test bestanden hat, und es folgen Endprüfung und die weiteren Phasen.
+                 einen Test bestanden hat, und es folgt die Endprüfung.
                  Leistung: Je Runde wird je Kern der Takt unter schwerer Last in seiner Zweiergruppe gemessen (nur eingeschwungene
                  Messpunkte), dazu der Takt unter leichter Last und der mittlere Takt unter Volllast für den Bericht.
                  {gain}
                  Temperaturgrenze erreicht oder Strg+C: kein Fehler der Werte; der Lauf wird unterbrochen und ist fortsetzbar.
-              5. Endprüfung des Gesamtsystems über {FinalMinutes:0.#} min mit den gefundenen Werten. Besteht sie nicht, gehen die
-                 betroffenen Kerne einen Punkt zurück und die Endprüfung wird wiederholt, so oft wie nötig.
-                 Ohne erkennbaren Auslöser gehen alle abgesenkten Kerne zurück; Schluss ist erst bei CO 0 auf allen Kernen.
                  Für alle Tests gilt: Stürzt der Rechner ab, bevor das Setzen der Testwerte bestätigt ist, gibt es kein
-                 Ergebnis und derselbe Test läuft erneut. Erst der dritte solche Absturz in Folge zählt als Fehler.
+                 Ergebnis und derselbe Test läuft erneut. Erst der dritte solche Absturz in Folge zählt als Fehler.{coFinal}
             {platform} Am Ende stehen alle Kerne wieder auf 0{(PlatformPhases ? ", Curve Shaper und Taktgrenze auf den beim Start gelesenen Werten" : "")}. Das Ergebnis steht im Bericht; ins UEFI überträgst du es selbst.
-            Phase 1 nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min und davor rund {PretestMinutesPerRound:0} min Vortests
-            (je offenem Kern einer), dazu die Endprüfung. Ein Einfrieren kostet zusätzlich einen Neustart von Hand.
-            Phase 1 enthält keine Leerlaufphase; der Leerlauf wird ab dem Eingangstest der Phase 2 geprüft.
+            CO-Suche nach der Zuordnungsprüfung: je {(Step == 1 ? "Punkt" : Step + " Punkte")} Absenkung eine Runde von {Minutes:0.#} min und davor rund {PretestMinutesPerRound:0} min Vortests
+            (je offenem Kern einer). Ein Einfrieren kostet zusätzlich einen Neustart von Hand.
+            Die vollen Tests der CO-Suche enthalten keine Leerlaufphase; das Aufwecken aus der Ruhe prüft dort nur der Vortest.
             {platformTime}{total}
             """);
     }
@@ -311,6 +325,15 @@ public sealed record SearchPlan
 public sealed record SearchRunFile(DateTime StartedUtc, SearchPlan Plan, string Version);
 
 public sealed record MappingFile(string Status, string? Reason);
+
+/// <summary>Stand der Vorprüfung unter Last bei CO 0: "begonnen", "bestanden", "nicht bestanden" oder "übersprungen".</summary>
+public sealed record PrecheckFile(string Status, string? Detail);
+
+/// <summary>
+/// Übernahme des CO-Ergebnisses eines vorhandenen Laufs in einen neuen Lauf. <see cref="SearchEnd"/> ist der Stand am Ende
+/// der CO-Suche, <see cref="Start"/> der Stand, mit dem der neue Lauf seine Endprüfung beginnt.
+/// </summary>
+public sealed record TakeoverPlan(string Source, int[] SearchEnd, int[] Start, int FinalCrashes, int TopLift, int IdleLift, string[] Reasons);
 
 /// <summary>Gespeicherte Streuungsmessung eines Laufs samt den Einzelwerten je Wiederholung und Kern.</summary>
 public sealed record ScatterFile(ClockScatter Scatter, double?[][] Heavy, double?[][] Light);
@@ -346,6 +369,206 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
     public string PlatformStartPath => Path.Combine(directory, "plattform-start.json");
     public string PlatformCheckpointPath => Path.Combine(directory, "checkpoint-phasen-2-3.json");
     public string ScatterPath => Path.Combine(directory, "messstreuung.json");
+    public string PrecheckPath => Path.Combine(directory, "vorpruefung.json");
+    public const string TakeoverFileName = "uebernahme.json";
+
+    /// <summary>
+    /// Vorprüfung unter Last bei CO 0, ohne Schreibzugriff: Lastwechsel und Leerlauf. Scheitert sie, liegt die Ursache nicht an
+    /// den gesuchten Werten. Der Stand steht vorher auf dem Datenträger, damit ein Einfrieren dabei erkennbar bleibt.
+    /// </summary>
+    private bool RunPrecheck(MonitoredLoad load, int coreCount, int coresPerCcd)
+    {
+        var seconds = SearchPlan.PrecheckMinutes * 60;
+        var idle = seconds / 5;
+        Save(PrecheckPath, new PrecheckFile("begonnen", null));
+        output.WriteLine();
+        output.WriteLine($"Vorprüfung bei CO 0, ohne Schreibzugriff: {(seconds - idle) / 60} min Lastwechsel, {idle / 60} min Leerlauf.");
+        var change = load.RunStages(9401, LoadChangeProfile.StagesForAllCores(seconds - idle, coreCount, coresPerCcd), suffix: "-vorpruefung").Observation;
+        var result = change.IsPass ? load.RunStages(9402, LoadChangeProfile.IdleStages(idle, coreCount), suffix: "-vorpruefung-leerlauf").Observation : change;
+        if (result.Kind == OutcomeKind.ThermalAbort)
+        {
+            Save(PrecheckPath, new PrecheckFile("abgebrochen", result.Detail));
+            output.WriteLine("Die Vorprüfung wurde abgebrochen (Temperaturgrenze oder Strg+C). Die Suche beginnt nicht; es wurde nichts geschrieben.");
+            return false;
+        }
+        Save(PrecheckPath, new PrecheckFile(result.IsPass ? "bestanden" : "nicht bestanden", result.IsPass ? null : $"{result.Kind}: {result.Detail}"));
+        if (result.IsPass) { output.WriteLine("Vorprüfung bei CO 0 bestanden."); return true; }
+        output.WriteLine($"Die Vorprüfung bei CO 0 ist NICHT bestanden ({result.Kind}{(string.IsNullOrEmpty(result.Detail) ? "" : ": " + result.Detail)}).");
+        output.WriteLine("Die Suche beginnt nicht; es wurde nichts geschrieben. Die Ursache liegt nicht am Curve Optimizer, sondern zum Beispiel an RAM, Kühlung oder anderen UEFI-Einstellungen.");
+        return false;
+    }
+
+    /// <summary>Was Menüpunkt 3 mit dem Lauf in diesem Ordner tun kann.</summary>
+    public enum RunSituation { Unreadable, Open, Finished, NeedsTakeover, Halted }
+
+    /// <summary>
+    /// Ordnet einen Laufordner ein. NeedsTakeover: Der Lauf hat mit dem Verfahren bis 0.29 schon Endprüfungen oder die
+    /// früheren Phasen 2 und 3 begonnen; sein CO-Ergebnis lässt sich in einen neuen Lauf übernehmen. Liest nur.
+    /// </summary>
+    public static RunSituation Inspect(string directory)
+    {
+        try
+        {
+            var coPath = Path.Combine(directory, "checkpoint.json");
+            var platformPath = Path.Combine(directory, "checkpoint-phasen-2-3.json");
+            var plan = JsonSerializer.Deserialize<SearchRunFile>(File.ReadAllText(Path.Combine(directory, "lauf.json")), Json.Options)?.Plan;
+            var co = File.Exists(coPath) ? new FileCheckpointStore(coPath).Load() : null;
+            var platform = File.Exists(platformPath) ? new FileStateStore<PlatformState>(platformPath).Load() : null;
+            if (plan is null) return RunSituation.Unreadable;
+            if (co is null) return RunSituation.Open;
+            // Ein übernommener Lauf trägt die Fehler seines Vorgängers als Verlauf mit; er selbst gehört zum neuen Verfahren.
+            if (co.TakeoverNote is null && plan.PlatformPhases && co.Phase is not (Phase.Baseline or Phase.Search or Phase.Isolation)
+                && (platform is { Procedure: not 2 } || (platform is null && (co.FinalRelaxations > 0 || co.Phase == Phase.FinalValidation || co.Failures.Any(f => f.Test == "Endprüfung")))))
+                return RunSituation.NeedsTakeover;
+            if (platform is not null)
+                return platform.Phase == PlatformPhase.Done && platform.InFlight is null && platform.PausedDetail is null ? RunSituation.Finished
+                    : platform.Phase == PlatformPhase.Halted ? RunSituation.Halted : RunSituation.Open;
+            if (co.Phase == Phase.Halted) return RunSituation.Halted;
+            return co.Phase == Phase.Done && !plan.PlatformPhases ? RunSituation.Finished : RunSituation.Open;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or TunerStartException or InvalidDataException or UnauthorizedAccessException) { return RunSituation.Unreadable; }
+    }
+
+    /// <summary>Folgeschritte setzen einen Lauf voraus, der Endprüfung und Stabilisieren mit dem Verfahren ab 0.30 abgeschlossen hat.</summary>
+    public static bool FollowUpPossible(string directory)
+    {
+        try
+        {
+            var path = Path.Combine(directory, "checkpoint-phasen-2-3.json");
+            return File.Exists(path) && new FileStateStore<PlatformState>(path).Load() is { Procedure: 2, Phase: PlatformPhase.Done, InFlight: null, PassedCo: not null };
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>Kern, der in der letzten Zeile einer Leerlauf-Messdatei als einziger unter Last stand; null = keiner oder nicht lesbar.</summary>
+    public static int? WokenCoreAtEnd(string csvPath)
+    {
+        try
+        {
+            if (!File.Exists(csvPath)) return null;
+            // Die letzte Zeile kann beim Einfrieren abgeschnitten sein: Es zählt die letzte vollständige.
+            var lines = File.ReadAllLines(csvPath);
+            if (lines.Length < 2) return null;
+            var width = lines[0].Split(';').Length;
+            var columns = lines.Skip(1).Select(l => l.Split(';')).LastOrDefault(c => c.Length == width);
+            if (columns is null || columns.Length < 7) return null;
+            var busy = new List<int>();
+            foreach (var entry in columns[6].Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = entry.Split('=');
+                if (pair.Length == 2 && int.TryParse(pair[0], NumberStyles.None, CultureInfo.InvariantCulture, out var core)
+                    && double.TryParse(pair[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var load) && load >= CoreMappingCheck.SteadyLoadPct) busy.Add(core);
+            }
+            return busy.Count == 1 ? busy[0] : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>
+    /// Leitet aus einem vorhandenen Lauf ab, womit ein neuer Lauf seine Endprüfung beginnt. Der Stand am Ende der CO-Suche ist
+    /// je Kern der tiefste Wert, der einen vollen Test bestanden hat und über seiner Fehlergrenze liegt. Aus den Abstürzen des
+    /// alten Laufs folgt:
+    ///  - Endprüfung der CO-Suche mit bestätigt gesetzten Werten abgestürzt: Beginn mit angehobenem Taktbereich Maximum;
+    ///  - Einfrieren im Leerlauf, während laut Messdatei genau ein Kern geweckt wurde: Dieser Kern beginnt einen Punkt über dem
+    ///    Wert, mit dem er dabei eingefroren ist;
+    ///  - Einfrieren im Leerlauf ohne erkennbaren Kern: Beginn mit angehobenem Minimum und Niedrig.
+    /// Liest nur. Null mit Begründung, wenn sich der Lauf nicht übernehmen lässt.
+    /// </summary>
+    public static TakeoverPlan? PlanTakeover(string source, out string? refusal)
+    {
+        refusal = null;
+        var inv = CultureInfo.InvariantCulture;
+        try
+        {
+            var runFile = Path.Combine(source, "lauf.json");
+            var plan = File.Exists(runFile) ? JsonSerializer.Deserialize<SearchRunFile>(File.ReadAllText(runFile), Json.Options)?.Plan : null;
+            if (plan is null) { refusal = "In diesem Ordner liegt kein Lauf (lauf.json fehlt oder ist leer)."; return null; }
+            if (!plan.Descent || !plan.PlatformPhases || !File.Exists(Path.Combine(source, "plattform-start.json")))
+            { refusal = "Dieser Lauf wurde ohne Curve Shaper begonnen; für die Endprüfung mit Stabilisieren fehlen seine Ausgangswerte."; return null; }
+            var mappingPath = Path.Combine(source, "zuordnung.json");
+            var mapping = File.Exists(mappingPath) ? JsonSerializer.Deserialize<MappingFile>(File.ReadAllText(mappingPath), Json.Options) : null;
+            if (mapping?.Status != MappingOutcome.Confirmed.ToString()) { refusal = "Die Kernzuordnung dieses Laufs ist nicht bestätigt."; return null; }
+            var coPath = Path.Combine(source, "checkpoint.json");
+            var co = File.Exists(coPath) ? new FileCheckpointStore(coPath).Load() : null;
+            if (co is null) { refusal = "Dieser Lauf hat die CO-Suche nicht begonnen."; return null; }
+            if (co.Phase is Phase.Baseline or Phase.Search or Phase.Isolation) { refusal = "Die CO-Suche dieses Laufs ist noch offen. Er lässt sich mit Menüpunkt 3 fortsetzen oder mit Menüpunkt 4 abschließen."; return null; }
+            if (co.Phase == Phase.Halted && co.HaltReason != HaltReason.FinalValidationFailed) { refusal = $"Die CO-Suche dieses Laufs wurde angehalten ({co.HaltReason}); sie hat kein Ergebnis."; return null; }
+
+            var searchEnd = co.Cores.OrderBy(c => c.Core).Select(c => Math.Min(c.BestValidPass ?? c.Current, c.Current)).ToArray();
+            var start = (int[])searchEnd.Clone();
+            var reasons = new List<string>();
+            var events = Path.Combine(source, "events.jsonl");
+            var finalCrashes = co.Failures.Where(f => f.Test == "Endprüfung" && f.Outcome == OutcomeKind.SystemCrash && !f.NoResult && WriteConfirmed(events, f.Trial) != false).Select(f => f.Trial).ToArray();
+            var topLift = finalCrashes.Length > 0 ? new PlatformConfig().TopLiftStep : 0;
+            if (finalCrashes.Length > 0)
+                reasons.Add($"Die Endprüfung der CO-Suche ist dort {finalCrashes.Length} mal mit gesetzten Werten abgestürzt (Test {string.Join(", ", finalCrashes)}), ohne Anhebung des Curve Shapers. Der neue Lauf beginnt deshalb mit Taktbereich Maximum {topLift:+0;-0;0}.");
+
+            var idleUnattributed = 0;
+            var platformPath = Path.Combine(source, "checkpoint-phasen-2-3.json");
+            var platform = File.Exists(platformPath) ? new FileStateStore<PlatformState>(platformPath).Load() : null;
+            if (platform is not null)
+            {
+                var idleCrashes = platform.History.Where(h => h.Outcome == OutcomeKind.SystemCrash && h.Detail?.Contains("Testteil " + HardwareStressPort.PartIdle, StringComparison.Ordinal) == true)
+                    .Select(h => (h.Trial, h.Co)).ToList();
+                if (platform.InFlight is { } open && HardwareStressPort.ReadMarker(Path.Combine(source, "testteil.txt"), open.Id) == HardwareStressPort.PartIdle) idleCrashes.Add((open.Id, open.Co));
+                foreach (var (trial, coThen) in idleCrashes)
+                {
+                    var woken = WokenCoreAtEnd(Path.Combine(source, string.Create(inv, $"sensoren_test-{trial:D4}-leerlauf.csv")));
+                    if (woken is not { } core || core >= start.Length || core >= coThen.Length || coThen[core] >= 0) { idleUnattributed++; continue; }
+                    reasons.Add($"Test {trial} ist dort im Leerlauf eingefroren, während laut Messdatei nur Kern {core} geweckt war (CO {coThen[core]}). Kern {core} beginnt deshalb mit {Math.Max(start[core], coThen[core] + 1)}" +
+                                (searchEnd[core] < coThen[core] + 1 ? $" statt mit {searchEnd[core]}, dem Ergebnis seiner CO-Suche unter Last." : "."));
+                    start[core] = Math.Max(start[core], coThen[core] + 1);
+                }
+            }
+            var idleLift = idleUnattributed > 0 ? new PlatformConfig().IdleShaperStep : 0;
+            if (idleUnattributed > 0)
+                reasons.Add($"{idleUnattributed} mal ist der Rechner dort im Leerlauf eingefroren, ohne dass ein geweckter Kern erkennbar ist. Der neue Lauf beginnt deshalb mit Minimum und Niedrig {idleLift:+0;-0;0}.");
+            if (reasons.Count == 0) reasons.Add("Im alten Lauf ist kein Absturz belegt, der eine Anhebung begründet: Die Endprüfung beginnt mit dem Curve Shaper wie beim Start gelesen.");
+            return new TakeoverPlan(Path.GetFileName(Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), searchEnd, start, finalCrashes.Length, topLift, idleLift, [.. reasons]);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or TunerStartException or InvalidDataException or UnauthorizedAccessException)
+        {
+            refusal = "Der Lauf ist nicht lesbar: " + ex.Message;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Legt aus einem vorhandenen Lauf einen neuen Laufordner an, der mit dessen CO-Ergebnis bei der Endprüfung beginnt. Kopiert
+    /// werden nur Plan, Kernzuordnung, Messstreuung, Ausgangswerte und Taktregel; der Stand der CO-Suche wird auf ihr Ende
+    /// gesetzt. Am alten Ordner ändert sich nichts. Schreibt nicht auf die CPU.
+    /// </summary>
+    public static TakeoverPlan TakeOver(string source, string target, string version)
+    {
+        var plan = PlanTakeover(source, out var refusal) ?? throw new TunerStartException(refusal ?? "Übernahme nicht möglich.");
+        if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any()) throw new TunerStartException($"Der Ordner '{target}' ist nicht leer.");
+        Directory.CreateDirectory(target);
+        var file = JsonSerializer.Deserialize<SearchRunFile>(File.ReadAllText(Path.Combine(source, "lauf.json")), Json.Options)!;
+        Save(Path.Combine(target, "lauf.json"), file with { Version = version });
+        foreach (var name in new[] { "zuordnung.json", "messstreuung.json", "plattform-start.json", GainRuleFileName })
+            if (File.Exists(Path.Combine(source, name))) File.Copy(Path.Combine(source, name), Path.Combine(target, name));
+        var state = new FileCheckpointStore(Path.Combine(source, "checkpoint.json")).Load()!;
+        foreach (var c in state.Cores) c.Current = plan.Start[c.Core];
+        state.Validated = (int[])plan.Start.Clone();
+        state.FinalOffsets = (int[])plan.Start.Clone();
+        state.Phase = Phase.Done;
+        state.HaltReason = HaltReason.None;
+        state.HaltDetail = null;
+        state.PausedDetail = null;
+        state.InFlight = null;
+        state.InFlightWritten = null;
+        state.UnconfirmedStart = null;
+        state.TimeoutProbe = null;
+        state.Isolation = null;
+        state.RoundQueue.Clear();
+        state.PrePassed.Clear();
+        state.FinalRelaxations = 0;
+        state.TakeoverNote = $"CO-Ergebnis übernommen aus dem Lauf {plan.Source}: Stand am Ende der CO-Suche [{string.Join(" ", plan.SearchEnd)}], Beginn mit [{string.Join(" ", plan.Start)}]. " + string.Join(" ", plan.Reasons);
+        new FileCheckpointStore(Path.Combine(target, "checkpoint.json")).Save(state);
+        Save(Path.Combine(target, TakeoverFileName), plan);
+        Save(Path.Combine(target, "vorpruefung.json"), new PrecheckFile("übersprungen", "übernommener Lauf"));
+        return plan;
+    }
 
     /// <summary>
     /// Bestimmt die Wiederholstreuung der Taktmessung: dieselbe Messfolge mehrmals, ohne jeden Schreibzugriff.
@@ -397,7 +620,9 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         catch (IOException) { return false; }
     }
 
-    public bool Execute(SearchPlan? newPlan, bool finishCoEarly = false, bool? stopAtNoGain = null)
+    /// <param name="precheck">Neuer Lauf: vorher die Vorprüfung unter Last bei CO 0.</param>
+    /// <param name="request">Abgeschlossener Lauf: gewählter Folgeschritt.</param>
+    public bool Execute(SearchPlan? newPlan, bool finishCoEarly = false, bool? stopAtNoGain = null, bool precheck = false, PlatformRequest request = PlatformRequest.None)
     {
         var resume = newPlan is null;
         SearchRunFile file;
@@ -452,7 +677,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 // Der Schreibweg lässt nur 5750 bis 5950 MHz in Schritten von 25 MHz zu. Steht die CPU anders, könnte der
                 // Ausgangswert später nicht wiederhergestellt werden: dann gar nicht erst beginnen.
                 if (found.BoostLimitMHz is < 5750 or > 5950 || found.BoostLimitMHz % 25 != 0)
-                { output.WriteLine($"Abbruch ohne Schreibzugriff: Die Taktgrenze steht auf {found.BoostLimitMHz} MHz. Die Phasen 2 und 3 arbeiten nur mit einem Ausgangswert von 5750 bis 5950 MHz in Schritten von 25 MHz (Ryzen 9 9950X3D: 5750). Möglich bleibt der Suchlauf nur mit CO."); return false; }
+                { output.WriteLine($"Abbruch ohne Schreibzugriff: Die Taktgrenze steht auf {found.BoostLimitMHz} MHz. Endprüfung und Stabilisieren arbeiten nur mit einem Ausgangswert von 5750 bis 5950 MHz in Schritten von 25 MHz (Ryzen 9 9950X3D: 5750). Möglich bleibt der Suchlauf nur mit CO."); return false; }
                 platformStart = found;
                 Save(PlatformStartPath, found);
             }
@@ -461,6 +686,17 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 platformStart = File.Exists(PlatformStartPath) ? JsonSerializer.Deserialize<PlatformSettings>(File.ReadAllText(PlatformStartPath), Json.Options) : null;
                 if (platformStart is null) { output.WriteLine("Abbruch ohne Schreibzugriff: plattform-start.json fehlt; der Ausgangszustand ist unbekannt."); return false; }
                 var open = File.Exists(PlatformCheckpointPath) ? new FileStateStore<PlatformState>(PlatformCheckpointPath).Load() : null;
+                if (open is { Procedure: not 2 })
+                {
+                    output.WriteLine("Abbruch ohne Schreibzugriff: Dieser Lauf hat Curve Shaper und Taktgrenze mit dem früheren Verfahren (bis 0.29) begonnen.");
+                    output.WriteLine("Er wird so nicht fortgesetzt. Menüpunkt 3 bietet an, sein CO-Ergebnis in einen neuen Lauf zu übernehmen (Befehl: tune --uebernehmen letzter).");
+                    return false;
+                }
+                if (request != PlatformRequest.None && open is not { Phase: PlatformPhase.Done, InFlight: null })
+                {
+                    output.WriteLine("Abbruch ohne Schreibzugriff: Ein Folgeschritt setzt einen abgeschlossenen Lauf voraus. Dieser Lauf ist es nicht; zuerst mit Menüpunkt 3 fortsetzen.");
+                    return false;
+                }
                 if (open is null)
                 {
                     // Phase 1 verändert diese Werte nie. Stehen sie anders als beim Start, stammt das nicht aus diesem Lauf.
@@ -489,6 +725,14 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         MappingFile? mapping = File.Exists(MappingFilePath) ? JsonSerializer.Deserialize<MappingFile>(File.ReadAllText(MappingFilePath), Json.Options) : null;
         try
         {
+            if (resume && File.Exists(PrecheckPath) && JsonSerializer.Deserialize<PrecheckFile>(File.ReadAllText(PrecheckPath), Json.Options) is { Status: "begonnen" or "nicht bestanden" or "abgebrochen" } pre)
+            {
+                output.WriteLine(pre.Status == "begonnen"
+                    ? "Dieser Lauf wurde während der Vorprüfung bei CO 0 unterbrochen. War das ein Einfrieren oder Neustart, liegt die Ursache nicht am Curve Optimizer, sondern zum Beispiel an RAM, Kühlung oder anderen UEFI-Einstellungen."
+                    : $"Die Vorprüfung bei CO 0 dieses Laufs ist {pre.Status}{(pre.Detail is null ? "" : " (" + pre.Detail + ")")}.");
+                output.WriteLine("Er wird nicht fortgesetzt. Es wurde nichts geschrieben. Bitte einen neuen Suchlauf starten (Menüpunkt 2).");
+                return false;
+            }
             if (resume)
             {
                 var since = whea.WheaSince(file.StartedUtc);
@@ -511,6 +755,12 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             }
             else
             {
+                if (precheck)
+                {
+                    view.Safe(v => v.Stage("Vorlauf: Vorprüfung bei CO 0 (ohne Schreiben)"));
+                    if (!RunPrecheck(loadFactory(), cfg.CoreCount, cfg.CoresPerCcd)) return false;
+                }
+                else Save(PrecheckPath, new PrecheckFile("übersprungen", null));
                 Save(MappingFilePath, new MappingFile("begonnen", null));
                 view.Safe(v => v.Stage("Vorlauf: Kernzuordnung (setzt je Kern kurz CO)"));
                 var result = new CoreMappingCheck(smu, loadFactory(), output, cfg.CoreCount).Run(plan.Cores, plan.MappingProbeOffset, plan.MappingSeconds);
@@ -552,7 +802,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 }
             }
             output.WriteLine("Die Suche beginnt.");
-            view.Safe(v => v.Stage("Phase 1: Curve Optimizer je Kern"));
+            view.Safe(v => v.Stage("Schritt 1: CO-Suche je Kern"));
 
             using var fileLog = new JsonlEventLog(new WallClock(file.StartedUtc, _now), EventsPath);
             IEventLog log = view is null ? fileLog : new ViewingEventLog(fileLog, view);
@@ -564,26 +814,24 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             if (plan.PlatformPhases && state.Phase == Phase.Done && state.FinalOffsets is { } phaseOne)
             {
                 output.WriteLine();
-                output.WriteLine("Phase 1 abgeschlossen. Es folgen Phase 2 (Curve Shaper) und Phase 3 (Taktgrenze).");
+                output.WriteLine(state.TakeoverNote ?? "CO-Suche abgeschlossen. Es folgt die Endprüfung; besteht sie nicht, wird mit dem Curve Shaper stabilisiert.");
                 output.WriteLine("  Ausgangspunkt CO je Kern: " + string.Join(",", phaseOne));
                 platformConfig = plan.ToPlatformConfig(phaseOne, state.NextTrialId);
                 if (plan.MeasureScatter)
                     platformConfig = platformConfig with { MinGainMHz = scatter?.Scatter.MeanGainMHz ?? 0, BoostMinGainMHz = scatter?.Scatter.CcdTopGainMHz ?? 0 };
-                // Kerne, die in Phase 1 nur durch ein Einfrieren gebremst wurden, bekommen einen Anhebungsversuch.
-                var lift = PlatformLift.From(state, phaseOne);
-                var existing = File.Exists(PlatformCheckpointPath) ? new FileStateStore<PlatformState>(PlatformCheckpointPath).Load() : null;
-                if (lift is not null && existing is not null && existing.ConfigHash == platformConfig.Hash())
-                    output.WriteLine("  Die Phasen 2 und 3 wurden mit einer älteren Version begonnen; sie laufen ohne den Anhebungsversuch des Curve Shapers weiter.");
-                else if (lift is not null)
+                var takeoverPath = Path.Combine(directory, TakeoverFileName);
+                if (File.Exists(takeoverPath) && JsonSerializer.Deserialize<TakeoverPlan>(File.ReadAllText(takeoverPath), Json.Options) is { } taken)
+                    platformConfig = platformConfig with { InitialTopLift = taken.TopLift, InitialIdleLift = taken.IdleLift };
+                view.Safe(v => v.Stage(request switch
                 {
-                    platformConfig = platformConfig with { Lift = lift };
-                    output.WriteLine("  Anhebungsversuch des Curve Shapers für " + string.Join(", ", lift.Cores.Select(c => $"Kern {c} (in Phase 1 bei {lift.ProbeCo[c]} eingefroren)")) + ".");
-                }
-                view.Safe(v => v.Stage("Phasen 2 und 3: Curve Shaper und Taktgrenze"));
+                    PlatformRequest.Deepen => "Folgeschritt: CO mit dem Curve Shaper tiefer versuchen",
+                    PlatformRequest.Boost => "Folgeschritt: Taktgrenze anheben",
+                    _ => "Schritt 2 und 3: Endprüfung, bei Bedarf Stabilisieren",
+                }));
                 IStateStore<PlatformState> platformStore = new FileStateStore<PlatformState>(PlatformCheckpointPath);
                 if (view is not null) platformStore = new ViewingPlatformStore(platformStore, view);
                 platformState = new PlatformRunner(platformConfig, smu, new AnnouncingPlatformPort(platform!, output), stress,
-                    platformStore, log, clock, stress.InterruptedPart, id => WriteConfirmed(EventsPath, id)).Run(resume: File.Exists(PlatformCheckpointPath));
+                    platformStore, log, clock, stress.InterruptedPart, id => WriteConfirmed(EventsPath, id), stress.InterruptedCore).Run(resume: File.Exists(PlatformCheckpointPath), request);
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -650,7 +898,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         else if (plan.PlatformPhases)
         {
             output.WriteLine();
-            output.WriteLine("Die Phasen 2 und 3 haben nicht begonnen, weil Phase 1 nicht regulär abgeschlossen ist.");
+            output.WriteLine("Die Endprüfung hat nicht begonnen, weil die CO-Suche nicht regulär abgeschlossen ist.");
         }
         output.WriteLine();
         output.Write(FailureOverview.Render(state, platformState));

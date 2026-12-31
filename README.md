@@ -1,7 +1,7 @@
-# CoTuner 0.29.2
+# CoTuner 0.30.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
-seine Tests besteht, danach Curve Shaper und Taktgrenze (Boost Override). Ziel: mehr Leistung bei stabilem
+seine Tests besteht, prüft das Ergebnis 60 Minuten und stabilisiert es bei Bedarf über den Curve Shaper. Ziel: mehr Leistung bei stabilem
 System. Im UEFI ändert das Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
 
 **Auf eigene Gefahr.** Die Suche senkt Spannungen ab, bis Tests scheitern. Der Rechner kann dabei einfrieren
@@ -26,9 +26,9 @@ dauerhafte Stabilität. Es gibt keine Gewährleistung (siehe `LICENSE`).
 
 **Einstellungen vor einem Suchlauf (im UEFI)**
 - Curve Optimizer: 0 auf allen Kernen. Das Programm prüft das und beginnt sonst nicht.
-- Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; die Suche geht dann von
+- Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; der Lauf geht dann von
   diesen Werten aus.
-- Taktgrenze (Boost Override): Standard. Für die Phasen Curve Shaper und Taktgrenze muss der gelesene Wert
+- Taktgrenze (Boost Override): Standard. Für Endprüfung und Stabilisieren muss der gelesene Wert
   zwischen 5750 und 5950 MHz liegen, sonst bleibt nur der Suchlauf mit CO.
 - SMT eingeschaltet, alle 16 Kerne aktiv.
 - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis gilt nur dafür.
@@ -45,9 +45,9 @@ in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bev
 
 | Punkt | Inhalt | Wirkung auf die CPU |
 |---|---|---|
-| 1 | Erklärung auf acht Seiten: Voraussetzungen, was verändert wird und warum, CO-Suche, Ablauf eines Tests, Einfrieren und Neustart, Endprüfung und Curve Shaper, Laufanzeige, Ergebnis und Bedienung | keine |
-| 2 | Suchlauf starten (fragt Umfang und CO-Startwert je CCD, zeigt den Plan, startet nach Bestätigung: "ja" ist vorbelegt, die Eingabetaste genügt) | schreibt |
-| 3 | Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren (Bestätigung wie Punkt 2) | schreibt |
+| 1 | Erklärung auf acht Seiten: Voraussetzungen, was verändert wird und warum, CO-Suche, Ablauf eines Tests, Einfrieren und Neustart, Endprüfung mit Stabilisieren und Folgeschritte, Laufanzeige, Ergebnis und Bedienung | keine |
+| 2 | Suchlauf starten (fragt Umfang, CO-Startwert je CCD, Taktregel und Vorprüfung bei CO 0, zeigt den Plan, startet nach Bestätigung: "ja" ist vorbelegt, die Eingabetaste genügt) | schreibt |
+| 3 | Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren (Bestätigung wie Punkt 2). An einem abgeschlossenen Lauf: Folgeschritte "CO tiefer versuchen" und "Taktgrenze anheben". Lauf einer Version bis 0.29: CO-Ergebnis in einen neuen Lauf übernehmen, der alte Ordner bleibt unverändert | schreibt |
 | 4 | Lauf abschließen: CO-Suche eines unterbrochenen Laufs beenden, wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen (zeigt die Werte je Kern, startet erst nach "ja") | schreibt |
 | 5 | Stabilitätstest der im UEFI eingetragenen Werte | keine |
 | 6 | Aktive Werte anzeigen und mit dem letzten Ergebnis vergleichen | keine |
@@ -73,26 +73,38 @@ der möglichen Eingaben. Die Taste Esc führt überall zurück, auch mitten in e
    Stürzt der Rechner ab, bevor die Testwerte bestätigt gesetzt sind, gibt es kein Ergebnis und der Test läuft
    erneut; erst der dritte solche Absturz in Folge mit denselben Werten zählt als Fehler.
    Über Menüpunkt 4 lässt sich die CO-Suche auch vorzeitig abschließen: Übernommen wird der beste Stand, der
-   als Ganzes einen Test bestanden hat; die Ansicht zeigt die Werte je Kern vor dem Start. Danach folgen
-   Endprüfung und die weiteren Phasen.
+   als Ganzes einen Test bestanden hat; die Ansicht zeigt die Werte je Kern vor dem Start. Danach folgt
+   die Endprüfung.
    **Taktregel:** Beim Start und bei jedem Fortsetzen fragt das Menü, was geschehen soll, wenn kein Taktgewinn
-   mehr messbar ist. "weitersuchen" (Vorgabe): Jeder Kern und jeder abgesenkte Curve-Shaper-Bereich sinkt bis
+   mehr messbar ist. "weitersuchen" (Vorgabe): Jeder Kern sinkt bis
    zu seiner Fehlergrenze; das ist effizienter (weniger Spannung), kostet aber mehr Einfrieren und Zeit.
-   "aufhören": Ein Kern oder Bereich sinkt nicht weiter, sobald der Takt über zwei Runden nicht mehr messbar
-   steigt; das ist kürzer und lässt mehr Reserve. Ein Wechsel auf "weitersuchen" nimmt nur die Kerne und
-   Bereiche wieder auf, die wegen fehlenden Taktgewinns beendet waren. Die Taktgrenze steigt in beiden Fällen
+   "aufhören": Ein Kern sinkt nicht weiter, sobald der Takt über zwei Runden nicht mehr messbar
+   steigt; das ist kürzer und lässt mehr Reserve. Ein Wechsel auf "weitersuchen" nimmt nur die Kerne
+   wieder auf, die wegen fehlenden Taktgewinns beendet waren. Die Taktgrenze steigt in beiden Fällen
    nur bei messbarem Taktgewinn.
-2. **Curve Shaper:** Nur die Taktbereiche Mittel, Hoch und Maximum werden abgesenkt: erst 1 Punkt, danach in
-   2er-Schritten, bei einem Fehler wird der Wert dazwischen geprüft. Minimum und Niedrig bleiben auf ihrem
-   Ausgangswert und werden nur angehoben, falls der Rechner im Leerlauf einfriert.
-   Anhebungsversuch: Ist ein Kern in Phase 1 nur an einem Einfrieren gescheitert (nicht an einem Rechenfehler),
-   werden zuerst Minimum und Niedrig um 3 Punkte angehoben und dieser Kern mit dem eingefrorenen Wert getestet.
-   Hilft das nicht, wird zurückgestellt und dasselbe mit dem Taktbereich Maximum versucht (höchstens +3).
-   Behalten wird ein Versuch nur, wenn der Test besteht und der Takt nicht messbar sinkt. Sonst bleibt es beim
-   Ergebnis der CO-Suche.
-3. **Taktgrenze:** in Schritten von 25 MHz höher, nur wenn stabil und messbar mehr Takt.
-4. **Schlussprüfung** des Gesamtergebnisses. Besteht sie nicht, gehen Taktgrenze, Curve Shaper und zuletzt CO
-   schrittweise zurück und sie läuft erneut, so oft wie nötig.
+   Auf Wunsch läuft vor allem anderen eine **Vorprüfung bei CO 0** (10 Minuten Lastwechsel und Leerlauf, ohne
+   Schreibzugriff). Besteht sie nicht, beginnt der Lauf nicht: Die Ursache liegt dann nicht am Curve Optimizer.
+   Ein voller Test der CO-Suche dauert 12 Minuten: 2 Aufwärmen, 8 Lastwechsel, 2 Volllast. Der Vortest weckt
+   den geprüften Kern am Ende mehrmals aus dem Leerlauf.
+2. **Endprüfung:** alle Werte gemeinsam 60 Minuten: 3 Aufwärmen, 30 Lastwechsel, 15 Leerlauf mit kurzem
+   Aufwecken einzelner Kerne, 12 Volllast. Besteht sie, ist der Lauf fertig und das Blatt wird geschrieben.
+3. **Stabilisieren**, nur wenn die Endprüfung nicht besteht; danach läuft sie erneut:
+   - Absturz im Lastwechsel oder beim Aufwärmen: Taktbereich Maximum des Curve Shapers um 2 anheben, höchstens
+     bis +6. Reicht das nicht, gehen alle Kerne 1 CO-Punkt zurück; Maximum bleibt.
+   - Einfrieren im Leerlauf, kurz nachdem ein Kern geweckt wurde: nur dieser Kern geht 1 CO-Punkt zurück.
+   - Einfrieren im Leerlauf ohne erkennbaren Kern: Minimum und Niedrig um 3 anheben, höchstens bis +15.
+   - Absturz unter Volllast: alle Kerne gehen 1 CO-Punkt zurück.
+   - Rechenfehler mit eindeutigem Kern: nur dieser Kern geht 1 CO-Punkt zurück.
+   - Unklares Ergebnis: Wiederholung, nichts ändert sich.
+   Curve Shaper plus CO bleibt bei jedem Kern höchstens 0 (kein Kern über Werksspannung, unter der Annahme, dass
+   sich beide Werte addieren). Nimmt die CPU eine Anhebung nicht an, geht stattdessen CO zurück. Hat die
+   Endprüfung mit angehobenem Maximum bestanden, wird einmal Maximum 1 Punkt tiefer geprüft.
+   Der Curve Shaper wird nicht mehr abgesenkt; alle drei Temperaturstufen erhalten denselben Wert.
+4. **Folgeschritte**, freiwillig, über Menüpunkt 3 an einem abgeschlossenen Lauf:
+   - "CO tiefer versuchen": Maximum anheben und CO aller Kerne schrittweise senken, je Stufe eine Endprüfung,
+     bis eine scheitert. Der letzte bestandene Stand bleibt das Ergebnis.
+   - "Taktgrenze anheben": in Schritten von 25 MHz, nur wenn stabil und messbar mehr Takt; danach wieder eine
+     Endprüfung. Besteht sie nicht, gilt wieder das letzte bestandene Ergebnis.
 
 Während Suchlauf, Stabilitätstest und Probelauf zeigt das Fenster eine feste Anzeige, die sich an Ort und Stelle
 aktualisiert: Abschnitt, laufender Test mit Fortschritt, Temperatur, je Kern der bestätigte und der gerade
@@ -191,5 +203,6 @@ Das Skript schreibt `app\` und `CoTuner.exe` im Hauptordner neu. Ein Bau direkt 
 ## Stand der Erprobung
 
 Die Testsuite prüft die Logik gegen eine nachgebildete CPU. Auf Hardware ist das Programm nur an einem einzelnen
-Ryzen 9 9950X3D und dort nicht vollständig erprobt; ein kompletter Suchlauf über alle Phasen steht noch aus.
+Ryzen 9 9950X3D und dort nicht vollständig erprobt; ein kompletter Suchlauf über alle Schritte steht noch aus. Das Verfahren ab 0.30.0 (Endprüfung mit Stabilisieren
+über den Curve Shaper) ist bisher nur gegen die nachgebildete CPU geprüft.
 Was im Einzelnen offen ist, steht in `Quelltext\docs\ARCHITEKTUR.md`, Abschnitt 9.

@@ -86,7 +86,7 @@ public sealed record Observation(OutcomeKind Kind, double ElapsedMinutes, int? W
     public double?[]? CoreLightMHz { get; init; }
     /// <summary>Je Kern der effektive Takt unter leichter Last (ein Thread, skalar); Messgrösse für die Taktgrenze. null = nicht gemessen.</summary>
     public double?[]? CoreTopMHz { get; init; }
-    /// <summary>Testteil, in dem das Ergebnis entstand: "Volllast", "Lastwechsel" oder "Leerlauf"; null = unbekannt.</summary>
+    /// <summary>Testteil, in dem das Ergebnis entstand: "Aufwärmen", "Lastwechsel", "Leerlauf" oder "Volllast"; null = unbekannt.</summary>
     public string? Part { get; init; }
     /// <summary>Lastart des fehlgeschlagenen Lastprozesses: "schwere Last" oder "leichte Last"; null = unbekannt oder kein Lastprozess.</summary>
     public string? LoadKind { get; init; }
@@ -235,6 +235,8 @@ public sealed class TunerState
     public string? PausedDetail { get; set; }
     /// <summary>Gesetzt, wenn die Suche auf Wunsch vorzeitig abgeschlossen wurde: was dabei übernommen wurde.</summary>
     public string? EarlyFinishNote { get; set; }
+    /// <summary>Gesetzt, wenn dieser Stand aus einem anderen Lauf übernommen wurde: woher und was.</summary>
+    public string? TakeoverNote { get; set; }
     /// <summary>Kerne, deren neuer Wert in dieser Runde den Vortest bestanden hat (noch nicht bestätigt).</summary>
     public List<int> PrePassed { get; set; } = [];
     public List<CoreState> Cores { get; set; } = [];

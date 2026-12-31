@@ -18,6 +18,10 @@ public static class FailureOverview
                 PlatformTrialKind.Shaper => ("Phase 2 (Curve Shaper)", $"Taktbereich {(h.Region is { } r && r < ZenReadout.Tiers.Length ? ZenReadout.Tiers[r] : h.Region?.ToString(CultureInfo.InvariantCulture))}"),
                 PlatformTrialKind.Boost => ("Phase 3 (Taktgrenze)", $"Taktgrenze {h.BoostLimitMHz} MHz"),
                 PlatformTrialKind.Lift => ("Phase 2 (Curve Shaper)", "Anhebung für gebremste Kerne"),
+                PlatformTrialKind.Stabilize => ("Endprüfung", "Endprüfung, bei Bedarf Stabilisieren"),
+                PlatformTrialKind.Trim => ("Endprüfung", "Maximum 1 Punkt tiefer"),
+                PlatformTrialKind.Deepen => ("Folgeschritt CO tiefer", "Endprüfung mit tieferem CO"),
+                _ when platform.Procedure == 2 => ("Folgeschritt Taktgrenze", "Endprüfung"),
                 _ => ("Schlussprüfung", "Schlussprüfung"),
             };
             list.Add(new FailureRecord(phase, h.Trial, test, h.Outcome, h.Co, h.Shaper, h.BoostLimitMHz, h.SuspectCores, h.Detail, h.Decision));
@@ -95,17 +99,16 @@ public static class TransferSheet
         if (!complete)
         {
             sb.AppendLine();
-            sb.AppendLine("Der Lauf ist nicht mit bestandener Schlussprüfung beendet. Es gibt deshalb keinen Wertesatz zum Übertragen.");
+            sb.AppendLine("Der Lauf ist nicht mit bestandener Endprüfung beendet. Es gibt deshalb keinen Wertesatz zum Übertragen.");
             if ((co.PausedDetail ?? platform?.PausedDetail) is { } paused)
                 sb.AppendLine("Der Lauf wurde ohne Stabilitätsergebnis unterbrochen und kann fortgesetzt werden: " + paused);
-            sb.AppendLine("Stand: " + (co.Phase != Phase.Done ? $"Phase 1 (CO) {co.Phase}{(co.HaltDetail is null ? "" : ": " + co.HaltDetail)}"
-                : platform is null ? "Phase 1 abgeschlossen, Phasen 2 und 3 nicht begonnen"
-                : $"Phasen 2 und 3 {platform.Phase}{(platform.HaltDetail is null ? "" : ": " + platform.HaltDetail)}"));
+            sb.AppendLine("Stand: " + (co.Phase != Phase.Done ? $"CO-Suche {co.Phase}{(co.HaltDetail is null ? "" : ": " + co.HaltDetail)}"
+                : platform is null ? "CO-Suche abgeschlossen, Endprüfung nicht begonnen"
+                : $"Endprüfung und Stabilisieren {platform.Phase}{(platform.HaltDetail is null ? "" : ": " + platform.HaltDetail)}"));
             if (co.FinalOffsets is not null && platformPlanned)
             {
                 sb.AppendLine();
-                sb.AppendLine("Zwischenstand, nur zur Information: Die CO-Suche allein hat ihre Endprüfung mit diesen Werten bestanden");
-                sb.AppendLine("(Curve Shaper und Taktgrenze dabei unverändert):");
+                sb.AppendLine("Zwischenstand, nur zur Information: Ergebnis der CO-Suche, als Ganzes noch NICHT 60 Minuten geprüft:");
                 sb.AppendLine("  " + string.Join(",", co.FinalOffsets.Select(Signed)));
             }
             sb.AppendLine();
@@ -113,9 +116,9 @@ public static class TransferSheet
             return sb.ToString();
         }
 
-        sb.AppendLine("Status:   Schlussprüfung bestanden. Alle Werte unten wurden GEMEINSAM getestet und gehören zusammen.");
+        sb.AppendLine("Status:   Endprüfung bestanden. Alle Werte unten wurden GEMEINSAM getestet und gehören zusammen.");
         sb.AppendLine();
-        sb.AppendLine("A. GEMESSEN: dieser Wertesatz hat die Schlussprüfung bestanden");
+        sb.AppendLine("A. GEMESSEN: dieser Wertesatz hat die Endprüfung bestanden");
         sb.AppendLine(new string('-', 78));
         sb.AppendLine();
         sb.AppendLine("1. Curve Optimizer je Kern (negativ = weniger Spannung)");
@@ -162,8 +165,9 @@ public static class TransferSheet
         sb.AppendLine("- Kernzählung: Kern 0 bis 7 = CCD0, Kern 8 bis 15 = CCD1, wie in Windows und in der Kernzuordnungsprüfung des Laufs.");
         sb.AppendLine("- Bestanden heisst: in diesem Lauf kein Fehler. Das ist kein Nachweis dauerhafter Stabilität. Nach dem Übertragen");
         sb.AppendLine("  das System im Alltag beobachten; bei Einfrieren im Leerlauf zuerst auf Satz B gehen.");
-        sb.AppendLine("- Positive Werte im Curve Shaper (nur in den Taktbereichen Minimum und Niedrig möglich) stammen aus einem Einfrieren");
-        sb.AppendLine("  im Leerlauf während des Laufs: Dort wurde ein Teil der CO-Absenkung zurückgenommen.");
+        sb.AppendLine("- Positive Werte im Curve Shaper geben einem Taktbereich Spannung zurück: Minimum und Niedrig nach einem Einfrieren");
+        sb.AppendLine("  im Leerlauf, Maximum nach einem Absturz unter wechselnder Last. Im UEFI mit Vorzeichen \"+\" (Positive) eintragen.");
+        sb.AppendLine("  Ob Bereich 0 bis 4 des Programms den UEFI-Feldern Min bis Max entspricht, ist nur aus einer Quelle belegt.");
         sb.AppendLine("- Nach dem Übertragen: den reinen Stabilitätstest starten (Menüpunkt Stabilitätstest oder \"stability-test\").");
         sb.AppendLine("  Er vergleicht die aktiven Werte mit diesem Blatt und ändert nichts.");
         sb.AppendLine("- Die Werte gelten für dieses System in diesem Zustand (Kühlung, UEFI-Version, Leistungsgrenzen).");

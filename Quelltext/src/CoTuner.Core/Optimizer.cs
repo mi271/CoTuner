@@ -169,6 +169,14 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
                 }
 
                 case Phase.FinalValidation:
+                    if (cfg.SkipFinalValidation)
+                    {
+                        // Die Endprüfung dieses Stands folgt ausserhalb der CO-Suche, dort mit Leerlaufphase und Curve Shaper.
+                        s.FinalOffsets = FinalVector(s);
+                        s.Phase = Phase.Done;
+                        log.Write("search_finished", new { offsets = s.FinalOffsets, finalValidation = "folgt mit Curve Shaper" });
+                        continue;
+                    }
                     return NewTrial(s, TrialKind.FinalValidation, FinalVector(s), cfg.FinalValidationMinutes);
             }
         }

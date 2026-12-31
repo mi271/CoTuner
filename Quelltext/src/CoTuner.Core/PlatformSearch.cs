@@ -151,6 +151,27 @@ public sealed record PlatformConfig
     /// <summary>Höchster Wert, auf den der Taktbereich Maximum angehoben werden darf. Bewusst eng: nur für den Anhebungsversuch.</summary>
     public const int HardMaxRegionLift = 3;
 
+    /// <summary>
+    /// Verfahren ab 0.30.0: Die lange Endprüfung läuft hier statt in der CO-Suche. Scheitert sie, wird zuerst der Curve Shaper
+    /// angehoben (Absturz im Leerlauf: Minimum und Niedrig; Absturz beim Aufwärmen oder im Lastwechsel: Maximum), erst danach
+    /// geht CO zurück. Das Absenken über den Curve Shaper und der Anhebungsversuch entfallen. Nicht Teil des Prüfwerts.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Stabilize { get; init; }
+    /// <summary>Höchster Wert des Taktbereichs Maximum beim Stabilisieren. Einzige Stelle, an der diese Grenze steht.</summary>
+    public const int HardTopLiftCeiling = 6;
+    [System.Text.Json.Serialization.JsonIgnore] public int TopLiftCeiling { get; init; } = HardTopLiftCeiling;
+    /// <summary>Anhebung des Taktbereichs Maximum je Fehlschlag, in Punkten.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int TopLiftStep { get; init; } = 2;
+    /// <summary>Anhebungen, mit denen ein aus einem früheren Lauf übernommener Stand beginnt (dort sind die Abstürze schon belegt).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int InitialTopLift { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public int InitialIdleLift { get; init; }
+    /// <summary>So viele Punkte darf "CO tiefer versuchen" höchstens unter das Ergebnis der CO-Suche gehen.</summary>
+    public const int MaxDeepenDepth = 10;
+    /// <summary>Untergrenze des Laufs für CO; "CO tiefer versuchen" unterschreitet sie nicht.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int CoFloor { get; init; } = HardCoFloor;
+    /// <summary>Tiefster CO-Wert, den "CO tiefer versuchen" für diesen Kern prüfen darf.</summary>
+    public int DeepenFloor(int core) => Math.Min(StartCo[core], Math.Max(Math.Max(HardCoFloor, CoFloor), StartCo[core] - MaxDeepenDepth));
+
     public int IdleCap => StartCo.Length == 0 ? 0 : Math.Max(0, Math.Min(Math.Min(IdleShaperCeiling, HardIdleShaperCeiling), CoReference - StartCo.Max() - MaxCoRelaxPerCore));
 
     public const int HardCoFloor = -50;
@@ -174,8 +195,12 @@ public sealed record PlatformConfig
         if (IdleMinutes < 0 || IdleMinutes > Minutes / 2 || FinalIdleMinutes < 0 || FinalIdleMinutes > FinalMinutes / 2) e.Add("Leerlaufanteil höchstens die Hälfte der Testdauer.");
         if (IdleShaperStep is < 1 or > 5) e.Add("IdleShaperStep ausserhalb 1..5.");
         if (IdleShaperCeiling is < 0 or > HardIdleShaperCeiling) e.Add($"IdleShaperCeiling ausserhalb 0..{HardIdleShaperCeiling}.");
+        if (TopLiftCeiling is < 0 or > HardTopLiftCeiling) e.Add($"TopLiftCeiling ausserhalb 0..{HardTopLiftCeiling}.");
+        if (TopLiftStep is < 1 or > 3) e.Add("TopLiftStep ausserhalb 1..3.");
+        if (InitialTopLift < 0 || InitialTopLift > TopLiftCeiling || InitialIdleLift < 0 || InitialIdleLift > HardIdleShaperCeiling) e.Add("Übernommene Anhebung ausserhalb des zulässigen Rahmens.");
         if (Lift is { } lift)
         {
+            if (Stabilize) e.Add("Der Anhebungsversuch gehört zum früheren Verfahren und ist mit dem Stabilisieren nicht kombinierbar.");
             if (lift.Points is < 1 or > HardMaxRegionLift) e.Add($"Lift.Points ausserhalb 1..{HardMaxRegionLift}.");
             if (lift.Cores.Length == 0 || lift.ProbeCo.Length != StartCo.Length) e.Add("Lift: Kerne oder Testwerte fehlen.");
             else
@@ -240,9 +265,12 @@ public sealed record PlatformLift(int[] Cores, int[] ProbeCo, int Points = 3)
     }
 }
 
-public enum PlatformPhase { Baseline, Shaper, Boost, Final, Done, Halted, Lift }
+public enum PlatformPhase { Baseline, Shaper, Boost, Final, Done, Halted, Lift, Stabilize, Trim, Deepen }
 
-public enum PlatformTrialKind { Baseline, Shaper, Boost, Final, Lift }
+/// <summary>Folgeschritt, den der Benutzer für einen abgeschlossenen Lauf wählt.</summary>
+public enum PlatformRequest { None, Deepen, Boost }
+
+public enum PlatformTrialKind { Baseline, Shaper, Boost, Final, Lift, Stabilize, Trim, Deepen }
 
 public sealed record PlatformTrial
 {
@@ -318,6 +346,25 @@ public sealed class PlatformState
     public List<string> LiftNotes { get; set; } = [];
     /// <summary>Der behaltene Versuch (0 = untere Taktbereiche, 1 = Maximum), null = keiner.</summary>
     public int? LiftKept { get; set; }
+    /// <summary>Verfahren, mit dem dieser Stand begonnen wurde: 0 = bis 0.29 (Curve Shaper absenken), 2 = ab 0.30.0 (Stabilisieren).</summary>
+    public int Procedure { get; set; }
+    /// <summary>Wie oft der Taktbereich Maximum nach einem Absturz unter wechselnder Last angehoben wurde.</summary>
+    public int TopReliefs { get; set; }
+    /// <summary>Die CPU hat eine Anhebung des Taktbereichs Maximum nicht angenommen: danach geht nur noch CO zurück.</summary>
+    public bool TopRaiseRefused { get; set; }
+    /// <summary>Der Versuch, den Taktbereich Maximum nach bestandener Prüfung einen Punkt zurückzunehmen, ist erledigt.</summary>
+    public bool TrimDone { get; set; }
+    /// <summary>Letzter Stand, der die lange Prüfung bestanden hat; null, solange keiner bestanden hat.</summary>
+    public int[]? PassedCo { get; set; }
+    public int[]? PassedShaper { get; set; }
+    public int? PassedBoostMHz { get; set; }
+    /// <summary>"CO tiefer versuchen": Werte des anstehenden Tests.</summary>
+    public int[]? DeepenCo { get; set; }
+    public int[]? DeepenShaper { get; set; }
+    /// <summary>Kerne, die bei "CO tiefer versuchen" nicht weiter sinken, weil der Rechner beim Aufwecken dieses Kerns eingefroren ist.</summary>
+    public List<int> DeepenFixed { get; set; } = [];
+    /// <summary>Je Schritt des Stabilisierens und der Folgeschritte eine Zeile für den Bericht.</summary>
+    public List<string> StepNotes { get; set; } = [];
     public PlatformTrial? InFlight { get; set; }
     /// <summary>Ob das Setzen der Werte des laufenden Tests durch Zurücklesen bestätigt ist; null bei Ständen vor 0.29.0.</summary>
     public bool? InFlightWritten { get; set; }
@@ -347,7 +394,9 @@ public static class PlatformGuard
         {
             // In diesen Phasen wird CO nie tiefer gesetzt als das Ergebnis der Phase 1. Einzige Ausnahme: der Anhebungsversuch
             // für die dort genannten Kerne, und nur bis zu dem Wert, an dem sie in Phase 1 gescheitert sind.
-            var floor = cfg.Lift is { } lift && lift.Cores.Contains(i) && i < lift.ProbeCo.Length
+            // Ab 0.30.0 zusätzlich: "CO tiefer versuchen", begrenzt auf wenige Punkte unter dem Ergebnis der CO-Suche.
+            var floor = cfg.Stabilize ? cfg.DeepenFloor(i)
+                : cfg.Lift is { } lift && lift.Cores.Contains(i) && i < lift.ProbeCo.Length
                 ? Math.Max(Math.Min(cfg.StartCo[i], lift.ProbeCo[i]), Math.Max(cfg.StartCo[i] - PlatformLift.MaxDepth, PlatformConfig.HardCoFloor)) : cfg.StartCo[i];
             if (co[i] < floor || co[i] > cfg.CoReference)
                 throw new GuardViolationException($"Kern {i}: CO {co[i]} liegt ausserhalb [{floor}, {cfg.CoReference}].");
@@ -358,11 +407,16 @@ public static class PlatformGuard
             var low = Math.Min(state.ShaperStart[r], Math.Max(cfg.ShaperFloor, PlatformConfig.HardShaperFloor));
             // Nur die unteren Taktbereiche dürfen über den Startwert steigen, und nur bis zur Leerlauf-Obergrenze.
             // Der Bereich Maximum (der letzte) darf nur im Anhebungsversuch steigen, höchstens um dessen Punkte und nie über +3.
+            // Beim Stabilisieren darf Maximum bis zur dort festgelegten Grenze steigen.
             var high = r < PlatformConfig.IdleRegions ? Math.Max(state.ShaperStart[r], cfg.IdleCap)
+                : r == s.Shaper.Length - 1 && cfg.Stabilize ? Math.Max(state.ShaperStart[r], Math.Min(cfg.TopLiftCeiling, PlatformConfig.HardTopLiftCeiling))
                 : r == s.Shaper.Length - 1 && cfg.Lift is { } l ? Math.Max(state.ShaperStart[r], Math.Min(PlatformConfig.HardMaxRegionLift, state.ShaperStart[r] + Math.Min(l.Points, PlatformConfig.HardMaxRegionLift)))
                 : state.ShaperStart[r];
             if (s.Shaper[r] < low || s.Shaper[r] > high)
                 throw new GuardViolationException($"Curve Shaper Bereich {r}: Wert {s.Shaper[r]} liegt ausserhalb [{low}, {high}].");
+            // Ein angehobener Bereich darf zusammen mit CO bei keinem Kern über der Werksspannung liegen.
+            if (s.Shaper[r] > Math.Max(0, state.ShaperStart[r]) && s.Shaper[r] + co.Max() > cfg.CoReference)
+                throw new GuardViolationException($"Curve Shaper Bereich {r}: {s.Shaper[r]} plus CO {co.Max()} läge über {cfg.CoReference}.");
         }
         var maxBoost = state.BoostStartMHz + Math.Min(cfg.MaxBoostRaiseMHz, PlatformConfig.HardMaxBoostRaiseMHz);
         if (s.BoostLimitMHz < state.BoostStartMHz || s.BoostLimitMHz > maxBoost)
@@ -394,8 +448,24 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         {
             switch (s.Phase)
             {
+                case PlatformPhase.Baseline when cfg.Stabilize:
+                    s.Phase = PlatformPhase.Stabilize;
+                    continue;
                 case PlatformPhase.Baseline:
                     return Trial(s, PlatformTrialKind.Baseline, s.Co, s.Shaper, s.BoostLimitMHz, null, cfg.Minutes);
+                case PlatformPhase.Stabilize:
+                    return Trial(s, PlatformTrialKind.Stabilize, s.Co, s.Shaper, s.BoostLimitMHz, null, cfg.FinalMinutes);
+                case PlatformPhase.Trim:
+                {
+                    var top = s.Shaper.Length - 1;
+                    if (s.TrimDone || s.Shaper[top] <= s.ShaperStart[top]) { FinishStabilize(s); continue; }
+                    var trimmed = (int[])s.Shaper.Clone();
+                    trimmed[top]--;
+                    return Trial(s, PlatformTrialKind.Trim, s.Co, trimmed, s.BoostLimitMHz, top, cfg.FinalMinutes);
+                }
+                case PlatformPhase.Deepen:
+                    if (s.DeepenCo is not { } deeper || s.DeepenShaper is not { } deeperShaper) { EndDeepen(s, "kein tieferer Wert mehr möglich"); continue; }
+                    return Trial(s, PlatformTrialKind.Deepen, deeper, deeperShaper, s.BoostLimitMHz, null, cfg.FinalMinutes);
                 case PlatformPhase.Lift:
                     if (cfg.Lift is not { } lift || s.LiftStage >= 2 || LiftCandidate(s, lift) is not { } lifted)
                     {
@@ -456,6 +526,11 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
                         continue;
                     }
                     return Trial(s, PlatformTrialKind.Boost, s.CoTrial ?? s.Co, s.Shaper, limit, null, cfg.Minutes);
+                case PlatformPhase.Final when cfg.Stabilize && IsPassedState(s):
+                    // Genau dieser Stand hat die lange Prüfung schon bestanden: kein zweiter Test.
+                    s.Phase = PlatformPhase.Done;
+                    log.Write("platform_phase", new { phase = s.Phase, reason = "Stand unverändert seit der bestandenen Prüfung" });
+                    continue;
                 case PlatformPhase.Final:
                     return Trial(s, PlatformTrialKind.Final, s.Co, s.Shaper, s.BoostLimitMHz, null, cfg.FinalMinutes);
                 default:
@@ -477,12 +552,12 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         }
         else if (o.Kind == OutcomeKind.ToolError && cfg.PauseWhenUnclear)
             decision = Pause(s, t, PauseText.Tool(t.Id, s.ToolErrorRetries, o.Detail));
-        else if (o.Kind == OutcomeKind.Hang && cfg.PauseWhenUnclear && t.Kind is PlatformTrialKind.Baseline or PlatformTrialKind.Final)
+        else if (o.Kind == OutcomeKind.Hang && cfg.PauseWhenUnclear && t.Kind is PlatformTrialKind.Baseline or PlatformTrialKind.Final or PlatformTrialKind.Stabilize or PlatformTrialKind.Trim or PlatformTrialKind.Deepen)
         {
             // Kein klares Ergebnis und kein Kandidat, der sich verwerfen liesse: einmal wiederholen, dann fortsetzbar unterbrechen.
             var test = $"{t.Kind}|{t.BoostLimitMHz}|{string.Join(',', t.Shaper)}|{string.Join(',', t.Co)}";
             var again = s.HungTest == test;
-            decision = again ? Pause(s, t, PauseText.Hang(t.Id, t.Kind == PlatformTrialKind.Final ? "Schlussprüfung" : "Eingangstest vor dem Curve Shaper"))
+            decision = again ? Pause(s, t, PauseText.Hang(t.Id, t.Kind switch { PlatformTrialKind.Final => "Schlussprüfung", PlatformTrialKind.Baseline => "Eingangstest vor dem Curve Shaper", _ => "Endprüfung" }))
                 : "Lastprogramm reagierte nicht mehr: kein Ergebnis, Test wird einmal wiederholt";
             s.HungTest = again ? null : test;
         }
@@ -496,10 +571,23 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             decision = "Absturzgrenze erreicht, Lauf angehalten";
             Halt(s, $"Mehr als {cfg.MaxSystemCrashes} Systemabstürze.");
         }
-        else if (o.Kind == OutcomeKind.SystemCrash && o.Part == "Leerlauf" && t.Kind != PlatformTrialKind.Lift && !(t.Kind == PlatformTrialKind.Shaper && t.Region < PlatformConfig.IdleRegions) && (IdleRelief(s) ?? IdleCoRelief(s)) is { } relief)
+        else if (cfg.Stabilize && o.Kind == OutcomeKind.SystemCrash && o.Part == "Leerlauf" && t.Kind is not (PlatformTrialKind.Lift or PlatformTrialKind.Trim or PlatformTrialKind.Deepen)
+                 && o.SuspectCores is [var woken] && woken >= 0 && woken < s.Co.Length && s.Co[woken] < cfg.CoReference)
+        {
+            // Der Rechner fror ein, während genau dieser Kern aus der Ruhe geweckt wurde: Nur er geht zurück, der Test läuft erneut.
+            s.Co[woken]++;
+            s.CoTrial = null;
+            MakeRoom(s);
+            s.FinalRelaxations++;
+            decision = $"Einfrieren im Leerlauf beim Aufwecken von Kern {woken}: nur dieser Kern geht auf {s.Co[woken]} zurück, gleicher Test wird wiederholt";
+            s.StepNotes.Add(decision);
+            log.Write("idle_core_relief", new { core = woken, co = s.Co });
+        }
+        else if (o.Kind == OutcomeKind.SystemCrash && o.Part == "Leerlauf" && t.Kind is not (PlatformTrialKind.Lift or PlatformTrialKind.Trim or PlatformTrialKind.Deepen) && !(t.Kind == PlatformTrialKind.Shaper && t.Region < PlatformConfig.IdleRegions) && (IdleRelief(s) ?? IdleCoRelief(s)) is { } relief)
         {
             // Einfrieren im Leerlauf sagt nichts über den gerade geprüften Schritt unter Last: erst den Leerlauf entschärfen, dann denselben Test erneut.
             decision = relief;
+            if (cfg.Stabilize) s.StepNotes.Add(relief);
         }
         else
         {
@@ -509,6 +597,9 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
                 PlatformTrialKind.Shaper => ApplyShaper(s, t, o, light),
                 PlatformTrialKind.Boost => ApplyBoost(s, t, o, light),
                 PlatformTrialKind.Lift => ApplyLift(s, t, o, light),
+                PlatformTrialKind.Stabilize => ApplyStabilize(s, o, light),
+                PlatformTrialKind.Trim => ApplyTrim(s, t, o, light),
+                PlatformTrialKind.Deepen => ApplyDeepen(s, t, o, light),
                 _ => ApplyFinal(s, o, light),
             };
         }
@@ -596,13 +687,13 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
     /// Eingangstest nicht bestanden, Regel wie bei der Endprüfung der CO-Suche: Ein eindeutiger Kern geht einen Punkt zurück,
     /// sonst alle in Frage kommenden; danach läuft der Eingangstest erneut.
     /// </summary>
-    private string RelaxAfterBaseline(PlatformState s, Observation o)
+    private string RelaxAfterBaseline(PlatformState s, Observation o, string test = "Eingangstest")
     {
         var lowered = Enumerable.Range(0, s.Co.Length).Where(c => s.Co[c] < cfg.CoReference).ToArray();
         if (lowered.Length == 0)
         {
-            Halt(s, "Eingangstest auch mit CO auf dem Rückfallwert nicht bestanden; Ursache liegt nicht in den gesuchten Werten.");
-            return "Eingangstest nicht bestanden, Lauf angehalten";
+            Halt(s, $"{test} auch mit CO auf dem Rückfallwert nicht bestanden; Ursache liegt nicht in den gesuchten Werten.");
+            return $"{test} nicht bestanden, Lauf angehalten";
         }
         var relaxed = o.Kind == OutcomeKind.ComputeError && o.SuspectCores is { Length: > 0 } group ? lowered.Where(group.Contains).ToArray() : lowered;
         if (relaxed.Length == 0) relaxed = lowered;
@@ -610,8 +701,8 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         MakeRoom(s);
         log.Write("baseline_relaxed", new { cores = relaxed, co = s.Co, reason = o.Kind });
         return relaxed.Length == 1
-            ? $"Eingangstest nicht bestanden: Kern {relaxed[0]} geht auf {s.Co[relaxed[0]]} zurück, Test wird wiederholt"
-            : $"Eingangstest nicht bestanden: {(relaxed.Length == lowered.Length ? "alle abgesenkten Kerne" : "Kern " + string.Join(", ", relaxed))} einen Punkt zurück, Test wird wiederholt";
+            ? $"{test} nicht bestanden: Kern {relaxed[0]} geht auf {s.Co[relaxed[0]]} zurück, Test wird wiederholt"
+            : $"{test} nicht bestanden: {(relaxed.Length == lowered.Length ? "alle abgesenkten Kerne" : "Kern " + string.Join(", ", relaxed))} einen Punkt zurück, Test wird wiederholt";
     }
 
     private string ApplyBaseline(PlatformState s, Observation o, double? light)
@@ -647,23 +738,257 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
     public bool ReplaceRefusedIdleRaise(PlatformState s, PlatformTrial t, PlatformSettings back)
     {
         if (s.IdleRaiseFrom is not { } from || back.BoostLimitMHz != t.BoostLimitMHz || back.Shaper.Length != t.Shaper.Length) return false;
+        var top = t.Shaper.Length - 1;
+        bool idleRefused = false, topRefused = false;
         for (var r = 0; r < t.Shaper.Length; r++)
-            if (back.Shaper[r] != t.Shaper[r] && (r >= PlatformConfig.IdleRegions || t.Shaper[r] <= from[r])) return false;
-        for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, s.Shaper.Length); r++)
         {
-            if (s.Shaper[r] <= from[r]) continue;
-            s.Shaper[r] = from[r];
-            s.RegionResult[r] = "Anhebung nach Einfrieren im Leerlauf von der CPU nicht angenommen";
+            if (back.Shaper[r] == t.Shaper[r]) continue;
+            if (t.Shaper[r] <= from[r]) return false;
+            if (r < PlatformConfig.IdleRegions) idleRefused = true;
+            else if (cfg.Stabilize && r == top) topRefused = true;
+            else return false;
+        }
+        if (!idleRefused && !topRefused && cfg.Stabilize) return false;
+        if (idleRefused || !cfg.Stabilize)
+        {
+            for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, s.Shaper.Length); r++)
+            {
+                if (s.Shaper[r] <= from[r]) continue;
+                s.Shaper[r] = from[r];
+                s.RegionResult[r] = "Anhebung nach Einfrieren im Leerlauf von der CPU nicht angenommen";
+            }
+            s.IdleRaiseRefused = true;
+        }
+        if (topRefused)
+        {
+            s.Shaper[top] = from[top];
+            s.RegionResult[top] = "Anhebung nach Absturz unter wechselnder Last von der CPU nicht angenommen";
+            s.TopRaiseRefused = true;
         }
         s.IdleRaiseFrom = null;
-        s.IdleRaiseRefused = true;
         var lowered = s.Co.Any(v => v < cfg.CoReference);
-        if (lowered) { RelaxAllCo(s); s.CoTrial = null; s.IdleCoReliefs++; }
-        var decision = "Einfrieren im Leerlauf: Die CPU hat die Anhebung des Curve Shapers nicht angenommen" + (lowered ? $"; stattdessen CO aller Kerne einen Punkt zurück auf [{string.Join(" ", s.Co)}], Test wird wiederholt" : ", Test wird ohne sie wiederholt");
+        if (lowered) { RelaxAllCo(s); s.CoTrial = null; if (idleRefused || !cfg.Stabilize) s.IdleCoReliefs++; }
+        var what = topRefused && !idleRefused ? "Absturz unter wechselnder Last" : "Einfrieren im Leerlauf";
+        var decision = $"{what}: Die CPU hat die Anhebung des Curve Shapers nicht angenommen" + (lowered ? $"; stattdessen CO aller Kerne einen Punkt zurück auf [{string.Join(" ", s.Co)}], Test wird wiederholt" : ", Test wird ohne sie wiederholt");
+        if (cfg.Stabilize) s.StepNotes.Add(decision);
         s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, OutcomeKind.ToolError, null, null, decision)
             { Detail = $"Gesetzt Curve Shaper [{string.Join(" ", t.Shaper)}], gelesen [{string.Join(" ", back.Shaper)}]. Kein Test gelaufen." });
         log.Write("idle_raise_refused", new { trial = t.Id, shaper = t.Shaper, readback = back.Shaper, co = s.Co });
         return true;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------
+    // Verfahren ab 0.30.0: Endprüfung mit Stabilisieren über den Curve Shaper, danach auf Wunsch die Folgeschritte.
+    // ---------------------------------------------------------------------------------------------------------------------
+
+    private static string Signed(int v) => v.ToString("+0;-0;0", CultureInfo.InvariantCulture);
+
+    private bool IsPassedState(PlatformState s) =>
+        s.PassedCo is { } co && s.PassedShaper is { } shaper && s.PassedBoostMHz == s.BoostLimitMHz && co.SequenceEqual(s.Co) && shaper.SequenceEqual(s.Shaper);
+
+    private static void SetPassed(PlatformState s)
+    {
+        s.PassedCo = (int[])s.Co.Clone();
+        s.PassedShaper = (int[])s.Shaper.Clone();
+        s.PassedBoostMHz = s.BoostLimitMHz;
+    }
+
+    /// <summary>
+    /// Hebt den Taktbereich Maximum um einen Schritt an (mehr Spannung bei hohem Takt), höchstens bis zur festgelegten Grenze
+    /// und nie so weit, dass Curve Shaper plus CO bei einem Kern über 0 läge. Null, wenn nichts mehr anzuheben ist.
+    /// </summary>
+    private string? TopRelief(PlatformState s)
+    {
+        if (s.TopRaiseRefused) return null;
+        var top = s.Shaper.Length - 1;
+        var cap = Math.Min(Math.Min(cfg.TopLiftCeiling, PlatformConfig.HardTopLiftCeiling), cfg.CoReference - s.Co.Max());
+        var value = Math.Min(Math.Max(s.ShaperStart[top], cap), s.Shaper[top] + cfg.TopLiftStep);
+        if (value <= s.Shaper[top]) return null;
+        s.IdleRaiseFrom ??= (int[])s.Shaper.Clone();
+        s.Shaper[top] = value;
+        s.RegionResult[top] = $"nach Absturz unter wechselnder Last auf {Signed(value)} angehoben";
+        s.TopReliefs++;
+        log.Write("top_relief", new { shaper = s.Shaper, count = s.TopReliefs });
+        return $"Absturz beim Aufwärmen oder im Lastwechsel: Taktbereich Maximum auf {Signed(value)} angehoben, CO bleibt, Endprüfung wird wiederholt";
+    }
+
+    /// <summary>
+    /// Endprüfung (60 min, mit Leerlauf). Bestanden: Der Stand gilt. Nicht bestanden, je nach Fehlerbild:
+    ///  - Rechenfehler: CO zurück (nur die Kerne der Lastgruppe, sonst alle), der Curve Shaper hilft dort nicht gezielt;
+    ///  - Absturz unter anhaltender Volllast am Ende: CO aller Kerne einen Punkt zurück;
+    ///  - Absturz im Leerlauf: Minimum und Niedrig anheben (schon vor diesem Aufruf erledigt, solange dort Spielraum ist);
+    ///  - Absturz beim Aufwärmen, im Lastwechsel oder ohne bekannten Testteil: Maximum anheben; ist das ausgeschöpft, CO zurück.
+    /// </summary>
+    private string ApplyStabilize(PlatformState s, Observation o, double? light)
+    {
+        if (o.IsPass)
+        {
+            Remember(s, o, light);
+            SetPassed(s);
+            var top = s.Shaper.Length - 1;
+            var trim = !s.TrimDone && s.Shaper[top] > s.ShaperStart[top];
+            s.StepNotes.Add($"Endprüfung bestanden mit CO [{string.Join(" ", s.Co)}], Curve Shaper [{string.Join(" ", s.Shaper)}]");
+            if (trim) { s.Phase = PlatformPhase.Trim; return $"Endprüfung bestanden; als Nächstes wird Maximum mit {Signed(s.Shaper[top] - 1)} geprüft"; }
+            FinishStabilize(s);
+            return "Endprüfung bestanden";
+        }
+        s.FinalRelaxations++;
+        string decision;
+        if (o.Kind == OutcomeKind.ComputeError || o.Part == "Volllast" || o.Part == "Leerlauf") decision = RelaxAfterBaseline(s, o, "Endprüfung");
+        else decision = TopRelief(s) ?? RelaxAfterBaseline(s, o, "Endprüfung");
+        s.StepNotes.Add($"{Describe(o)}: {decision}");
+        return decision;
+    }
+
+    private static string Describe(Observation o) => (o.Kind switch
+    {
+        OutcomeKind.ComputeError => "Rechenfehler", OutcomeKind.SystemCrash => "Einfrieren oder Neustart", OutcomeKind.WheaError => "WHEA-Hardwarefehler",
+        OutcomeKind.Hang => "Lastprogramm reagierte nicht", OutcomeKind.ProcessCrash => "Lastprogramm abgestürzt", _ => o.Kind.ToString(),
+    }) + (o.Part is null ? "" : $" im Testteil {o.Part}");
+
+    private void FinishStabilize(PlatformState s)
+    {
+        for (var r = 0; r < s.RegionResult.Length; r++) s.RegionResult[r] ??= "unverändert";
+        s.Region = s.Shaper.Length;
+        s.Phase = PlatformPhase.Done;
+        log.Write("platform_phase", new { phase = s.Phase, co = s.Co, shaper = s.Shaper });
+    }
+
+    /// <summary>
+    /// Nach bestandener Endprüfung mit angehobenem Maximum: einmal mit einem Punkt weniger prüfen, damit nicht mehr Spannung
+    /// bleibt als nötig. Besteht das, gilt der niedrigere Wert; sonst bleibt der bestandene Stand. Weitere Versuche gibt es nicht.
+    /// </summary>
+    private string ApplyTrim(PlatformState s, PlatformTrial t, Observation o, double? light)
+    {
+        s.TrimDone = true;
+        var top = s.Shaper.Length - 1;
+        string decision;
+        if (o.IsPass)
+        {
+            s.Shaper = (int[])t.Shaper.Clone();
+            s.RegionResult[top] = s.Shaper[top] > s.ShaperStart[top] ? $"auf {Signed(s.Shaper[top])} angehoben (ein Punkt weniger als zuerst bestanden)" : "Anhebung wieder zurückgenommen, auch ohne sie bestanden";
+            Remember(s, o, light);
+            SetPassed(s);
+            decision = $"Maximum {Signed(t.Shaper[top])} bestanden, wird übernommen";
+        }
+        else decision = $"Maximum {Signed(t.Shaper[top])} nicht bestanden ({Describe(o)}), es bleibt bei {Signed(s.Shaper[top])}";
+        s.StepNotes.Add(decision);
+        FinishStabilize(s);
+        return decision;
+    }
+
+    /// <summary>Nächster Stand für "CO tiefer versuchen": alle abgesenkten Kerne einen Punkt tiefer; null, wenn kein Kern mehr tiefer darf.</summary>
+    private int[]? Deeper(int[] co, PlatformState s)
+    {
+        var next = co.Select((v, i) => v < cfg.CoReference && !s.DeepenFixed.Contains(i) ? Math.Max(v - 1, cfg.DeepenFloor(i)) : v).ToArray();
+        return next.SequenceEqual(co) ? null : next;
+    }
+
+    private int[] RaiseTop(int[] shaper, PlatformState s, int[] co)
+    {
+        var result = (int[])shaper.Clone();
+        if (s.TopRaiseRefused) return result;
+        var top = result.Length - 1;
+        var cap = Math.Min(Math.Min(cfg.TopLiftCeiling, PlatformConfig.HardTopLiftCeiling), cfg.CoReference - co.Max());
+        result[top] = Math.Max(result[top], Math.Min(Math.Max(s.ShaperStart[top], cap), result[top] + cfg.TopLiftStep));
+        return result;
+    }
+
+    /// <summary>
+    /// Folgeschritt für einen abgeschlossenen Lauf. Deepen: Maximum anheben und CO aller Kerne schrittweise tiefer prüfen, bis
+    /// die Prüfung scheitert. Boost: Taktgrenze schrittweise anheben. False, wenn der Lauf nicht abgeschlossen ist.
+    /// </summary>
+    public bool Begin(PlatformState s, PlatformRequest request)
+    {
+        if (request == PlatformRequest.None || s.Phase != PlatformPhase.Done || !cfg.Stabilize || s.InFlight is not null) return false;
+        if (s.PassedCo is null) SetPassed(s);
+        if (request == PlatformRequest.Boost)
+        {
+            s.BoostResult = null;
+            s.CoTrial = null;
+            Array.Clear(s.RelaxUsed);
+            s.Phase = PlatformPhase.Boost;
+            s.StepNotes.Add("Folgeschritt gewählt: Taktgrenze anheben");
+        }
+        else
+        {
+            s.DeepenFixed.Clear();
+            s.DeepenCo = Deeper(s.Co, s);
+            s.DeepenShaper = s.DeepenCo is null ? null : RaiseTop(s.Shaper, s, s.DeepenCo);
+            s.Phase = PlatformPhase.Deepen;
+            s.StepNotes.Add("Folgeschritt gewählt: CO mit angehobenem Maximum tiefer versuchen");
+        }
+        log.Write("platform_step_requested", new { request, co = s.Co, shaper = s.Shaper, boostLimitMHz = s.BoostLimitMHz });
+        return true;
+    }
+
+    private void EndDeepen(PlatformState s, string reason)
+    {
+        s.DeepenCo = null;
+        s.DeepenShaper = null;
+        s.StepNotes.Add($"CO tiefer versuchen beendet: {reason}. Es gilt CO [{string.Join(" ", s.Co)}], Curve Shaper [{string.Join(" ", s.Shaper)}].");
+        s.Phase = PlatformPhase.Done;
+        log.Write("deepen_finished", new { reason, co = s.Co, shaper = s.Shaper });
+    }
+
+    /// <summary>Die CPU hat die Curve-Shaper-Werte eines Tests von "CO tiefer versuchen" nicht angenommen: Der Schritt endet, der bestandene Stand bleibt.</summary>
+    public void DeepenRefused(PlatformState s, PlatformTrial t, int[] readback)
+    {
+        s.History.Add(new PlatformHistoryEntry(t.Id, t.Kind, t.Region, t.Shaper, t.BoostLimitMHz, t.Co, OutcomeKind.ToolError, null, null, "Curve Shaper nicht angenommen, Schritt beendet")
+            { Detail = $"Gesetzt Curve Shaper [{string.Join(" ", t.Shaper)}], gelesen [{string.Join(" ", readback)}]. Kein Test gelaufen." });
+        EndDeepen(s, "die CPU hat die Curve-Shaper-Werte nicht angenommen");
+    }
+
+    /// <summary>
+    /// Ergebnis eines Tests von "CO tiefer versuchen". Bestanden: Der Stand gilt, der nächste Punkt folgt. Absturz im Leerlauf
+    /// oder unter wechselnder Last: einmal mehr anheben und denselben CO-Stand erneut prüfen, solange Spielraum ist. Alles
+    /// andere beendet den Schritt; das letzte bestandene Ergebnis bleibt.
+    /// </summary>
+    private string ApplyDeepen(PlatformState s, PlatformTrial t, Observation o, double? light)
+    {
+        if (o.IsPass)
+        {
+            s.Co = (int[])t.Co.Clone();
+            s.Shaper = (int[])t.Shaper.Clone();
+            for (var r = 0; r < s.Shaper.Length; r++)
+                if (s.Shaper[r] > s.ShaperStart[r]) s.RegionResult[r] = $"auf {Signed(s.Shaper[r])} angehoben, damit tiefere CO-Werte bestehen";
+            Remember(s, o, light);
+            SetPassed(s);
+            s.StepNotes.Add($"Tiefer bestanden: CO [{string.Join(" ", s.Co)}], Curve Shaper [{string.Join(" ", s.Shaper)}]");
+            s.DeepenCo = Deeper(s.Co, s);
+            s.DeepenShaper = s.DeepenCo is null ? null : (int[])s.Shaper.Clone();
+            if (s.DeepenCo is null) { EndDeepen(s, "tiefster zulässiger Wert erreicht"); return "bestanden; tiefer geht es im zulässigen Rahmen nicht"; }
+            return "bestanden, alle Kerne gehen einen weiteren Punkt tiefer";
+        }
+        if (o.Kind == OutcomeKind.SystemCrash && o.Part == "Leerlauf" && o.SuspectCores is [var woken] && woken >= 0 && woken < t.Co.Length && t.Co[woken] < s.Co[woken])
+        {
+            // Eingefroren beim Aufwecken genau dieses Kerns: Er bleibt auf seinem bestandenen Wert, die anderen werden erneut geprüft.
+            s.DeepenFixed.Add(woken);
+            var co = (int[])t.Co.Clone();
+            co[woken] = s.Co[woken];
+            var note = $"Einfrieren im Leerlauf beim Aufwecken von Kern {woken}: Er bleibt auf {s.Co[woken]}";
+            if (co.SequenceEqual(s.Co)) { EndDeepen(s, note); return "nicht bestanden, das letzte bestandene Ergebnis bleibt"; }
+            s.DeepenCo = co;
+            s.StepNotes.Add("Tiefer: " + note + ", die übrigen Kerne werden erneut geprüft");
+            return note + ", die übrigen Kerne werden erneut geprüft";
+        }
+        var shaper = (int[])t.Shaper.Clone();
+        if (o.Kind != OutcomeKind.ComputeError && o.Part == "Leerlauf" && !s.IdleRaiseRefused)
+        {
+            var cap = Math.Min(cfg.IdleCap, cfg.CoReference - t.Co.Max());
+            for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, shaper.Length); r++)
+                shaper[r] = Math.Max(shaper[r], Math.Min(Math.Max(s.ShaperStart[r], cap), shaper[r] + cfg.IdleShaperStep));
+        }
+        else if (o.Kind != OutcomeKind.ComputeError && o.Part != "Volllast" && o.Part != "Leerlauf") shaper = RaiseTop(shaper, s, t.Co);
+        if (!shaper.SequenceEqual(t.Shaper))
+        {
+            s.DeepenShaper = shaper;
+            var text = $"nicht bestanden ({Describe(o)}): Curve Shaper auf [{string.Join(" ", shaper)}] angehoben, gleiche CO-Werte werden erneut geprüft";
+            s.StepNotes.Add("Tiefer " + text);
+            return text;
+        }
+        EndDeepen(s, $"CO [{string.Join(" ", t.Co)}] mit Curve Shaper [{string.Join(" ", t.Shaper)}] nicht bestanden ({Describe(o)})");
+        return "nicht bestanden, das letzte bestandene Ergebnis bleibt";
     }
 
     private static string LiftName(int stage) => stage == 0 ? "Taktbereiche Minimum und Niedrig" : "Taktbereich Maximum";
@@ -822,6 +1147,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         if (o.IsPass)
         {
             Remember(s, o, light);
+            if (cfg.Stabilize) { SetPassed(s); s.StepNotes.Add($"Endprüfung bestanden mit Taktgrenze {s.BoostLimitMHz} MHz"); }
             s.Phase = PlatformPhase.Done;
             return "Schlussprüfung bestanden";
         }
@@ -843,6 +1169,16 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             s.LiftKept = null;
             s.LiftNotes.Add("Schlussprüfung nicht bestanden: Die gebremsten Kerne stehen wieder auf dem Ergebnis der Phase 1" + (kept == 1 ? ", der Taktbereich Maximum wieder auf dem Startwert." : "; die unteren Taktbereiche bleiben angehoben."));
             return "Schlussprüfung nicht bestanden: Anhebungsversuch zurückgenommen";
+        }
+        if (cfg.Stabilize && s.PassedCo is { } passedCo && s.PassedShaper is { } passedShaper)
+        {
+            // Ohne angehobene Taktgrenze bleibt nur der Stand, der die lange Prüfung schon bestanden hat.
+            s.Co = (int[])passedCo.Clone();
+            s.Shaper = (int[])passedShaper.Clone();
+            s.CoTrial = null;
+            s.StepNotes.Add("Endprüfung nach der Taktgrenze nicht bestanden: zurück auf das letzte bestandene Ergebnis");
+            s.Phase = PlatformPhase.Done;
+            return "Schlussprüfung nicht bestanden: zurück auf das letzte bestandene Ergebnis";
         }
         var lowered = Enumerable.Range(0, s.Shaper.Length).Where(r => s.Shaper[r] < s.ShaperStart[r]).ToArray();
         if (lowered.Length > 0)
@@ -961,11 +1297,11 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
 /// wieder CO-Rückfallwert und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
 /// </summary>
 public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPort platform, IStressPort stress,
-    IStateStore<PlatformState> store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null, Func<int, bool?>? writeConfirmed = null)
+    IStateStore<PlatformState> store, IEventLog log, IClock clock, Func<int, string?>? interruptedPart = null, Func<int, bool?>? writeConfirmed = null, Func<int, int?>? interruptedCore = null)
 {
     private readonly PlatformOptimizer _optimizer = new(cfg, log);
 
-    public PlatformState Run(bool resume)
+    public PlatformState Run(bool resume, PlatformRequest request = PlatformRequest.None)
     {
         var errors = cfg.Validate();
         if (errors.Count > 0) throw new TunerStartException("Ungültige Konfiguration: " + string.Join(" ", errors));
@@ -1003,11 +1339,13 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
                 if (written || !_optimizer.ApplyUnconfirmedStart(state, open))
                     _optimizer.Apply(state, open, new Observation(OutcomeKind.SystemCrash, Math.Max(0, clock.NowMinutes - open.StartedAtMinutes),
                         Detail: written ? (part is null ? "" : $"Testteil {part}: ") + "Test war beim Start noch als laufend vermerkt"
-                            : $"{UnconfirmedStart.Detail}, {UnconfirmedStart.CountsAsFailureAt} mal in Folge mit denselben Werten") { Part = part });
+                            : $"{UnconfirmedStart.Detail}, {UnconfirmedStart.CountsAsFailureAt} mal in Folge mit denselben Werten")
+                        { Part = part, SuspectCores = part == "Leerlauf" && interruptedCore?.Invoke(open.Id) is { } woken ? [woken] : null });
                 state.InFlight = null;
                 store.Save(state);
             }
             if (state.Phase is not (PlatformPhase.Halted or PlatformPhase.Done) && _optimizer.ApplyGainRule(state)) store.Save(state);
+            if (found.Expected && _optimizer.Begin(state, request)) store.Save(state);
         }
 
         while (state.PausedDetail is null && state.Phase is not (PlatformPhase.Done or PlatformPhase.Halted))
@@ -1029,7 +1367,16 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
                 store.Save(state);
                 continue;
             }
-            if (state.IdleRaiseFrom is not null && trial.Kind != PlatformTrialKind.Lift)
+            if (trial.Kind == PlatformTrialKind.Deepen && Write(trial.Co, trial.Settings, state, "trial") is { Ok: false, CoOk: true } notTaken)
+            {
+                _optimizer.DeepenRefused(state, trial, notTaken.Back.Shaper);
+                state.InFlight = null;
+                if (!WriteAndVerify(state, state.Co, state.Validated, "confirmed")) break;
+                store.Save(state);
+                continue;
+            }
+            if (trial.Kind == PlatformTrialKind.Deepen) { }
+            else if (state.IdleRaiseFrom is not null && trial.Kind != PlatformTrialKind.Lift)
             {
                 var raised = Write(trial.Co, trial.Settings, state, "trial");
                 if (!raised.Ok && raised.CoOk && _optimizer.ReplaceRefusedIdleRaise(state, trial, raised.Back))
@@ -1053,9 +1400,9 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
             {
                 observation = stress.Run(new TrialSpec
                 {
-                    Id = trial.Id, Kind = trial.Kind == PlatformTrialKind.Final ? TrialKind.FinalValidation : TrialKind.Combo,
+                    Id = trial.Id, Kind = IsLong(trial.Kind) ? TrialKind.FinalValidation : TrialKind.Combo,
                     Vector = trial.Co, Minutes = trial.Minutes, StartedAtMinutes = trial.StartedAtMinutes,
-                    IdleMinutes = trial.Kind == PlatformTrialKind.Final ? cfg.FinalIdleMinutes : cfg.IdleMinutes,
+                    IdleMinutes = IsLong(trial.Kind) ? cfg.FinalIdleMinutes : cfg.IdleMinutes,
                 });
             }
             catch (Exception ex) when (ex is not ProcessDeathSimulation)
@@ -1113,6 +1460,8 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
         return (ok, ok ? note : note + " Mindestens ein Wert stammt nicht aus diesem Lauf; es wird nichts geschrieben.");
     }
 
+    private static bool IsLong(PlatformTrialKind kind) => kind is PlatformTrialKind.Final or PlatformTrialKind.Stabilize or PlatformTrialKind.Trim or PlatformTrialKind.Deepen;
+
     private PlatformState Start(out bool restore)
     {
         restore = true;
@@ -1123,8 +1472,33 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
             BoostLimitMHz = initial.BoostLimitMHz, BoostStartMHz = initial.BoostLimitMHz,
             RegionResult = new string?[initial.Shaper.Length], RelaxUsed = new int[cfg.StartCo.Length], NextTrialId = cfg.FirstTrialId,
         };
+        if (cfg.Stabilize)
+        {
+            state.Procedure = 2;
+            state.Phase = PlatformPhase.Stabilize;
+            // Übernommener Lauf: Die Abstürze, die diese Anhebungen begründen, sind dort schon belegt.
+            var room = cfg.CoReference - cfg.StartCo.Max();
+            var top = state.Shaper.Length - 1;
+            var before = (int[])state.Shaper.Clone();
+            if (cfg.InitialIdleLift > 0)
+                for (var r = 0; r < Math.Min(PlatformConfig.IdleRegions, state.Shaper.Length); r++)
+                {
+                    state.Shaper[r] = Math.Max(state.Shaper[r], Math.Min(Math.Min(cfg.IdleCap, room), state.Shaper[r] + cfg.InitialIdleLift));
+                    if (state.Shaper[r] > before[r]) state.RegionResult[r] = $"Beginn mit {state.Shaper[r]:+0;-0;0}: im übernommenen Lauf nach Einfrieren im Leerlauf angehoben";
+                }
+            if (cfg.InitialTopLift > 0 && top >= PlatformConfig.IdleRegions)
+            {
+                state.Shaper[top] = Math.Max(state.Shaper[top], Math.Min(Math.Min(Math.Min(cfg.TopLiftCeiling, PlatformConfig.HardTopLiftCeiling), room), state.Shaper[top] + cfg.InitialTopLift));
+                if (state.Shaper[top] > before[top]) state.RegionResult[top] = $"Beginn mit {state.Shaper[top]:+0;-0;0}: Im übernommenen Lauf ist die Endprüfung ohne Anhebung abgestürzt";
+            }
+            if (!state.Shaper.SequenceEqual(before))
+            {
+                state.IdleRaiseFrom = before;
+                state.StepNotes.Add($"Beginn mit Curve Shaper [{string.Join(" ", state.Shaper)}] wegen der Abstürze im übernommenen Lauf");
+            }
+        }
         var actual = smu.ReadOffsets();
-        log.Write("platform_started", new { config = cfg, co = actual, settings = initial });
+        log.Write("platform_started", new { config = cfg, co = actual, settings = initial, procedure = state.Procedure, shaper = state.Shaper });
         if (!actual.SequenceEqual(Enumerable.Repeat(cfg.CoReference, cfg.StartCo.Length)))
         {
             // Nur lesender Preflight: ein unerwarteter Ist-Zustand wird nicht "korrigiert" und auch am Ende nicht überschrieben.
@@ -1217,8 +1591,8 @@ public static class PlatformReport
     {
         var sb = new StringBuilder();
         string Name(int r) => regionNames is not null && r < regionNames.Count ? regionNames[r] : $"Bereich {r}";
-        sb.AppendLine("Phasen 2 und 3: Curve Shaper und Taktgrenze");
-        sb.AppendLine(s.Phase == PlatformPhase.Done ? "Stand: abgeschlossen, Schlussprüfung bestanden"
+        sb.AppendLine(s.Procedure == 2 ? "Endprüfung, Stabilisieren mit dem Curve Shaper, Folgeschritte" : "Phasen 2 und 3: Curve Shaper und Taktgrenze");
+        sb.AppendLine(s.Phase == PlatformPhase.Done ? (s.Procedure == 2 ? "Stand: abgeschlossen, Endprüfung bestanden" : "Stand: abgeschlossen, Schlussprüfung bestanden")
             : s.PausedDetail is not null ? $"Stand: unterbrochen ohne Stabilitätsergebnis, fortsetzbar - {s.PausedDetail}"
             : $"Stand: {s.Phase}{(s.HaltDetail is null ? "" : " - " + s.HaltDetail)}");
         if (s.IdleCoReliefs > 0) sb.AppendLine($"Einfrieren im Leerlauf: {s.IdleCoReliefs} mal alle CO-Werte um einen Punkt zurückgenommen (Curve Shaper war ausgeschöpft).");
@@ -1238,9 +1612,15 @@ public static class PlatformReport
         sb.AppendLine($"Taktgrenze: {s.BoostStartMHz} MHz -> {s.BoostLimitMHz} MHz   {s.BoostResult ?? (s.Phase == PlatformPhase.Done ? "" : "nicht abgeschlossen")}");
         foreach (var line in BoostPerCcd(s, cfg)) sb.AppendLine(line);
         sb.AppendLine();
-        sb.AppendLine("CO je Kern (Phase 1 -> Ergebnis):");
+        if (s.StepNotes.Count > 0)
+        {
+            sb.AppendLine("Schritte in ihrer Reihenfolge:");
+            foreach (var n in s.StepNotes) sb.AppendLine("  " + n);
+            sb.AppendLine();
+        }
+        sb.AppendLine(s.Procedure == 2 ? "CO je Kern (CO-Suche -> Ergebnis):" : "CO je Kern (Phase 1 -> Ergebnis):");
         for (var i = 0; i < s.Co.Length; i++)
-            sb.AppendLine($"  Kern {i,2}: {cfg.StartCo[i],4} -> {s.Co[i],4}{(s.Co[i] > cfg.StartCo[i] ? "   zurückgenommen (höhere Taktgrenze oder Leerlauf)" : s.Co[i] < cfg.StartCo[i] ? "   tiefer, mit angehobenem Curve Shaper bestanden" : "")}");
+            sb.AppendLine($"  Kern {i,2}: {cfg.StartCo[i],4} -> {s.Co[i],4}{(s.Co[i] > cfg.StartCo[i] ? (s.Procedure == 2 ? "   zurückgenommen" : "   zurückgenommen (höhere Taktgrenze oder Leerlauf)") : s.Co[i] < cfg.StartCo[i] ? "   tiefer, mit angehobenem Curve Shaper bestanden" : "")}");
         sb.AppendLine();
         if (s.ResumeNotes.Count > 0)
         {

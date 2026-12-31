@@ -14,7 +14,7 @@ public interface IRunView
     /// <summary>Abschnitt des Laufs, zum Beispiel "Vorlauf: Kernzuordnung" oder "Phase 1: Curve Optimizer".</summary>
     void Stage(string title);
     void TestStarted(TrialSpec trial, string description, int totalSeconds);
-    /// <summary>Testteil: Volllast, Lastwechsel oder Leerlauf.</summary>
+    /// <summary>Testteil: Aufwärmen, Lastwechsel, Leerlauf oder Volllast.</summary>
     void Part(string part);
     void Sample(SensorSample sample);
     /// <summary>
@@ -110,7 +110,7 @@ public sealed class ViewingEventLog(IEventLog inner, IRunView view) : IEventLog
             "timeout_inconclusive" => ($"Test ohne klares Ergebnis: {S("action")}", Tone.Warn),
             "halted" or "platform_halted" => ($"Der Lauf hält an: {S("detail")}", Tone.Bad),
             "paused" or "platform_paused" => ($"Unterbrochen ohne Stabilitätsergebnis: {S("detail")}", Tone.Warn),
-            "done" => ("Phase 1 abgeschlossen: CO je Kern gefunden", Tone.Good),
+            "done" => ("CO-Suche abgeschlossen: CO je Kern gefunden", Tone.Good),
             "idle_relief" => ($"Einfrieren im Leerlauf: untere Taktbereiche des Curve Shaper angehoben ({S("shaper")})", Tone.Warn),
             "idle_raise_refused" => ("Curve-Shaper-Anhebung von der CPU nicht angenommen: stattdessen CO einen Punkt zurück", Tone.Warn),
             "baseline_relaxed" => null,

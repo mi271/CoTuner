@@ -81,10 +81,12 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
 
     /// <param name="id">Eindeutige Nummer; bestimmt die Dateinamen von Konfiguration, Protokoll und Sensor-CSV.</param>
     /// <param name="singleCore">Kern für Einzelkernlast oder null für Volllast auf allen logischen Prozessoren.</param>
-    public LoadResult Run(int id, int? singleCore, int seconds)
+    /// <param name="attempt">Laufende Nummer des Lastprozesses innerhalb des Tests; bestimmt die Dateinamen von y-cruncher.</param>
+    /// <param name="suffix">Zusatz im Namen der Sensor-CSV, wenn derselbe Test mehrere Dauerlast-Teile hat.</param>
+    public LoadResult Run(int id, int? singleCore, int seconds, int attempt = 1, string suffix = "")
     {
         var request = Request(singleCore, seconds, coreCount, memoryMiBPerThread);
-        return Measure(id, "", singleCore, abort => OnCores(singleCore is { } one ? [one] : Enumerable.Range(0, coreCount), () => AroundEnd(seconds, () => adapter.Run(id, 1, request, abort))));
+        return Measure(id, suffix, singleCore, abort => OnCores(singleCore is { } one ? [one] : Enumerable.Range(0, coreCount), () => AroundEnd(seconds, () => adapter.Run(id, attempt, request, abort))));
     }
 
     /// <summary>
@@ -94,7 +96,8 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
     /// übrigen beendet; der erste echte Fehler bestimmt das Ergebnis. Bestanden ist die Folge nur, wenn jede
     /// Schicht jeder Stufe bestanden ist.
     /// </summary>
-    public LoadResult RunStages(int id, IReadOnlyList<LoadStage> stages, int firstAttempt = 1, string suffix = "-stufen")
+    /// <param name="stageHook">Wird unmittelbar vor dem Start jeder Stufe (true) und nach dem Ende ihrer Lasten (false) aufgerufen.</param>
+    public LoadResult RunStages(int id, IReadOnlyList<LoadStage> stages, int firstAttempt = 1, string suffix = "-stufen", Action<LoadStage, bool>? stageHook = null)
     {
         var sleep = pause ?? Thread.Sleep;
         foreach (var st in stages)
@@ -113,6 +116,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
                 var running = adapter.RunningInstances();
                 if (running.Count > 0)
                     return new StressRunResult(new Observation(OutcomeKind.ToolError, seconds / 60, Detail: "Programmfehler: y-cruncher läuft noch (" + string.Join(", ", running) + ")"), "", "", null, layersPassed, [], null, seconds);
+                stageHook?.Invoke(stage, true);
                 var results = new StressRunResult?[stage.Layers.Count];
                 string? siblingFailed = null;
                 ProcessDeathSimulation? death = null;
@@ -160,6 +164,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
                 }).ToList();
                 foreach (var t in threads) t.Join();
                 if (death is not null) throw death;
+                stageHook?.Invoke(stage, false);
                 attempt += stage.Layers.Count;
                 seconds += (Environment.TickCount64 - begin) / 1000.0;
                 // Der erste echte Fehler zählt; Schichten, die nur wegen einer anderen beendet wurden, sind kein eigener Befund.
@@ -252,23 +257,50 @@ public enum LoadStyle
 {
     /// <summary>Dauerlast über die gesamte Testzeit.</summary>
     Steady,
-    /// <summary>Erste Hälfte Dauerlast, zweite Hälfte mehrstufige Lastwechsel (Leerlauf, Teillast, Volllast).</summary>
+    /// <summary>Kurzes Aufwärmen unter Volllast, dann mehrstufige Lastwechsel, Leerlauf (wenn verlangt), zuletzt Volllast.</summary>
     Mixed,
 }
 
 /// <summary>
 /// Lasttest des Suchlaufs: Einzelkernlast für Einzelkern- und Gegentests mit Kernangabe, sonst Volllast.
-/// Im Stil Mixed folgt auf die Dauerlast eine Wechsellastphase mit schwerer und leichter Last und, wenn der Test
-/// es verlangt, eine Leerlaufphase; bestanden ist der Test nur, wenn alle Teile bestehen.
-/// Vor jedem Teil wird sein Name bis auf den Datenträger geschrieben, damit nach einem Einfrieren feststeht, in welchem
-/// Teil der Rechner stehen blieb.
+/// Im Stil Mixed besteht der Test aus vier Teilen in dieser Reihenfolge: kurzes Aufwärmen unter Volllast, Lastwechsel mit
+/// schwerer und leichter Last, Leerlauf (wenn der Test ihn verlangt), zuletzt Volllast. Der Lastwechsel steht vorn, weil
+/// Abstürze erfahrungsgemäss dort auftreten: Ein Fehlschlag kostet so wenige Minuten statt der halben Testzeit.
+/// Bestanden ist der Test nur, wenn alle Teile bestehen. Vor jedem Teil wird sein Name bis auf den Datenträger geschrieben,
+/// damit nach einem Einfrieren feststeht, in welchem Teil der Rechner stehen blieb.
 /// </summary>
 public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, LoadStyle style = LoadStyle.Steady, int coreCount = 16, int coresPerCcd = 8, string? markerPath = null, IRunView? view = null) : IStressPort
 {
-    public const string PartSteady = "Volllast", PartChange = "Lastwechsel", PartIdle = "Leerlauf";
+    public const string PartWarm = "Aufwärmen", PartSteady = "Volllast", PartChange = "Lastwechsel", PartIdle = "Leerlauf";
+
+    /// <summary>Aufwärmen höchstens so lange (Sekunden); der Lastwechsel bekommt zwei Drittel der Zeit ohne Leerlauf.</summary>
+    public const int MaxWarmSeconds = 180;
+
+    /// <summary>Aufteilung der Testzeit ohne Leerlauf im Stil Mixed: Aufwärmen, Lastwechsel, Volllast am Ende (Sekunden).</summary>
+    public static (int Warm, int Change, int Steady) Split(int seconds)
+    {
+        var change = Math.Max(1, seconds * 2 / 3);
+        var warm = Math.Clamp(seconds / 6, 1, MaxWarmSeconds);
+        return (warm, change, Math.Max(0, seconds - change - warm));
+    }
 
     /// <summary>Testteil, der für diesen Test zuletzt begonnen wurde; null, wenn nichts vermerkt ist.</summary>
     public string? InterruptedPart(int trialId) => ReadMarker(markerPath, trialId);
+
+    /// <summary>Kern, der im Leerlauf gerade geweckt wurde, als dieser Test zuletzt einen Vermerk schrieb; null = keiner oder unbekannt.</summary>
+    public int? InterruptedCore(int trialId) => ReadMarkerCore(markerPath, trialId);
+
+    public static int? ReadMarkerCore(string? path, int trialId)
+    {
+        try
+        {
+            if (path is null || !File.Exists(path)) return null;
+            var parts = File.ReadAllText(path).Trim().Split(';');
+            return parts.Length == 3 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) && parts[1] == PartIdle
+                   && int.TryParse(parts[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var core) ? core : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
 
     public static string? ReadMarker(string? path, int trialId)
     {
@@ -276,18 +308,18 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         {
             if (path is null || !File.Exists(path)) return null;
             var parts = File.ReadAllText(path).Trim().Split(';');
-            return parts.Length == 2 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) ? parts[1] : null;
+            return parts.Length is 2 or 3 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) ? parts[1] : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private void Mark(int trialId, string part)
+    private void Mark(int trialId, string part, int? core = null)
     {
         if (markerPath is null) return;
         try
         {
             using var fs = new FileStream(markerPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            fs.Write(System.Text.Encoding.UTF8.GetBytes(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{trialId};{part}")));
+            fs.Write(System.Text.Encoding.UTF8.GetBytes(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{trialId};{part}{(core is { } c ? ";" + c.ToString(System.Globalization.CultureInfo.InvariantCulture) : "")}")));
             fs.Flush(flushToDisk: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* ohne Vermerk bleibt der Testteil nach einem Einfrieren unbekannt */ }
@@ -307,14 +339,15 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         var total = Math.Max(1, (int)Math.Round(trial.Minutes * 60));
         var idle = style == LoadStyle.Mixed && single is null ? Math.Clamp((int)Math.Round(trial.IdleMinutes * 60), 0, total / 2) : 0;
         var seconds = total - idle;
-        var steady = style == LoadStyle.Mixed ? Math.Max(1, seconds / 2) : seconds;
+        var (warm, change, steady) = style == LoadStyle.Mixed ? Split(seconds) : (seconds, 0, 0);
         output.WriteLine();
-        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; {(single is { } c ? $"Last auf Kern {c}" : "Volllast auf allen Kernen")}, {steady} s" +
-                         (style == LoadStyle.Mixed ? $", danach {seconds - steady} s Lastwechsel mit schwerer und leichter Last" : "") +
-                         (idle > 0 ? $", danach {idle} s Leerlauf mit kurzem Aufwecken" : ""));
+        var where = single is { } c ? $"Last auf Kern {c}" : "Volllast auf allen Kernen";
+        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; " + (style == LoadStyle.Mixed
+            ? $"{warm} s Aufwärmen ({where}), dann {change} s Lastwechsel mit schwerer und leichter Last" + (idle > 0 ? $", dann {idle} s Leerlauf mit kurzem Aufwecken" : "") + (steady > 0 ? $", zuletzt {steady} s {where}" : "")
+            : $"{where}, {warm} s"));
         output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
-        view.Safe(v => { v.TestStarted(trial, Describe(trial), total); v.Part(PartSteady); });
-        var finished = RunParts(trial, single, total, idle, seconds, steady);
+        view.Safe(v => { v.TestStarted(trial, Describe(trial), total); v.Part(style == LoadStyle.Mixed ? PartWarm : PartSteady); });
+        var finished = RunParts(trial, single, idle, warm, change, steady);
         view.Safe(v => v.TestFinished(trial, finished));
         return finished;
     }
@@ -325,10 +358,12 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
     /// </summary>
     private Observation RunPretest(TrialSpec trial)
     {
-        var stages = LoadChangeProfile.PretestStages(coreCount, coresPerCcd);
+        var stages = LoadChangeProfile.PretestStages(coreCount, coresPerCcd, trial.Core);
         var planned = LoadChangeProfile.NominalSeconds(stages);
+        var pairs = stages.Count(s => !s.Layers[0].Light);
         output.WriteLine();
-        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; {stages.Count} mal schwere Last auf einem Kernpaar, je {LoadChangeProfile.MeasureSeconds} s, zusammen rund {planned} s");
+        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; {pairs} mal schwere Last auf einem Kernpaar, je {LoadChangeProfile.MeasureSeconds} s" +
+                         (stages.Count > pairs ? $", dann {stages.Count - pairs} mal Aufwecken von Kern {trial.Core} aus der Ruhe" : "") + $", zusammen rund {planned} s");
         output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
         view.Safe(v => { v.TestStarted(trial, Describe(trial), planned); v.Part(PartChange); });
         Mark(trial.Id, PartChange);
@@ -350,25 +385,30 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         return clocks;
     }
 
-    private Observation RunParts(TrialSpec trial, int? single, int total, int idle, int seconds, int steady)
+    private Observation RunParts(TrialSpec trial, int? single, int idle, int warm, int change, int steady)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
-        Mark(trial.Id, PartSteady);
-        var firstRun = load.Run(trial.Id, single, steady);
-        var first = Tag(firstRun.Observation, PartSteady);
-        // Leistungsmessgrösse nur aus der Volllastphase: Mittel des effektiven Takts über alle Kerne. Je Kern zählen nur
+        var mixed = style == LoadStyle.Mixed;
+        var firstPart = mixed ? PartWarm : PartSteady;
+        Mark(trial.Id, firstPart);
+        var firstRun = load.Run(trial.Id, single, warm);
+        var first = Tag(firstRun.Observation, firstPart);
+        // Leistungsmessgrösse nur aus Volllast: Mittel des effektiven Takts über alle Kerne. Je Kern zählen nur
         // Messpunkte, in denen er voll rechnete. An- und Auslauf und Pausen zwischen den Rechenverfahren liefern Bruchteile des
         // Takts; ihre Zahl schwankt von Test zu Test und würde das Mittel um zweistellige MHz-Beträge verschieben.
-        var clocks = single is null ? FullLoadClocks(firstRun.Samples, coreCount) : [];
-        if (first.IsPass && clocks.Count == coreCount)
+        double? Performance(LoadResult run, string label)
         {
-            first = first with { PerformanceMHz = clocks.Average() };
-            output.WriteLine(string.Create(inv, $"  Leistung:     effektiver Takt unter Volllast im Mittel {clocks.Average():F0} MHz (langsamster Kern {clocks.Min():F0}, schnellster {clocks.Max():F0})"));
+            var clocks = single is null ? FullLoadClocks(run.Samples, coreCount) : [];
+            if (!run.Observation.IsPass || clocks.Count != coreCount) return null;
+            output.WriteLine(string.Create(inv, $"  Leistung:     effektiver Takt unter Volllast ({label}) im Mittel {clocks.Average():F0} MHz (langsamster Kern {clocks.Min():F0}, schnellster {clocks.Max():F0})"));
+            return clocks.Average();
         }
-        if (style != LoadStyle.Mixed || !first.IsPass) return first;
+        var performance = Performance(firstRun, mixed ? "Aufwärmen" : "Dauerlast");
+        if (!mixed) return first.IsPass ? first with { PerformanceMHz = performance } : first;
+        if (!first.IsPass) return first;
         var stages = single is { } core
-            ? LoadChangeProfile.StagesForCore(core, seconds - steady, coreCount, coresPerCcd)
-            : LoadChangeProfile.StagesForAllCores(seconds - steady, coreCount, coresPerCcd, rotate: trial.Id);
+            ? LoadChangeProfile.StagesForCore(core, change, coreCount, coresPerCcd)
+            : LoadChangeProfile.StagesForAllCores(change, coreCount, coresPerCcd, rotate: trial.Id);
         output.WriteLine($"  Lastwechsel:  {stages.Count} Stufenfolgen, {(single is { } k ? $"Kern {k} im Mittelpunkt" : "alle Kerne")}; erste Folge: Kerne unter Last {stages[0].Levels()}");
         Mark(trial.Id, PartChange);
         view.Safe(v => v.Part(PartChange));
@@ -390,16 +430,32 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         }
         if (second.SuspectCores is { } group && second.Kind == OutcomeKind.ComputeError)
             output.WriteLine($"  Zuordnung:    Der Rechenfehler trat in einem Lastprozess auf ({second.LoadKind}), der an Kern {string.Join(", ", group)} gebunden war.");
-        var result = second with { ElapsedMinutes = first.ElapsedMinutes + second.ElapsedMinutes, PerformanceMHz = second.IsPass ? first.PerformanceMHz : null };
-        if (idle == 0 || !result.IsPass) return result;
-        var idleStages = LoadChangeProfile.IdleStages(idle, coreCount, firstCore: trial.Id % coreCount);
-        output.WriteLine($"  Leerlauf:     {idle} s, alle {LoadChangeProfile.NominalSeconds(idleStages) / idleStages.Count} s ein kurzes Aufwecken auf einem Kern (reihum)");
-        Mark(trial.Id, PartIdle);
-        view.Safe(v => v.Part(PartIdle));
-        var third = Tag(load.RunStages(trial.Id, idleStages, firstAttempt: 2 + stages.Sum(s => s.Layers.Count), suffix: "-leerlauf").Observation, PartIdle);
-        return third.IsPass
-            ? result with { ElapsedMinutes = result.ElapsedMinutes + third.ElapsedMinutes }
-            : third with { ElapsedMinutes = result.ElapsedMinutes + third.ElapsedMinutes };
+        var result = second with { ElapsedMinutes = first.ElapsedMinutes + second.ElapsedMinutes, PerformanceMHz = second.IsPass ? performance : null };
+        if (!result.IsPass) return result;
+        var attempt = 2 + stages.Sum(s => s.Layers.Count);
+        if (idle > 0)
+        {
+            var idleStages = LoadChangeProfile.IdleStages(idle, coreCount, firstCore: trial.Id % coreCount);
+            output.WriteLine($"  Leerlauf:     {idle} s, alle {LoadChangeProfile.NominalSeconds(idleStages) / idleStages.Count} s ein kurzes Aufwecken auf einem Kern (reihum)");
+            Mark(trial.Id, PartIdle);
+            view.Safe(v => v.Part(PartIdle));
+            // Vor jedem Aufwecken steht der geweckte Kern auf dem Datenträger: Friert der Rechner dabei ein, ist der Kern bekannt.
+            // In der Ruhe danach steht wieder nur der Testteil dort.
+            var third = Tag(load.RunStages(trial.Id, idleStages, firstAttempt: attempt, suffix: "-leerlauf",
+                stageHook: (stage, starting) => Mark(trial.Id, PartIdle, starting && stage.Layers is [{ Cores: [var woken] }] ? woken : null)).Observation, PartIdle);
+            if (!third.IsPass) return third with { ElapsedMinutes = result.ElapsedMinutes + third.ElapsedMinutes };
+            result = result with { ElapsedMinutes = result.ElapsedMinutes + third.ElapsedMinutes };
+            attempt += idleStages.Sum(s => s.Layers.Count);
+        }
+        if (steady <= 0) return result;
+        output.WriteLine($"  Volllast:     {steady} s {(single is { } one ? $"Last auf Kern {one}" : "auf allen Kernen")}");
+        Mark(trial.Id, PartSteady);
+        view.Safe(v => v.Part(PartSteady));
+        var lastRun = load.Run(trial.Id, single, steady, attempt, "-volllast");
+        var last = Tag(lastRun.Observation, PartSteady);
+        if (!last.IsPass) return last with { ElapsedMinutes = result.ElapsedMinutes + last.ElapsedMinutes };
+        // Der Wert vom Ende des Tests (CPU durchgewärmt) geht vor dem vom Aufwärmen.
+        return result with { ElapsedMinutes = result.ElapsedMinutes + last.ElapsedMinutes, PerformanceMHz = Performance(lastRun, "am Ende") ?? result.PerformanceMHz };
     }
 
     private static string Clocks(double?[] values) => string.Join(" ", values.Select(v => v is { } x ? x.ToString("F0", System.Globalization.CultureInfo.InvariantCulture) : "-"));
@@ -410,7 +466,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         TrialKind.PerCore => $"Kern {t.Core} mit Kandidat {t.Candidate}",
         TrialKind.Combo => "Rundentest aller Kerne mit den neuen Werten",
         TrialKind.Isolation => $"Eingrenzung, Kerne {string.Join(", ", t.Subset)}",
-        TrialKind.FinalValidation => "Endvalidierung",
+        TrialKind.FinalValidation => "Endprüfung",
         TrialKind.CounterTest => "Gegentest mit bestätigten Werten",
         TrialKind.PreTest => $"Vortest, nur Kern {t.Core} auf {t.Candidate}",
         _ => t.Kind.ToString(),

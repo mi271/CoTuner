@@ -5,14 +5,17 @@ namespace CoTuner.Zen;
 
 /// <summary>
 /// Curve Shaper und Taktgrenze der echten CPU für den Suchlauf "tune" (Phasen 2 und 3). Die Schranke steht hier,
-/// unabhängig von der Suchlogik: Curve Shaper nur von -50 bis 0, in den beiden unteren Taktbereichen bis +15, Taktgrenze nur von 5750 bis 5950 MHz
+/// unabhängig von der Suchlogik: Curve Shaper nur von -50 bis 0, in den beiden unteren Taktbereichen bis +15, im Taktbereich Maximum bis +6, Taktgrenze nur von 5750 bis 5950 MHz
 /// in 25-MHz-Schritten. Je Taktbereich wird EIN Wert geführt und für alle drei Temperaturstufen gesetzt.
 /// Jeder Zugriff öffnet das PawnIO-Modul und schliesst es wieder; zwischen den Tests hält dieses Objekt nichts offen.
 /// Ob ein Schreibvorgang gewirkt hat, entscheidet das Zurücklesen im Ablauf, nicht der Status.
 /// </summary>
 public sealed class ZenPlatformPort : IPlatformPort
 {
-    public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : tier == 4 ? 3 : 0);
+    /// <summary>Höchster Wert im Taktbereich Maximum (Stabilisieren nach Absturz unter wechselnder Last); gleich <see cref="PlatformConfig.HardTopLiftCeiling"/>.</summary>
+    public const int MaxTopLift = 6;
+
+    public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : tier == 4 ? MaxTopLift : 0);
 
     public static bool IsBoostAllowed(int mhz) => mhz is >= 5750 and <= 5950 && mhz % 25 == 0;
 

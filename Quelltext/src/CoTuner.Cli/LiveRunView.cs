@@ -244,7 +244,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
                 }
                 lines.AddRange(Ui.CoreTable(count, coresPerCcd, [.. rows]));
                 if (_shaper is { } sh)
-                    lines.Add([new(" Phase 2/3", Tone.Heading), new("  Curve Shaper ", Tone.Dim), new(string.Join("  ", sh.Select((x, i) => (i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "B" + i) + " " + x.ToString(inv))), Tone.Strong),
+                    lines.Add([new(" Curve Shaper", Tone.Heading), new("  ", Tone.Dim), new(string.Join("  ", sh.Select((x, i) => (i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "B" + i) + " " + x.ToString(inv))), Tone.Strong),
                         new("    Taktgrenze ", Tone.Dim), new(_boost is { } b ? b.ToString(inv) + " MHz" : "-", Tone.Strong)]);
                 lines.Add([new(" " + Ui.Rule(), Tone.Dim)]);
             }

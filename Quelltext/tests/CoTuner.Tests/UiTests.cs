@@ -28,7 +28,7 @@ public class UiTests
         var lines = Ui.PlanLines(Plan(true), "runs/tune-x").ToList();
         FitsWindow(lines, Ui.Rows - 5); // Titel (2), Tastenzeile (2), Eingabe (1)
         var text = Text(lines);
-        foreach (var expected in new[] { "CCD0  -18", "CCD1  -15", "Kernzuordnung", "Messstreuung", "Phase 1: CO", "Phase 2: Curve Shaper", "Phase 3: Taktgrenze", "Schlussprüfung",
+        foreach (var expected in new[] { "CCD0  -18", "CCD1  -15", "Kernzuordnung", "Messstreuung", "CO-Suche", "Endprüfung", "Stabilisieren", "Danach wählbar",
                      "Je Test 12 min.", "WAS GESCHRIEBEN WIRD", "Offene Arbeit vorher speichern.", "Menüpunkt 3", "Strg+C" })
             Assert.Contains(expected, text);
         // Keine Dauerschätzung mehr, weder in der Planübersicht noch im ausführlichen Plantext: sie beruhte auf Beispielannahmen.
@@ -37,9 +37,9 @@ public class UiTests
         Assert.Contains("rund 49 Minuten", Plan(true).Describe()); // gemessen: rund 61 s je Schritt, 48 Schritte
         // Schreibende Abschnitte tragen die Bedeutung "schreibt", lesende "liest nur": fest vergeben, nicht aus dem Text erraten.
         Assert.Contains(lines, l => l.Any(s => s.Text.Contains("Vorprüfung")) && l.Any(s => s.Tone == Tone.ReadOnly) && !l.Any(s => s.Tone == Tone.Writes));
-        Assert.Contains(lines, l => l.Any(s => s.Text.Contains("Phase 1: CO")) && l.Any(s => s.Tone == Tone.Writes));
+        Assert.Contains(lines, l => l.Any(s => s.Text.StartsWith("CO-Suche")) && l.Any(s => s.Tone == Tone.Writes));
         var coOnly = Text(Ui.PlanLines(Plan(false), "runs/tune-x"));
-        Assert.DoesNotContain("Phase 2", coOnly);
+        Assert.DoesNotContain("Stabilisieren", coOnly);
         Assert.Contains("Curve Shaper und Taktgrenze bleiben unberührt.", coOnly);
     }
 
@@ -61,7 +61,7 @@ public class UiTests
         Assert.Equal(Program.ExplanationPages.Length, Program.NextExplanationPage(Program.ExplanationPages.Length - 1, ""));
         // Die Texte nennen jedes Thema des Suchverfahrens, die gültigen Menünummern und keine Dauer des ganzen Laufs.
         var all = string.Join(" ", string.Join("\n", Program.ExplanationPages).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        foreach (var topic in new[] { "Curve Optimizer", "Curve Shaper", "Taktgrenze", "Kernzuordnung", "Vortest", "Taktregel", "Endprüfung", "Schlussprüfung", "Eingangstest", "UEFI", "STAND JE KERN",
+        foreach (var topic in new[] { "Curve Optimizer", "Curve Shaper", "Taktgrenze", "Kernzuordnung", "Vortest", "Taktregel", "Endprüfung", "Stabilisieren", "FOLGESCHRITTE", "Vorprüfung", "UEFI", "STAND JE KERN",
                      "dritte solche Absturz in Folge", "4 Lauf abschließen", "7 Übertragungsblatt", "9 Programme", "Menüpunkt 5", "beweist keine dauerhafte Stabilität" })
             Assert.Contains(topic, all);
         foreach (var gone in new[] { "Stunden", "geschätzt", "Ryzen Master", "HWiNFO", "RCOAT" }) Assert.DoesNotContain(gone, all);

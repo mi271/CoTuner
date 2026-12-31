@@ -240,8 +240,8 @@ public static partial class Program
         Item("1", "Erklärung", "was das Programm tut, wie und warum; Voraussetzungen und Bedienung", Tone.Heading);
         Ui.Blank();
         Group("SUCHE", "", Tone.Writes);
-        Item("2", "Suchlauf starten", "CO je Kern, danach Curve Shaper und Taktgrenze", Tone.Writes);
-        Item("3", "Suchlauf fortsetzen", "nach Einfrieren, Abbruch oder Unterbrechung", Tone.Writes);
+        Item("2", "Suchlauf starten", "CO je Kern, Endprüfung, bei Bedarf Stabilisieren", Tone.Writes);
+        Item("3", "Suchlauf fortsetzen", "nach Einfrieren oder Abbruch; Folgeschritte; Lauf übernehmen", Tone.Writes);
         Item("4", "Lauf abschließen", "wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen", Tone.Writes);
         Ui.Blank();
         Group("PRÜFEN UND ANZEIGEN", "", Tone.ReadOnly);
@@ -333,11 +333,11 @@ public static partial class Program
                     case "2":
                     {
                         OpenView("Suchlauf starten", true,
-                            "Sucht je Kern den tiefsten stabilen CO-Wert, danach Curve Shaper und Taktgrenze. Du gibst den",
-                            "Umfang und einen CO-Startwert je CCD an. Danach erscheint der Plan.",
+                            "Sucht je Kern den tiefsten stabilen CO-Wert und prüft das Ergebnis 60 Minuten. Besteht die Prüfung nicht,",
+                            "wird mit dem Curve Shaper stabilisiert. Du gibst Umfang und CO-Startwert je CCD an. Danach erscheint der Plan.",
                             "Gestartet wird erst, wenn du ihn dort bestätigst. Mit Esc geht es jederzeit zurück zum Menü.");
                         Ui.Section("UMFANG");
-                        Ui.Text("[1] alle Phasen: CO, danach Curve Shaper und Taktgrenze");
+                        Ui.Text("[1] alle Schritte: CO-Suche, Endprüfung, bei Bedarf Stabilisieren mit dem Curve Shaper");
                         Ui.Text("[2] nur die CO-Suche");
                         var scope = AskValid("Umfang", "(Eingabetaste = 1, Esc = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
                         if (scope is null) { leftEarly = true; break; }
@@ -354,7 +354,15 @@ public static partial class Program
                         Ui.Blank();
                         var rule = AskGainRule(stopIsDefault: false);
                         if (rule is null) { leftEarly = true; break; }
-                        string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle", "--taktregel", rule);
+                        Ui.Blank();
+                        Ui.Section("VORPRÜFUNG BEI CO 0");
+                        Ui.Text("10 Minuten Lastwechsel und Leerlauf mit den Werten, die jetzt aktiv sind, ohne Schreibzugriff. Stürzt der Rechner " +
+                                "schon dabei ab, liegt die Ursache nicht am Curve Optimizer, und der Suchlauf beginnt nicht.");
+                        Ui.Text("[1] Vorprüfung durchführen");
+                        Ui.Text("[2] überspringen");
+                        var pre = AskValid("Vorprüfung", "(Eingabetaste = 1, Esc = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
+                        if (pre is null) { leftEarly = true; break; }
+                        string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle", "--taktregel", rule, "--vorpruefung", pre == "1" ? "ja" : "nein");
                         var plan = BuildTunePlan(ParseOptions(command[1..]));
                         while (true)
                         {
@@ -375,6 +383,41 @@ public static partial class Program
                         break;
                     }
                     case "3":
+                    {
+                        var latestRun = LatestRunDirectory(layout.Root);
+                        var situation = latestRun is null ? SearchRun.RunSituation.Unreadable : SearchRun.Inspect(latestRun);
+                        if (situation == SearchRun.RunSituation.NeedsTakeover)
+                        {
+                            OpenView("Suchlauf fortsetzen: Lauf übernehmen", true,
+                                "Der jüngste Suchlauf wurde mit dem früheren Verfahren begonnen. Sein CO-Ergebnis wird in einen neuen",
+                                "Lauf übernommen, der direkt mit der Endprüfung beginnt. Der alte Laufordner bleibt unverändert.");
+                            if (SearchRun.PlanTakeover(latestRun!, out var refusal) is not { } taken)
+                            {
+                                Ui.Text("Übernahme nicht möglich: " + refusal + " Es wurde nichts gestartet.");
+                                break;
+                            }
+                            Ui.Pair("Quelle", latestRun!);
+                            foreach (var line in TakeoverLines(taken)) Ui.Text(line.TrimStart());
+                            Ui.Blank();
+                            if (ConfirmStart("übernehmen und Endprüfung starten", preset: true)) Main(Root("tune", "--uebernehmen", "letzter", "--start", "ja", "--anzeige", "tafel"));
+                            else leftEarly = true;
+                            break;
+                        }
+                        if (situation == SearchRun.RunSituation.Finished && SearchRun.FollowUpPossible(latestRun!))
+                        {
+                            OpenView("Suchlauf fortsetzen: Folgeschritt", true,
+                                "Der jüngste Suchlauf ist abgeschlossen; sein Ergebnis hat die Endprüfung bestanden und bleibt gespeichert.",
+                                "Ein Folgeschritt versucht mehr. Scheitert er, bleibt der letzte bestandene Stand das Ergebnis.");
+                            Ui.Text("[1] CO tiefer versuchen: Taktbereich Maximum des Curve Shapers anheben und CO aller Kerne schrittweise senken, " +
+                                    "je Stufe eine Endprüfung von 60 Minuten, bis eine scheitert");
+                            Ui.Text("[2] Taktgrenze anheben: in 25-MHz-Schritten, danach eine Endprüfung von 60 Minuten");
+                            var step = AskValid("Folgeschritt", "(Esc = zurück)", null, a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
+                            if (step is null) { leftEarly = true; break; }
+                            Ui.Blank();
+                            if (ConfirmStart("Folgeschritt starten", preset: true)) Main(Root("tune", "--resume", "letzter", "--folge", step == "1" ? "tiefer" : "takt", "--start", "ja", "--anzeige", "tafel"));
+                            else leftEarly = true;
+                            break;
+                        }
                         OpenView("Suchlauf fortsetzen", true,
                             "Setzt den jüngsten unterbrochenen Suchlauf mit seinem gespeicherten Stand fort, zum Beispiel nach",
                             "einem Einfrieren. Zuerst liest das Programm CO, Taktgrenze und Curve Shaper und setzt nur fort, wenn",
@@ -383,17 +426,18 @@ public static partial class Program
                         if (OpenRunNote(layout.Root) is { } open) Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span(open.Length <= Ui.Width - 7 ? open : open[..(Ui.Width - 10)] + "..."));
                         else Ui.Text("Es ist kein unterbrochener Suchlauf vermerkt. Ein Versuch schadet nicht: Ohne offenen Lauf beginnt nichts.", Tone.Dim);
                         Ui.Blank();
-                        var resumeRule = AskGainRule(LatestRunDirectory(layout.Root) is { } last && SearchRun.StoredStopAtNoGain(last));
+                        var resumeRule = AskGainRule(latestRun is not null && SearchRun.StoredStopAtNoGain(latestRun));
                         if (resumeRule is null) { leftEarly = true; break; }
                         Ui.Blank();
                         if (ConfirmStart("Suchlauf fortsetzen", preset: true)) Main(Root("tune", "--resume", "letzter", "--taktregel", resumeRule, "--start", "ja", "--anzeige", "tafel"));
                         else leftEarly = true;
                         break;
+                    }
                     case "4":
                     {
                         OpenView("Lauf abschließen", true,
                             "Beendet die Suche nach tieferen CO-Werten im jüngsten unterbrochenen Suchlauf. Übernommen wird der beste",
-                            "Stand, der als Ganzes einen Test bestanden hat. Danach laufen Schlussprüfung, Curve Shaper und Taktgrenze",
+                            "Stand, der als Ganzes einen Test bestanden hat. Danach läuft die Endprüfung mit Stabilisieren",
                             "wie im normalen Ablauf. Sinnvoll, wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen.",
                             "Werte, die noch nicht fertig geprüft sind, werden verworfen. Das lässt sich nicht rückgängig machen.");
                         var early = LatestRunDirectory(layout.Root) is { } latest ? SearchRun.EarlyFinishPreview(latest) : null;
@@ -506,7 +550,7 @@ public static partial class Program
                 for (var c = 0; c < 16; c++) state.Cores.Add(new CoreState { Core = c, Current = confirmed[c], Status = c is 2 or 5 or 12 ? CoreStatus.Converged : CoreStatus.Active });
                 view.CoState(state);
                 // Stimmiger Verlauf: 42 Minuten Vorlauf, dann 41 Tests zu 12 Minuten, davon einer (Test 38) nicht bestanden.
-                view.Stage("Phase 1: Curve Optimizer je Kern");
+                view.Stage("Schritt 1: CO-Suche je Kern");
                 for (var n = 1; n <= 41; n++)
                 {
                     clock = now.AddMinutes(42 + 12 * n);

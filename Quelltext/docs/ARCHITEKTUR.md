@@ -117,6 +117,49 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
    Ausgangsstand, sonst der bestätigte Stand. Angefangene Werte verfallen ungeprüft. Danach Endprüfung.
 9. Eine feste Untergrenze gibt es nicht; die Schranke ist der Wertebereich des Curve Optimizer (bis -50).
 
+### Ab 0.30.0: Endprüfung, Stabilisieren, Folgeschritte (ersetzt die Phasen 2 und 3 im Suchlauf)
+
+Der Suchlauf mit vollem Umfang (`SearchPlan.PlatformPhases`) setzt `PlatformConfig.Stabilize` und
+`TunerConfig.SkipFinalValidation`: Die CO-Suche endet ohne eigene Endprüfung, denn diese kann den Curve Shaper nicht
+setzen und hat keine Leerlaufphase. Die 60-Minuten-Prüfung läuft im Plattformteil (`PlatformOptimizer`,
+`PlatformRunner`, Zustand `PlatformState.Procedure` = 2). Die unten beschriebenen Phasen 2 (Absenken des Curve Shapers),
+der Anhebungsversuch und die frühere Schlussprüfung bleiben im Quelltext und in den Tests, sind in diesem Modus aber
+nicht erreichbar. Alle neuen Schalter sind `[JsonIgnore]`, der Konfigurations-Hash der CO-Suche bleibt gleich.
+
+1. **Vorprüfung bei CO 0** (`SearchRun.RunPrecheck`, auf Wunsch): 8 min Lastwechsel, 2 min Leerlauf, ohne
+   Schreibzugriff, Stand in `vorpruefung.json`. Nicht bestanden oder dabei eingefroren: Der Lauf beginnt nicht und
+   wird nicht fortgesetzt.
+2. **Reihenfolge im vollen Test** (`HardwareStressPort.Split`, `RunParts`): Aufwärmen (ein Sechstel, höchstens
+   180 s), Lastwechsel (zwei Drittel), Leerlauf (nur Endprüfung), Volllast. 12 min: 2/8/0/2. 60 min: 3/30/15/12.
+   Der Volllast-Takt stammt aus dem letzten Teil.
+3. **Vermerk des geweckten Kerns:** Vor jedem Aufwecken in der Leerlaufphase steht `id;Leerlauf;kern` in
+   `testteil.txt` (auf den Datenträger geschrieben), danach wieder `id;Leerlauf`. Nach einem Einfrieren liefert
+   `HardwareStressPort.InterruptedCore` den Kern; der Runner trägt ihn als `SuspectCores` ein.
+4. **Wecktest im Vortest** (`LoadChangeProfile.WakeStages`): viermal 2 s leichte Last auf dem geprüften Kern mit
+   3 s Ruhe, rund 20 s je Vortest.
+5. **Stabilisieren** (`ApplyStabilize`), nach nicht bestandener Endprüfung, danach Wiederholung:
+   Absturz im Aufwärmen, im Lastwechsel oder ohne bekannten Testteil: `TopRelief` hebt Maximum um
+   `TopLiftStep` (2) bis `HardTopLiftCeiling` (6) und höchstens so weit, dass Curve Shaper plus höchster CO-Wert 0
+   nicht überschreitet; danach `RelaxAfterBaseline` (alle abgesenkten Kerne 1 Punkt zurück). Leerlauf mit gewecktem
+   Kern: nur dieser Kern 1 Punkt zurück. Leerlauf ohne Kern: `IdleRelief` (Minimum/Niedrig +3 bis +15). Volllast
+   oder Rechenfehler: `RelaxAfterBaseline` (Rechenfehler mit Lastgruppe: nur diese Kerne). Hänger und Werkzeugfehler:
+   wie bisher Wiederholung oder fortsetzbare Pause, keine Änderung. Nimmt die CPU eine Anhebung nicht an
+   (`ReplaceRefusedIdleRaise`), geht CO zurück und es wird nicht mehr angehoben.
+6. **Ein Punkt weniger** (`Trim`): nach bestandener Prüfung mit angehobenem Maximum einmal Maximum -1.
+7. **Folgeschritte** (`PlatformOptimizer.Begin`, nur aus `Done`): `Deepen` senkt alle abgesenkten Kerne je Prüfung
+   um 1 Punkt mit angehobenem Maximum, höchstens `MaxDeepenDepth` (10) unter das Ergebnis der CO-Suche und nie unter
+   die Untergrenze des Laufs; `Boost` hebt die Taktgrenze wie die frühere Phase 3 und endet mit einer Endprüfung.
+   Scheitert ein Folgeschritt, gilt wieder `PassedCo`/`PassedShaper`/`PassedBoostMHz`.
+8. **Übernahme eines Laufs bis 0.29** (`SearchRun.PlanTakeover`, `TakeOver`): neuer Laufordner aus Kopien von Plan,
+   Zuordnung, Messstreuung, Ausgangswerten und einem auf das Ende der CO-Suche gesetzten Stand
+   (`CoreState.BestValidPass`). Gezählt werden Abstürze der alten Endprüfung mit bestätigtem Schreiben (Beginn mit
+   Maximum +2) und Leerlauf-Einfrieren des alten zweiten Teils: Stand in der letzten vollständigen Zeile der
+   Leerlauf-Messdatei genau ein Kern unter Last, beginnt dieser Kern 1 Punkt über dem eingefrorenen Wert; sonst
+   Beginn mit Minimum/Niedrig +3. Der alte Ordner wird nur gelesen.
+9. **Schranken:** `PlatformGuard` (CO nicht unter `DeepenFloor`, Maximum höchstens +6, angehobener Bereich plus
+   höchster CO-Wert höchstens 0, kein Bereich unter seinem Ausgangswert) und unabhängig davon
+   `ZenPlatformPort.IsShaperAllowed` (Maximum bis `MaxTopLift` = 6).
+
 ### Phase 2: Curve Shaper
 
 Fünf Taktbereiche, je Bereich ein Wert für alle drei Temperaturstufen. Abgesenkt werden nur Mittel, Hoch und
@@ -315,13 +358,17 @@ Feste Annahmen im Quelltext (für das spätere Ziel "alle Zen-5-Desktopmodelle" 
 
 - 16 Kerne, SMT an, zwei CCDs mit je 8 Kernen; Kern k hat die logischen Prozessoren 2k und 2k+1.
 - Taktgrenze im Ausgangszustand 5750 MHz, Schreibbereich 5750 bis 5950 MHz.
-- Wertebereich des Curve Optimizer -50 bis 0, des Curve Shaper -50 bis 0 (unten bis +15, Maximum im Anhebungsversuch bis +3).
+- Wertebereich des Curve Optimizer -50 bis 0, des Curve Shaper -50 bis 0 (unten bis +15, Maximum bis +6; ab 0.30.0 wird nur angehoben).
 - y-cruncher-Binary für Zen 5; 512 MiB je Thread.
 
 Auf Hardware nur an einem einzelnen Ryzen 9 9950X3D erprobt und dort nicht vollständig:
 
 - Erprobt: Lesen und Setzen von CO, Lesen und ein Schreibtest für Curve Shaper und Taktgrenze, Sensoren,
   schwere und leichte Last, ein kurzer Suchlauf über zwei Kerne.
+- Verfahren ab 0.30.0: nur gegen die nachgebildete CPU geprüft. Nicht belegt: dass eine Anhebung im Taktbereich
+  Maximum Abstürze unter wechselnder Last verhindert (ob dieser Bereich bei den Takten der Lastwechsel wirkt, ist nicht
+  gemessen); dass der Wecktest im Vortest ein Einfrieren beim Aufwecken zuverlässig auslöst; ein Absturz im Aufwärmen
+  wird wie einer im Lastwechsel behandelt (Festlegung, kein Messergebnis).
 - Nicht erprobt: ein vollständiger Suchlauf über alle Phasen, das Fortsetzen nach einem echten Einfrieren, die
   Messstreuung und die daraus abgeleiteten Schwellen, die Wirkung des Curve Shaper im Leerlauf, positive
   Curve-Shaper-Werte, die Wirkung der Taktgrenze auf das CCD mit V-Cache.

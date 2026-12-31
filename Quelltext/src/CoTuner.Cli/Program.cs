@@ -95,13 +95,13 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.29.2 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.30.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
             Taktgrenze liest "zen-read --start ja". Geschrieben werden sie von "zen-write-test --start ja" (nur die Werte des
-            Schreibtests) und von "tune --start ja" in den Phasen 2 und 3 (Curve Shaper -50 bis 0, in den Taktbereichen Minimum
-            und Niedrig bis +15, im Taktbereich Maximum nur im Anhebungsversuch bis +3, Taktgrenze 5750 bis 5950 MHz). "stability-test" und "show" schreiben nichts.
+            Schreibtests) und von "tune --start ja" ab der Endprüfung (Curve Shaper nur angehoben: Taktbereiche Minimum
+            und Niedrig bis +15, Taktbereich Maximum bis +6; Taktgrenze nur im gewählten Folgeschritt, 5750 bis 5950 MHz). "stability-test" und "show" schreiben nichts.
             Ohne Parameter bedienen: Doppelklick auf "CoTuner.exe" im Hauptordner (fragt nach Administratorrechten, zeigt das
             Auswahlmenü; entspricht "cotuner menu"). Ersatzweg: "CoTuner starten.cmd" (öffnet PowerShell 7, sonst 5.1). Farben im Fenster sind Zusatz und lassen sich mit der Umgebungsvariable NO_COLOR abschalten.
             Scalar und Leistungsgrenzen fasst das Programm nicht an. "dry-run", "compare" und "phase-sim" sind Simulation.
@@ -190,8 +190,10 @@ public static partial class Program
                        CO-Werte werden nur gelesen.
               tune [--root <hauptordner>] [--start-ccd0 <n> --start-ccd1 <n>] [--floor <wert>] [--minutes <n>]
                    [--final-minutes <n>] [--step <n>] [--min-gain <MHz>] [--load wechsel|dauer] [--temp-limit <°C>]
-                   [--phasen alle|co] [--start ja]
+                   [--phasen alle|co] [--vorpruefung ja|nein] [--start ja]
               tune --resume <ordner des laufs|letzter> [--taktregel weitersuchen|aufhoeren] --start ja
+              tune --resume <ordner des laufs|letzter> --folge tiefer|takt --start ja
+              tune --uebernehmen <ordner des laufs|letzter> --start ja
               tune --resume <ordner des laufs|letzter> --abschliessen ja --start ja
                        Abstiegssuche auf der echten CPU über alle 16 Kerne. Startwert je CCD (Option oder
                        Abfrage), danach sinken alle noch offenen Kerne nach jeder bestandenen Runde um 2
@@ -202,26 +204,34 @@ public static partial class Program
                        schwere Last auf jedem Kernpaar); ein Fehler dabei trifft genau diesen Kern. Ein bestandener
                        Vortest bestätigt nichts. Ein zuordenbarer Fehler nimmt nur den betroffenen Kern zurück, die anderen sinken
                        weiter; ohne Zuordnung wird der Auslöser durch Halbieren gesucht. Je Runde Standard
-                       12 min (halb Volllast, halb Lastwechsel), Endprüfung 60 min (--final-minutes).
+                       12 min (2 min Aufwärmen, 8 min Lastwechsel, 2 min Volllast), Endprüfung 60 min (--final-minutes).
                        Je Runde wird je Kern der Takt unter Last auf 2 Kernen gemessen, nur im eingeschwungenen
                        Zustand. Taktregel (--taktregel, bei jedem Fortsetzen neu wählbar): "weitersuchen" (Standard) senkt
                        jeden Kern bis zu seiner Fehlergrenze, auch wenn der Takt nicht mehr steigt. "aufhoeren": Steigt der Takt
                        über zwei Runden (bei --step 1: drei) um weniger als die Messschwelle, sinkt dieser Kern nicht
-                       weiter. Dieselbe Regel gilt für die Absenkung im Curve Shaper. Die Messschwelle bestimmt der Lauf am Anfang selbst aus der Wiederholstreuung (rund
+                       weiter. Die Messschwelle bestimmt der Lauf am Anfang selbst aus der Wiederholstreuung (rund
                        10 min, ohne Schreibzugriff); --min-gain <MHz> legt sie stattdessen fest, 0 = aus.
                        Zuerst Prüfung der Kernzuordnung (rund 49 min). Der Lauf beginnt nur mit CO 0 auf
                        allen Kernen und stellt am Ende alle Kerne auf 0. Ohne "--start ja" nur der Plan.
-                       Danach (Standard "--phasen alle") Phase 2: Curve Shaper in den Taktbereichen Mittel, Hoch
-                       und Maximum tiefer (erst 1 Punkt, dann 2er-Schritte), solange der Test besteht und ein Gewinn
-                       messbar ist; Minimum und Niedrig werden nur nach einem Einfrieren im Leerlauf angehoben. Ist ein Kern
-                       in Phase 1 nur durch ein Einfrieren gebremst worden, wird davor einmal versucht, ob er mit angehobenem
-                       Curve Shaper (erst Minimum und Niedrig um 3, sonst Maximum bis +3) den eingefrorenen Wert besteht; Phase 3: Taktgrenze in 25-MHz-Schritten
-                       höher, übernommen nur bei bestandenem Test und gemessenem Taktgewinn, mit CO-Rücknahme am
-                       betroffenen Kern; dann eine Schlussprüfung. Mit "--phasen co" endet der Lauf nach Phase 1.
+                       Mit "--vorpruefung ja" läuft davor 10 min Last bei CO 0 ohne Schreibzugriff (8 min Lastwechsel,
+                       2 min Leerlauf); besteht sie nicht, beginnt der Lauf nicht.
+                       Danach (Standard "--phasen alle") die Endprüfung: 60 min mit allen Werten gemeinsam (3 min Aufwärmen,
+                       30 min Lastwechsel, 15 min Leerlauf, 12 min Volllast). Besteht sie, endet der Lauf. Besteht sie nicht,
+                       wird stabilisiert und wiederholt: Absturz im Lastwechsel oder beim Aufwärmen hebt den Taktbereich Maximum
+                       des Curve Shapers um 2 an (höchstens +6, danach CO aller Kerne 1 Punkt zurück); Einfrieren im Leerlauf
+                       nimmt den gerade geweckten Kern 1 Punkt zurück, ohne erkennbaren Kern werden Minimum und Niedrig um 3
+                       angehoben (höchstens +15); Absturz unter Volllast nimmt CO aller Kerne 1 Punkt zurück; ein Rechenfehler
+                       nur den gemeldeten Kern. Nach bestandener Prüfung mit angehobenem Maximum wird einmal Maximum -1 geprüft.
+                       Mit "--phasen co" endet der Lauf mit einer Endprüfung der CO-Suche ohne Curve Shaper.
+                       Folgeschritte an einem abgeschlossenen Lauf (--folge): "tiefer" hebt Maximum an und senkt CO aller
+                       Kerne schrittweise, bis die Prüfung scheitert (der letzte bestandene Stand bleibt); "takt" hebt die
+                       Taktgrenze in 25-MHz-Schritten, danach folgt wieder eine Endprüfung.
+                       "--uebernehmen" legt aus einem Lauf einer Version bis 0.29 einen neuen Lauf an, der mit dessen
+                       CO-Ergebnis bei der Endprüfung beginnt; der alte Ordner bleibt unverändert.
                        Am Ende stehen CO 0 und die beim Start gelesenen Werte von Taktgrenze und Curve Shaper.
                        Nach einem Einfrieren: PC aus- und einschalten, dann "tune --resume letzter --start ja".
                        Mit "--abschliessen ja" endet die CO-Suche vorzeitig: Der beste Stand, der als Ganzes einen
-                       Test bestanden hat, wird übernommen; danach Schlussprüfung und die weiteren Phasen.
+                       Test bestanden hat, wird übernommen; danach folgt die Endprüfung.
                        Die Zahl der Abstürze beendet einen Suchlauf nicht.
               tune --kurz ja [--minutes <n>] [--floor <wert>] [--load dauer|wechsel] [--start ja]
                        Kurzer Lauf zur Ablaufprüfung: nur Kern 0 und Kern 8, 5er-Schritte bis höchstens -20.
@@ -661,7 +671,7 @@ public static partial class Program
         SearchPlan? plan = null;
         var shortRun = opt.GetValueOrDefault("kurz") == "ja";
         Console.WriteLine((shortRun ? "Kurzer Suchlauf" : "Abstiegssuche über alle Kerne") + " auf der ECHTEN CPU. Dieser Befehl schreibt CO-Werte" +
-                          (shortRun || opt.GetValueOrDefault("phasen", "alle") == "co" ? "." : ", danach Curve Shaper und Taktgrenze."));
+                          (shortRun || opt.GetValueOrDefault("phasen", "alle") == "co" ? "." : ", ab der Endprüfung bei Bedarf auch den Curve Shaper.") );
         Console.WriteLine($"Hauptordner: {layout.Root}");
         if (resumeDir == "letzter")
         {
@@ -670,7 +680,30 @@ public static partial class Program
                 .Where(d => File.Exists(Path.Combine(d, "lauf.json"))).OrderBy(d => d, StringComparer.Ordinal).LastOrDefault()
                 ?? throw new ArgumentException("Unter runs liegt kein begonnener Lauf.");
         }
-        if (resumeDir is null)
+        var takeoverDir = opt.GetValueOrDefault("uebernehmen");
+        if (takeoverDir == "letzter") takeoverDir = LatestRunDirectory(layout.Root) ?? throw new ArgumentException("Unter runs liegt kein begonnener Lauf.");
+        var request = opt.GetValueOrDefault("folge") switch
+        {
+            null => PlatformRequest.None,
+            "tiefer" => PlatformRequest.Deepen,
+            "takt" => PlatformRequest.Boost,
+            _ => throw new ArgumentException("--folge erwartet \"tiefer\" oder \"takt\"."),
+        };
+        if (request != PlatformRequest.None && resumeDir is null) throw new ArgumentException("\"--folge\" gilt nur zusammen mit \"--resume\".");
+        var precheck = opt.GetValueOrDefault("vorpruefung", "nein") switch
+        {
+            "ja" => true,
+            "nein" => false,
+            _ => throw new ArgumentException("--vorpruefung erwartet \"ja\" oder \"nein\"."),
+        };
+        if (takeoverDir is not null)
+        {
+            if (resumeDir is not null) throw new ArgumentException("\"--uebernehmen\" und \"--resume\" schließen sich aus.");
+            var taken = SearchRun.PlanTakeover(takeoverDir, out var refusal) ?? throw new ArgumentException("Übernahme nicht möglich: " + refusal);
+            Console.WriteLine($"Übernahme des CO-Ergebnisses aus: {Path.GetFullPath(takeoverDir)} (dieser Ordner bleibt unverändert)");
+            foreach (var line in TakeoverLines(taken)) Console.WriteLine(line);
+        }
+        else if (resumeDir is null)
         {
             plan = BuildTunePlan(opt);
             Console.WriteLine("Plan:");
@@ -686,7 +719,7 @@ public static partial class Program
                 throw new ArgumentException("In diesem Lauf ist keine CO-Suche offen, die sich vorzeitig abschließen liesse.");
             Console.WriteLine("Die CO-Suche wird vorzeitig abgeschlossen. Übernommen wird der beste Stand, der als Ganzes einen Test bestanden hat:");
             Console.WriteLine("  CO je Kern: " + string.Join(",", early.Keep));
-            Console.WriteLine("Danach folgen Schlussprüfung und, je nach Umfang des Laufs, Curve Shaper und Taktgrenze. Noch nicht fertig geprüfte Werte werden verworfen.");
+            Console.WriteLine("Danach folgt die Endprüfung, je nach Umfang des Laufs mit Stabilisieren über den Curve Shaper. Noch nicht fertig geprüfte Werte werden verworfen.");
         }
         Console.WriteLine("Offene Arbeit vorher speichern.");
         Console.WriteLine("Ein Einfrieren oder Absturz ist möglich. Dann: PC ausschalten, einschalten (danach ist CO 0 aktiv) und");
@@ -731,6 +764,11 @@ public static partial class Program
         using var sensorScope = sensors;
 
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", inv);
+        if (takeoverDir is not null)
+        {
+            resumeDir = Path.Combine(layout.Root, "runs", "tune-" + stamp);
+            SearchRun.TakeOver(takeoverDir, resumeDir, Version);
+        }
         var runDir = resumeDir is null ? Path.Combine(layout.Root, "runs", "tune-" + stamp) : Path.GetFullPath(resumeDir);
         Console.WriteLine($"Ablage:      {runDir}");
         Console.WriteLine();
@@ -754,7 +792,7 @@ public static partial class Program
                     new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "tune-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
                     whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view),
                 whea, sensors, tee, Version, platform: OperatingSystem.IsWindows() ? new ZenPlatformPort() : null, view: view);
-            try { ok = run.Execute(plan, finishEarly, stopAtNoGain); }
+            try { ok = run.Execute(plan, finishEarly, stopAtNoGain, precheck && plan is { Descent: true }, request); }
             finally { LastTune = (runDir, run.CoRestored, run.PlatformRestored); }
         }
         finally
@@ -985,7 +1023,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.29.2";
+    public const string Version = "0.30.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1122,6 +1160,17 @@ public static partial class Program
             .Where(d => File.Exists(Path.Combine(d, "lauf.json"))).OrderBy(d => d, StringComparer.Ordinal).LastOrDefault();
     }
 
+    /// <summary>Zeilen, die zeigen, womit ein übernommener Lauf beginnt.</summary>
+    internal static IEnumerable<string> TakeoverLines(TakeoverPlan plan)
+    {
+        string Row(int[] v, int ccd) => string.Join(" ", v.Skip(ccd * CoresPerCcd).Take(CoresPerCcd).Select(x => x.ToString(CultureInfo.InvariantCulture).PadLeft(4)));
+        yield return $"  Ende der CO-Suche    CCD0 {Row(plan.SearchEnd, 0)}   CCD1 {Row(plan.SearchEnd, 1)}";
+        yield return $"  Beginn Endprüfung    CCD0 {Row(plan.Start, 0)}   CCD1 {Row(plan.Start, 1)}";
+        yield return $"  Curve Shaper         Maximum {plan.TopLift:+0;-0;0}, Minimum und Niedrig {plan.IdleLift:+0;-0;0} gegenüber den Ausgangswerten";
+        foreach (var reason in plan.Reasons) yield return "  - " + reason;
+        yield return "  Der neue Lauf beginnt direkt mit der Endprüfung (60 min) und stabilisiert bei Bedarf. Die Kernzuordnung wird nicht wiederholt.";
+    }
+
     internal static string? OpenRunNote(string root)
     {
         var dir = LatestRunDirectory(root);
@@ -1135,13 +1184,15 @@ public static partial class Program
             var co = File.Exists(coPath) ? new FileCheckpointStore(coPath).Load() : null;
             var platform = File.Exists(platformPath) ? new FileStateStore<PlatformState>(platformPath).Load() : null;
             if (co is null) return null;
+            if (SearchRun.Inspect(dir) == SearchRun.RunSituation.NeedsTakeover)
+                return $"Lauf {name} ist aus dem früheren Verfahren: Menüpunkt 3 übernimmt ihn.";
             if (co.InFlight is not null || platform?.InFlight is not null)
                 return $"Der Suchlauf {name} wurde MITTEN IN EINEM TEST unterbrochen (Test {(platform?.InFlight?.Id ?? co.InFlight!.Id)}). Das spricht für ein Einfrieren oder einen Neustart. Fortsetzen: Menüpunkt 3.";
             if ((platform?.PausedDetail ?? co.PausedDetail) is { } paused)
                 return $"Der Suchlauf {name} wurde ohne Stabilitätsergebnis unterbrochen ({paused}). Fortsetzen: Menüpunkt 3.";
-            if (platform is not null) return platform.Phase is PlatformPhase.Done or PlatformPhase.Halted ? null : $"Der Suchlauf {name} ist in den Phasen 2 und 3 nicht abgeschlossen. Fortsetzen: Menüpunkt 3.";
+            if (platform is not null) return platform.Phase is PlatformPhase.Done or PlatformPhase.Halted ? null : $"Der Suchlauf {name} ist in Endprüfung und Stabilisieren nicht abgeschlossen. Fortsetzen: Menüpunkt 3.";
             if (co.Phase == Phase.Halted) return null;
-            if (co.Phase == Phase.Done) return plan.PlatformPhases ? $"Der Suchlauf {name} hat Phase 1 beendet, die Phasen 2 und 3 aber nicht begonnen. Fortsetzen: Menüpunkt 3." : null;
+            if (co.Phase == Phase.Done) return plan.PlatformPhases ? $"Der Suchlauf {name} hat die CO-Suche beendet, die Endprüfung aber nicht begonnen. Fortsetzen: Menüpunkt 3." : null;
             return $"Der Suchlauf {name} ist nicht abgeschlossen. Fortsetzen: Menüpunkt 3.";
         }
         catch (Exception ex) when (ex is IOException or JsonException or TunerStartException or InvalidDataException or UnauthorizedAccessException)
@@ -1232,9 +1283,9 @@ public static partial class Program
 
     /// <summary>Ganz kurze Einführung auf der Startseite über dem Menü (Entwurfsvorgabe).</summary>
     internal const string HomeIntro = """
-        Sucht je Kern den tiefsten Curve-Optimizer-Wert, der die Tests besteht, danach Curve
-        Shaper und Taktgrenze. Ziel: mehr Leistung bei stabilem System. Im UEFI ändert das
-        Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
+        Sucht je Kern den tiefsten Curve-Optimizer-Wert, der die Tests besteht, und stabilisiert
+        das Ergebnis bei Bedarf mit dem Curve Shaper. Ziel: mehr Leistung bei stabilem System. Im
+        UEFI ändert das Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
         """;
 
     private static SearchPlan ReadPlan(string runDir) =>
@@ -1416,7 +1467,7 @@ public static partial class Program
 
     private static Dictionary<string, string> ParseOptions(string[] args)
     {
-        var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen" };
+        var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen", "vorpruefung", "folge", "uebernehmen" };
         known.Add("elevated");
         known.UnionWith(["anzeige", "ansicht", "seite", "dir", "abschliessen", "taktregel"]);
         var d = new Dictionary<string, string>();

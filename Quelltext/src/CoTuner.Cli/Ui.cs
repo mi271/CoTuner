@@ -143,9 +143,9 @@ public static class Ui
         var inv = CultureInfo.InvariantCulture;
         var o = plan.Overview();
         yield return [new(" DEINE EINGABEN", Tone.Heading)];
-        yield return Row("Umfang", plan.PlatformPhases ? "alle Phasen: CO, danach Curve Shaper und Taktgrenze" : "nur CO-Suche", Tone.Strong);
+        yield return Row("Umfang", plan.PlatformPhases ? "alle Schritte: CO-Suche, Endprüfung, Stabilisieren" : "nur CO-Suche", Tone.Strong);
         yield return Row("CO-Startwert", string.Join("     ", plan.StartPerCcd.Select((v, ccd) => $"CCD{ccd}  {v.ToString(inv)}")), Tone.Strong);
-        yield return Row("Ohne Taktgewinn", plan.StopAtNoGain ? "aufhören: Kern oder Taktbereich sinkt dann nicht weiter" : "weitersuchen bis zur Fehlergrenze (mehr Freezes, längere Dauer)", Tone.Strong);
+        yield return Row("Ohne Taktgewinn", plan.StopAtNoGain ? "aufhören: der Kern sinkt dann nicht weiter" : "weitersuchen bis zur Fehlergrenze (mehr Freezes, längere Dauer)", Tone.Strong);
         yield return Row("Temperaturgrenze", string.Create(inv, $"{plan.TemperatureLimitC:0.#} \u00b0C, darüber wird der Test unterbrochen (kein Stabilitätsergebnis)"));
         yield return [];
         // Ohne Dauerschätzung: sie beruhte auf Beispielannahmen (Punkte Abstieg, keine Fehlersuche, kein Einfrieren) und war geraten.
@@ -161,7 +161,7 @@ public static class Ui
         yield return [new(string.Create(inv, $"   Je Test {plan.Minutes:0.#} min. Wie lange der ganze Lauf dauert, hängt von der Zahl der Schritte und Fehler ab."), Tone.Dim)];
         yield return [];
         yield return [new(" WAS GESCHRIEBEN WIRD", Tone.Heading)];
-        yield return [new("   CO je Kern bis "), new(plan.Floor.ToString(inv), Tone.Strong), new(plan.PlatformPhases ? ", Curve Shaper -50 bis 0 (unten bis +15, Maximum bis +3), Takt bis 5950 MHz." : ". Curve Shaper und Taktgrenze bleiben unberührt.")];
+        yield return [new("   CO je Kern bis "), new(plan.Floor.ToString(inv), Tone.Strong), new(plan.PlatformPhases ? "; Curve Shaper nur angehoben (unten bis +15, Maximum bis +6)." : ". Curve Shaper und Taktgrenze bleiben unberührt.")];
         yield return [new("   Nur flüchtig über die SMU, nichts im UEFI. Am Ende und bei Abbruch wird zurückgestellt.")];
         yield return [];
         yield return [new(" RISIKO", Tone.Warn)];

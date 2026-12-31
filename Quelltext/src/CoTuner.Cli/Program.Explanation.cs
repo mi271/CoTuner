@@ -19,9 +19,9 @@ public static partial class Program
 
         EINSTELLUNGEN VOR EINEM SUCHLAUF (im UEFI, vor dem Start von Menüpunkt 2)
           - Curve Optimizer: 0 auf allen Kernen. Das Programm prüft das und beginnt sonst nicht.
-          - Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; die
-            Suche geht dann von diesen Werten aus, und das Ergebnis gilt nur zusammen mit ihnen.
-          - Taktgrenze (Boost Override): Standard. Für Curve Shaper und Taktgrenze muss der gelesene
+          - Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; der
+            Lauf geht dann von diesen Werten aus, und das Ergebnis gilt nur zusammen mit ihnen.
+          - Taktgrenze (Boost Override): Standard. Für Endprüfung und Stabilisieren muss der gelesene
             Wert zwischen 5750 und 5950 MHz liegen, sonst bleibt nur der Suchlauf mit CO.
           - SMT eingeschaltet, alle 16 Kerne aktiv (Windows zeigt 32 logische Prozessoren).
           - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis
@@ -59,12 +59,12 @@ public static partial class Program
 
         Shaper:      Curve Shaper. Verschiebt die Spannung zusätzlich zu CO, aber für alle Kerne
                      gemeinsam und getrennt nach fünf Taktbereichen: Minimum, Niedrig, Mittel, Hoch,
-                     Maximum. Damit lässt sich dort nachbessern, wo ein einziger CO-Wert für alle Takte
-                     zu grob ist.
+                     Maximum. Das Programm hebt damit nur an: Ist ein CO-Wert fast überall stabil und
+                     nur in einem Taktbereich nicht, bekommt dieser Bereich etwas Spannung zurück.
 
         Takt:        Taktgrenze (Boost Override). Der höchste Takt, den der Prozessor von sich aus
                      anstrebt. Mehr Spielraum bringt nur etwas, wenn ein Kern die bisherige Grenze auch
-                     erreicht.
+                     erreicht. Das Programm ändert sie nur, wenn du das nach dem Lauf eigens wählst.
 
         Folge:       Zu wenig Spannung zeigt sich als Rechenfehler, Absturz eines Programms, Einfrieren
                      oder Neustart. Die Suche geht absichtlich bis an diese Grenze. Während des Laufs ist
@@ -79,31 +79,32 @@ public static partial class Program
     internal const string ExplanationSearch = """
         Vorlauf und CO-Suche je Kern
 
-        Vorlauf:     Das Programm liest zuerst alle Werte und prüft die Voraussetzungen. Dann folgt die
+        Vorprüfung:  Auf Wunsch laufen zuerst 10 Minuten Lastwechsel und Leerlauf mit CO 0, ohne dass
+                     etwas gesetzt wird. Stürzt der Rechner schon dabei ab, liegt es nicht am Curve
+                     Optimizer, sondern etwa an RAM oder Kühlung, und der Suchlauf beginnt nicht.
+
+        Vorlauf:     Das Programm liest alle Werte und prüft die Voraussetzungen. Dann folgt die
                      Kernzuordnung: Jeder Kern wird einzeln belastet, mit CO 0, mit einem Prüfwert und
                      wieder mit CO 0. Ändert sich der Takt genau dieses Kerns, ist bewiesen, dass "Kern
                      5" beim Setzen und beim Belasten derselbe Kern ist. Sonst beginnt die Suche nicht.
                      Danach wird dieselbe Taktmessung mehrmals wiederholt. Ihre Streuung legt fest, ab
                      wann ein Taktgewinn als messbar gilt.
 
-        Schritte:    Die Suche beginnt mit deinem Startwert je CCD. Besteht eine Runde, sinken alle noch
+        Schritte:    Schritt 1 beginnt mit deinem Startwert je CCD. Besteht eine Runde, sinken alle noch
                      offenen Kerne um 2 Punkte. Scheitert ein Kern, wird auch der übersprungene Wert
                      dazwischen getestet. Besteht er, gilt er; sonst gilt der letzte bestandene Wert.
-                     Dieser Kern ist damit fertig, die anderen sinken weiter. 2er-Schritte kommen
-                     schneller an die Grenze, der Zwischenwert erhält die Genauigkeit.
+                     Dieser Kern ist damit fertig, die anderen sinken weiter.
 
-        Vortest:     Vor jeder Runde wird jeder abgesenkte Kern einzeln rund 2 Minuten geprüft, alle
-                     anderen stehen auf bestätigten Werten. Friert der Rechner dabei ein, ist der
-                     Auslöser sofort bekannt. Ist nur ein Kern abgesenkt, entfällt der Vortest, weil der
-                     volle Test dann dasselbe zeigt.
+        Vortest:     Vor jeder Runde wird jeder abgesenkte Kern einzeln rund 2 Minuten geprüft und zum
+                     Schluss mehrmals aus dem Leerlauf geweckt; alle anderen stehen auf bestätigten
+                     Werten. Friert der Rechner dabei ein, ist der Auslöser sofort bekannt.
 
         Voller Test: Danach laufen alle neuen Werte gemeinsam 12 Minuten. Nur dieser Test bestätigt einen
                      Wert, denn stabil sein müssen die Kerne zusammen, nicht nur jeder für sich.
 
         Taktregel:   Du wählst beim Start und bei jedem Fortsetzen, was ohne messbaren Taktgewinn
                      geschieht. "weitersuchen": bis zur Fehlergrenze, spart am meisten Spannung, kostet
-                     aber mehr Einfrieren und Zeit. "aufhören": Der Kern oder Taktbereich sinkt nicht
-                     weiter, das ist kürzer und lässt Reserve.
+                     aber mehr Einfrieren und Zeit. "aufhören": Der Kern sinkt nicht weiter.
 
         Abkürzen:    Menüpunkt 4 beendet die CO-Suche vorzeitig. Übernommen wird der beste Stand, der als
                      Ganzes einen Test bestanden hat. Danach geht es normal weiter mit der Endprüfung.
@@ -117,25 +118,27 @@ public static partial class Program
                      Last taktet er außerdem höher als unter Volllast. Ein Test muss deshalb viele
                      Zustände und vor allem die Übergänge dazwischen durchlaufen.
 
-        Volllast:    Die erste Hälfte des vollen Tests: alle Kerne rechnen gleichzeitig. Das prüft Wärme
-                     und hohen Strom bei eher niedrigem Takt.
+        Aufwärmen:   Jeder volle Test beginnt mit 2 bis 3 Minuten Volllast. Danach hat der Prozessor
+                     Betriebstemperatur, und die folgenden Lastwechsel treffen ihn warm.
 
-        Wechsel:     Die zweite Hälfte sind Lastwechsel. Je zwei Kerne, einer aus jedem CCD, laufen 12
-                     Sekunden unter schwerer Last, danach alle Paare unter leichter Last mit höherem
-                     Takt. Daraus stammt auch die Taktmessung. Es folgen Treppen von 1 bis 16 Kernen und
-                     zurück sowie Sprünge zwischen Leerlauf, Teillast und Volllast.
+        Wechsel:     Der größte Teil sind Lastwechsel, weil die meisten Abstürze dort auftreten; sie
+                     kommen deshalb früh. Je zwei Kerne, einer aus jedem CCD, laufen 12 Sekunden unter
+                     schwerer Last, danach alle Paare unter leichter Last mit höherem Takt. Daraus stammt
+                     auch die Taktmessung. Es folgen Treppen von 1 bis 16 Kernen und zurück sowie Sprünge
+                     zwischen Leerlauf, Teillast und Volllast.
 
-        Leerlauf:    Ab dem Curve Shaper endet jeder Test mit einer Leerlaufphase, in der alle 15
-                     Sekunden ein Kern kurz geweckt wird. Das deckt Einfrieren bei sehr niedriger
-                     Spannung auf.
+        Leerlauf:    Die Endprüfung hat danach eine Leerlaufphase, in der alle 15 Sekunden ein Kern kurz
+                     geweckt wird. Das deckt Einfrieren bei sehr niedriger Spannung auf. Welcher Kern
+                     geweckt wird, steht vorher auf dem Datenträger.
 
-        Bestanden:   Nur ohne Rechenfehler, Absturz, Hänger und WHEA-Fehler und nur mit vollständigem
-                     Protokoll. Unklares gilt nie als bestanden.
+        Volllast:    Am Ende rechnen alle Kerne gleichzeitig. Das prüft Wärme und hohen Strom bei eher
+                     niedrigem Takt und liefert den Volllast-Takt.
 
-        Hänger:      Reagiert in der CO-Suche das Lastprogramm nicht mehr, wird der Test einmal
-                     wiederholt. Hängt er wieder, folgt ein Gegentest mit bestätigten Werten. Besteht
-                     dieser, gilt der neue Wert als instabil. Bleibt die Ursache unklar, ändert sich
-                     kein Wert: Der Lauf pausiert, nennt den Grund und geht mit Menüpunkt 3 weiter.
+        Dauer:       Voller Test der CO-Suche 12 Minuten: 2 Aufwärmen, 8 Lastwechsel, 2 Volllast.
+                     Endprüfung 60 Minuten: 3 Aufwärmen, 30 Lastwechsel, 15 Leerlauf, 12 Volllast.
+
+        Bestanden:   Nur ohne Rechenfehler, Absturz, Hänger und WHEA-Fehler und mit vollständigem
+                     Protokoll. Unklares gilt nie als bestanden; dann pausiert der Lauf ohne Änderung.
 
         Grenze:      Ein bestandener Lauf beweist keine dauerhafte Stabilität. Er zeigt nur, dass diese
                      Tests in dieser Zeit fehlerfrei liefen.
@@ -174,35 +177,37 @@ public static partial class Program
         """;
 
     internal const string ExplanationFinal = """
-        Endprüfung, Curve Shaper, Taktgrenze
+        Endprüfung, Stabilisieren, Folgeschritte
 
-        Endprüfung:  Sind alle Kerne fertig, laufen die CO-Werte gemeinsam 60 Minuten, denn seltene
-                     Fehler zeigen sich erst in längeren Tests. Sie kommt vor dem Curve Shaper, weil
-                     dieser alle Kerne zugleich verändert: Nur auf einem geprüften Stand ist ein späterer
-                     Fehler dem Curve Shaper zuzuordnen.
+        Schritt 2:   Sind alle Kerne fertig, laufen die CO-Werte gemeinsam 60 Minuten, denn seltene
+                     Fehler zeigen sich erst in längeren Tests. Besteht die Endprüfung, ist der Lauf
+                     fertig: Das Ergebnis wird gespeichert, es geht zurück ins Hauptmenü.
 
-        Rücknahme:   Besteht sie nicht, geht der betroffene Kern einen Punkt zurück. Nennt der Fehler
-                     keinen Kern, etwa bei einem Einfrieren, gehen alle abgesenkten Kerne einen Punkt
-                     zurück. Jeden einzeln über 60 Minuten zu prüfen, würde den Lauf sehr verlängern. Das
-                     wiederholt sich, bis die Prüfung besteht, notfalls bis CO 0.
+        Schritt 3:   Besteht sie nicht, wird stabilisiert und die Prüfung wiederholt. Wo der Absturz
+                     auftrat, bestimmt die Maßnahme:
+          - Lastwechsel oder Testbeginn: Taktbereich Maximum des Curve Shapers um 2 anheben, höchstens
+            bis +6. Reicht das nicht, gehen alle Kerne 1 CO-Punkt zurück; Maximum bleibt.
+          - Leerlauf, kurz nachdem ein Kern geweckt wurde: nur dieser Kern geht 1 CO-Punkt zurück.
+          - Leerlauf ohne erkennbaren Kern: Minimum und Niedrig um 3 anheben, höchstens bis +15.
+          - Volllast: alle Kerne gehen 1 CO-Punkt zurück.
+          - Rechenfehler mit eindeutigem Kern: nur dieser Kern geht 1 CO-Punkt zurück.
+          - Unklar oder vor dem Setzen der Werte abgestürzt: wiederholen, nichts ändern.
 
-        Shaper:      Zuerst ein Eingangstest, bei einem Fehler mit derselben Rücknahme. Dann sinken
-                     Mittel, Hoch und Maximum nacheinander: erst 1 Punkt, danach 2er-Schritte, bei einem
-                     Fehler wird der Wert dazwischen geprüft.
-                     Minimum und Niedrig sinken nicht, weil dort kein Taktgewinn messbar wäre und das
-                     Risiko im Leerlauf stiege.
+        Warum:       Der Curve Shaper gibt nur dem Taktbereich Spannung zurück, in dem es fehlt. Die
+                     tiefen CO-Werte bleiben für alle anderen Takte erhalten. Mit Anhebung und CO
+                     zusammen liegt die Spannung nie über dem Auslieferungszustand. Nimmt die CPU eine
+                     Anhebung nicht an, geht stattdessen CO zurück.
 
-        Anhebung:    Ist ein Kern in der CO-Suche an einem Einfrieren gescheitert, wird probeweise zuerst
-                     Minimum und Niedrig, dann Maximum um bis zu 3 Punkte angehoben und der tiefere
-                     CO-Wert erneut getestet. Friert der Rechner im Leerlauf ein, steigen Minimum und
-                     Niedrig; reicht das nicht, geht CO auf allen Kernen einen Punkt zurück.
+        Feinschliff: Hat die Prüfung mit angehobenem Maximum bestanden, wird einmal Maximum 1 Punkt
+                     tiefer geprüft. Besteht das, gilt der tiefere Wert; sonst bleibt der bestandene.
 
-        Takt:        Die Taktgrenze steigt in Schritten von 25 MHz, höchstens um 200 MHz. Ein Schritt
-                     bleibt nur, wenn der Test besteht und der Takt messbar steigt.
+        FOLGESCHRITTE (Menüpunkt 3 an einem abgeschlossenen Lauf, beide freiwillig)
+          - CO tiefer versuchen: Maximum anheben und CO aller Kerne schrittweise senken, je Stufe eine
+            Endprüfung, bis eine scheitert. Der letzte bestandene Stand bleibt das Ergebnis.
+          - Taktgrenze anheben: in Schritten von 25 MHz, höchstens um 200 MHz. Ein Schritt bleibt nur,
+            wenn der Test besteht und der Takt messbar steigt. Danach folgt wieder eine Endprüfung.
 
-        Schluss:     Die Schlussprüfung testet 60 Minuten alles zusammen. Besteht sie nicht, geht es in
-                     umgekehrter Reihenfolge zurück: Taktgrenze, Curve Shaper, zuletzt CO, je Schritt mit
-                     neuer Prüfung. Nur ein bestandener Satz kommt als Ergebnis auf das Blatt.
+        Ergebnis:    Nur ein Satz, der die Endprüfung bestanden hat, kommt auf das Blatt.
         """;
 
     internal const string ExplanationDisplay = """
@@ -226,7 +231,7 @@ public static partial class Program
           - Fehler: Ein Fehler wurde diesem Kern zugeordnet, sein Wert geht zurück.
           - idle: Der Kern hat gerade keine Last und kein neues Ergebnis.
 
-            Vorrang hat "fertig". Ab dem Curve Shaper werden alle Kerne gemeinsam geprüft; dort gibt es
+            Vorrang hat "fertig". Ab der Endprüfung werden alle Kerne gemeinsam geprüft; dort gibt es
             nur "testet" und "idle".
 
         LETZTE EREIGNISSE
@@ -253,8 +258,8 @@ public static partial class Program
                      Suchlauf muss CO im UEFI wieder auf 0 stehen.
 
         MENÜPUNKTE
-          - 2 Suchlauf starten: fragt Umfang, Startwerte und Taktregel, zeigt dann den Plan.
-          - 3 Suchlauf fortsetzen: nach Einfrieren, Neustart, Strg+C oder Temperaturgrenze.
+          - 2 Suchlauf starten: fragt Umfang, Startwerte, Taktregel, Vorprüfung, zeigt dann den Plan.
+          - 3 Suchlauf fortsetzen: nach jeder Unterbrechung; Folgeschritte; früheren Lauf übernehmen.
           - 4 Lauf abschließen: beendet die CO-Suche mit dem besten bestandenen Stand.
           - 5 Stabilitätstest, 6 aktive Werte lesen, 7 Übertragungsblatt.
           - 8 Probelauf der Lasten ohne Änderung an der CPU, 9 Programme gegen ihre Prüfsummen prüfen.

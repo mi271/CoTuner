@@ -40,7 +40,15 @@ public static class Report
                           (c.StatusReason is null ? "" : $"   [{c.StatusReason}]"));
         }
         sb.AppendLine();
-        if (s.FinalOffsets is not null && cfg.Mode == SearchMode.Descent)
+        if (s.FinalOffsets is not null && cfg.Mode == SearchMode.Descent && cfg.SkipFinalValidation)
+        {
+            // Mit Endprüfung im folgenden Teil: Dieser Stand ist deren Ausgangspunkt, kein geprüftes Ergebnis.
+            sb.AppendLine((s.TakeoverNote is null ? "Ergebnis der CO-Suche" : "Übernommener Stand") + ", Ausgangspunkt der Endprüfung, als Ganzes hier noch nicht lange geprüft, Kern 0 bis " + (cfg.CoreCount - 1) + ":");
+            sb.AppendLine(string.Join(",", s.FinalOffsets));
+            if (s.TakeoverNote is not null) sb.AppendLine(s.TakeoverNote);
+            sb.AppendLine("Das Ergebnis des Laufs steht im Abschnitt zur Endprüfung und auf dem Übertragungsblatt.");
+        }
+        else if (s.FinalOffsets is not null && cfg.Mode == SearchMode.Descent)
         {
             sb.AppendLine("Tiefste Werte, die Abstieg und Endprüfung bestanden haben, Kern 0 bis " + (cfg.CoreCount - 1) + ":");
             sb.AppendLine(string.Join(",", s.FinalOffsets));

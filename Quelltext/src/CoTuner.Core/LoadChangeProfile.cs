@@ -185,8 +185,19 @@ public static class LoadChangeProfile
     /// Übergängen dazwischen. Das ist der erste Block der Messfolge eines vollen Tests. Es läuft immer der ganze Block, nicht
     /// nur das Paar des geprüften Kerns: Ein zu tiefer Wert kann sich auch zeigen, während der Kern selbst unbelastet ist.
     /// </summary>
-    public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8) =>
-        [.. MeasurementStages(coreCount, coresPerCcd).Take(coresPerCcd)];
+    public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8, int? wakeCore = null) =>
+        [.. MeasurementStages(coreCount, coresPerCcd).Take(coresPerCcd), .. wakeCore is { } core ? WakeStages(core) : []];
+
+    /// <summary>Wie oft der geprüfte Kern im Vortest aus der Ruhe geweckt wird, und die Ruhe danach in Sekunden.</summary>
+    public const int PretestWakes = 4, WakeRestSeconds = 3;
+
+    /// <summary>
+    /// Wecktest eines Kerns: kurze leichte Last (2 s, ein Thread, hoher Takt) aus der Ruhe, mehrmals hintereinander. Anlass: Ein
+    /// tiefer CO-Wert kann genau beim Aufwecken aus dem Leerlauf einfrieren, obwohl er unter Last besteht. Im Vortest steht
+    /// dabei nur dieser Kern auf dem neuen Wert; ein Einfrieren ist ihm damit zuzuordnen.
+    /// </summary>
+    public static IReadOnlyList<LoadStage> WakeStages(int core, int wakes = PretestWakes) =>
+        [.. Enumerable.Range(0, wakes).Select(_ => new LoadStage("Aufwecken des geprüften Kerns", [new LoadLayer([core], 0, 2, LightTest, Light: true)], WakeRestSeconds))];
 
     /// <summary>
     /// Leerlaufphase: Der Rechner steht fast die ganze Zeit im Leerlauf und wird in Abständen kurz geweckt (leichte Last
