@@ -340,7 +340,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
         return parts.Length <= 3 ? path : string.Join(Path.DirectorySeparatorChar, parts[^3..]);
     }
 
-    /// <summary>Zeichnet höchstens einmal je Sekunde neu, ausser ein Ereignis verlangt es sofort.</summary>
+    /// <summary>Zeichnet höchstens einmal je Sekunde neu, außer ein Ereignis verlangt es sofort.</summary>
     public void Redraw(bool force)
     {
         IReadOnlyList<Span[]> lines;
@@ -386,7 +386,7 @@ public sealed class LiveRunView(string title, int coresPerCcd, double temperatur
 
     /// <summary>
     /// Zeichnet ab jetzt jede Sekunde neu, auch wenn kein Messwert und kein Ereignis eintrifft. Daran ist auf einen Blick
-    /// zu erkennen, dass das Programm arbeitet. Liest und schreibt nichts ausser dem Fensterinhalt.
+    /// zu erkennen, dass das Programm arbeitet. Liest und schreibt nichts außer dem Fensterinhalt.
     /// </summary>
     public void StartTicker()
     {

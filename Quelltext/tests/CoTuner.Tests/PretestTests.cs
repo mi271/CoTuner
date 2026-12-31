@@ -5,7 +5,7 @@ using CoTuner.Simulation;
 namespace CoTuner.Tests;
 
 /// <summary>
-/// Kerne einzeln vortesten, keine Absturzgrenze, vorzeitiges Abschliessen. Die Nachbildung friert ein, sobald ein Kern
+/// Kerne einzeln vortesten, keine Absturzgrenze, vorzeitiges Abschließen. Die Nachbildung friert ein, sobald ein Kern
 /// tiefer steht als seine Grenze; sie meldet nie einen Rechenfehler (wie im schwierigsten Fall auf echter Hardware).
 /// </summary>
 public class PretestTests
@@ -140,7 +140,7 @@ public class PretestTests
         Assert.Equal(keep, later[0].Vector);
         Assert.All(done.Cores, c => Assert.NotEqual(CoreStatus.Active, c.Status));
         Assert.Contains(h.Events("finished_early"), _ => true);
-        // Ausserhalb der Suche ändert der Wunsch nichts.
+        // Außerhalb der Suche ändert der Wunsch nichts.
         Assert.False(new Optimizer(cfg, new NullEventLog()).FinishEarly(done));
     }
 }

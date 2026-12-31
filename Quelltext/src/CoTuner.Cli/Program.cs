@@ -26,7 +26,7 @@ public static partial class Program
                 try { code = MenuCommand([]); }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { code = Fail(ex.GetType().Name + ": " + ex.Message); }
                 Console.WriteLine();
-                Console.Write("CoTuner ist beendet. Fenster schliessen mit der Eingabetaste ...");
+                Console.Write("CoTuner ist beendet. Fenster schließen mit der Eingabetaste ...");
                 Console.Out.Flush();
                 Console.ReadLine();
                 return code;
@@ -62,6 +62,7 @@ public static partial class Program
                 "show" => ShowCommand(opt),
                 "ui-demo" => UiDemoCommand(opt),
                 "zuordnung-pruefen" => MappingRecheckCommand(opt),
+                "readme" => ReadmeCommand(opt),
                 _ => Fail($"Unbekannter Befehl '{args[0]}'."),
             };
         }
@@ -94,8 +95,8 @@ public static partial class Program
     private static int Help()
     {
         Console.WriteLine(LicenseNotice);
+        Console.WriteLine($"CoTuner {Version}: sucht je Kern den tiefsten stabilen Curve-Optimizer-Wert und stabilisiert mit dem Curve Shaper.");
         Console.WriteLine("""
-            cotuner 0.31.1 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -134,7 +135,7 @@ public static partial class Program
                        512 MiB je Thread). Ohne "--start ja" wird nur der Plan angezeigt.
                        Liest dabei alle 2 s Temperatur, Takt und Leistung und beendet den Lasttest, wenn
                        die Temperatur dreimal in Folge den Grenzwert erreicht (Standard 95 Grad, 70..100).
-                       Ohne lesbare Sensoren startet kein Lasttest, ausser mit "--sensors aus".
+                       Ohne lesbare Sensoren startet kein Lasttest, außer mit "--sensors aus".
                        Erfordert eine Administrator-Sitzung (für das Lesen der CO-Werte).
 
               whea-check [--days <n>]
@@ -178,7 +179,8 @@ public static partial class Program
                        Nach einem Einfrieren nennt der nächste Start den Zyklus und Testteil, in dem der Test stehen blieb.
               zuordnung-pruefen --dir <laufordner>
                        Rechnet die Prüfung der Kernzuordnung aus den Sensordateien eines Laufordners nach. Liest nur Dateien.
-              ui-demo --ansicht start|erklaerung|plan|test|fehler|stabilitaet|ergebnis|ergebnis-fehler|blatt [--seite <n>]
+              ui-demo --ansicht start|erklaerung|plan|uebernahme|test|fehler|endpruefung|ergebnis|ergebnis-fehler|stabilitaet|
+                       stabilitaet-plan|werte|werte-abweichung|blatt|probelauf-plan|probelauf|programme [--seite <n>]
                        Zeigt eine Ansicht des Menüs mit künstlichen Werten. Startet, liest und schreibt nichts.
               show [--root <hauptordner>] [--start ja]
                        Zeigt die aktiven Werte (CO, Taktgrenze, Curve Shaper) und den Vergleich mit dem letzten Ergebnis. Nur lesend.
@@ -235,6 +237,8 @@ public static partial class Program
                        Die Zahl der Abstürze beendet einen Suchlauf nicht.
               tune --kurz ja [--minutes <n>] [--floor <wert>] [--load dauer|wechsel] [--start ja]
                        Kurzer Lauf zur Ablaufprüfung: nur Kern 0 und Kern 8, 5er-Schritte bis höchstens -20.
+              readme   [--out <datei>]
+                       Gibt die Erklärung des Menüs als Text aus; daraus entsteht Readme.txt im Hauptordner.
               topology Zeigt je logischem Prozessor die APIC-ID (CPUID). Bindet dazu den eigenen Prozess
                        kurz nacheinander an jeden Prozessor; verändert nichts am System.
 
@@ -297,24 +301,9 @@ public static partial class Program
     {
         var layout = Layout(opt);
         var manifest = ToolManifest.Load(layout.ManifestPath);
-        Console.WriteLine($"Hauptordner: {layout.Root}");
-        var allOk = true;
-        foreach (var tool in manifest.Tools)
-        {
-            var check = ToolManifest.Verify(tool, layout.Root);
-            allOk &= check.Ok;
-            Console.WriteLine();
-            Console.WriteLine($"{tool.Name} {tool.Version}  [{tool.Folder}{Path.DirectorySeparatorChar}]");
-            Console.WriteLine($"  Quelle:  {tool.Source}");
-            Console.WriteLine($"  Lizenz:  {tool.License}");
-            foreach (var removed in tool.Removed) Console.WriteLine($"  Weggelassen: {removed}");
-            Console.WriteLine($"  Dateien: {check.FilesExpected} erwartet, {check.Missing.Count} fehlen, {check.Changed.Count} verändert, {check.Unexpected.Count} zusätzlich, {check.Unreadable.Count} nicht lesbar -> {(check.Ok ? "unverändert" : "ABWEICHUNG")}");
-            foreach (var (label, list) in new[] { ("fehlt", check.Missing), ("verändert", check.Changed), ("zusätzlich", check.Unexpected), ("nicht lesbar", check.Unreadable) })
-            foreach (var f in list.Take(20)) Console.WriteLine($"    {label}: {f}");
-            if (check.Unreadable.Count > 0)
-                Console.WriteLine("    Hinweis: Nicht lesbare Dateien sind gesperrt oder wurden vom Virenschutz blockiert. Sie werden von CoTuner nicht verwendet, solange sie nicht zu ryzen-smu-cli gehören.");
-        }
-        return allOk ? 0 : 3;
+        var checks = manifest.Tools.Select(tool => (Tool: tool, Check: ToolManifest.Verify(tool, layout.Root))).ToList();
+        foreach (var line in Ui.ToolLines(checks)) Ui.Line(line);
+        return checks.All(c => c.Check.Ok) ? 0 : 3;
     }
 
     private static int Preflight(Dictionary<string, string> opt)
@@ -340,7 +329,7 @@ public static partial class Program
     private static int WheaCheck(Dictionary<string, string> opt)
     {
         var days = int.Parse(opt.GetValueOrDefault("days", "30"), CultureInfo.InvariantCulture);
-        if (days is < 1 or > 3650) throw new ArgumentException("--days ausserhalb 1..3650.");
+        if (days is < 1 or > 3650) throw new ArgumentException("--days außerhalb 1..3650.");
         var monitor = new WheaMonitor(new EventLogQueryRunner());
         var since = DateTime.UtcNow.AddDays(-days);
         Console.WriteLine($"WHEA-Prüfung (nur lesend), Zeitraum: letzte {days} Tage.");
@@ -393,7 +382,7 @@ public static partial class Program
     private static int SensorsCommand(Dictionary<string, string> opt)
     {
         var count = int.Parse(opt.GetValueOrDefault("samples", "5"), CultureInfo.InvariantCulture);
-        if (count is < 1 or > 1000) throw new ArgumentException("--samples ausserhalb 1..1000.");
+        if (count is < 1 or > 1000) throw new ArgumentException("--samples außerhalb 1..1000.");
         var showRaw = opt.GetValueOrDefault("raw", "nein") == "ja";
         ISensorSource sensors;
         try
@@ -620,7 +609,7 @@ public static partial class Program
     {
         var layout = Layout(opt);
         var core = int.Parse(opt.GetValueOrDefault("core", "0"), CultureInfo.InvariantCulture);
-        if (core is < 0 or > SmuSingleCoreWriter.MaxCore) throw new ArgumentException("--core ausserhalb 0..15.");
+        if (core is < 0 or > SmuSingleCoreWriter.MaxCore) throw new ArgumentException("--core außerhalb 0..15.");
         Console.WriteLine("Schreibtest an einem Kern. Dies ist der einzige Befehl, der einen CO-Wert schreibt.");
         Console.WriteLine($"Hauptordner: {layout.Root}");
         Console.WriteLine("Plan:");
@@ -716,7 +705,7 @@ public static partial class Program
         {
             if (resumeDir is null) throw new ArgumentException("\"--abschliessen ja\" gilt nur zusammen mit \"--resume\".");
             if (SearchRun.EarlyFinishPreview(resumeDir) is not { } early)
-                throw new ArgumentException("In diesem Lauf ist keine CO-Suche offen, die sich vorzeitig abschließen liesse.");
+                throw new ArgumentException("In diesem Lauf ist keine CO-Suche offen, die sich vorzeitig abschließen ließe.");
             Console.WriteLine("Die CO-Suche wird vorzeitig abgeschlossen. Übernommen wird der beste Stand, der als Ganzes einen Test bestanden hat:");
             Console.WriteLine("  CO je Kern: " + string.Join(",", early.Keep));
             Console.WriteLine("Danach folgt die Endprüfung, je nach Umfang des Laufs mit Stabilisieren über den Curve Shaper. Noch nicht fertig geprüfte Werte werden verworfen.");
@@ -893,11 +882,18 @@ public static partial class Program
         var seconds = int.Parse(opt.GetValueOrDefault("seconds", "240"), inv);
         var core = int.Parse(opt.GetValueOrDefault("core", "0"), inv);
         var limit = double.Parse(opt.GetValueOrDefault("temp-limit", "95"), inv);
-        if (seconds is < 30 or > 1800) throw new ArgumentException("--seconds ausserhalb 30..1800.");
-        if (core is < 0 or > 15) throw new ArgumentException("--core ausserhalb 0..15.");
-        if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit ausserhalb 70..100.");
+        if (seconds is < 30 or > 1800) throw new ArgumentException("--seconds außerhalb 30..1800.");
+        if (core is < 0 or > 15) throw new ArgumentException("--core außerhalb 0..15.");
+        if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit außerhalb 70..100.");
         var all = LoadChangeProfile.StagesForAllCores(seconds);
         var single = LoadChangeProfile.StagesForCore(core, Math.Max(30, seconds / 2));
+        LastBurst = null;
+        if (opt.GetValueOrDefault("start") != "ja")
+        {
+            foreach (var line in Ui.BurstPlanLines(all, single, core, limit)) Ui.Line(line);
+            if (opt.GetValueOrDefault("anzeige") != "tafel") Console.WriteLine(Environment.NewLine + "Nichts gestartet. Zum Ausführen denselben Befehl mit \"--start ja\" wiederholen.");
+            return 0;
+        }
         Console.WriteLine("Probelauf der mehrstufigen Lastwechsel OHNE Änderung an der CPU. Es werden keine CO-Werte geschrieben.");
         Console.WriteLine($"Hauptordner: {layout.Root}");
         Console.WriteLine("Plan (Zahl der belasteten Kerne im Zeitverlauf; 0 bedeutet Leerlauf zwischen den Folgen):");
@@ -908,12 +904,6 @@ public static partial class Program
         Console.WriteLine("  3. Leerlauf mit kurzem Aufwecken eines Kerns alle 15 s, 60 s.");
         Console.WriteLine("Jede Lastschicht ist ein eigener y-cruncher-Lauf auf festen Kernen; mehrere laufen gleichzeitig.");
         Console.WriteLine("Schwere Last: Zen-5-Binary auf beiden Threads des Kerns. Leichte Last: Binary ohne AVX, skalarer Test, ein Thread je Kern.");
-        if (opt.GetValueOrDefault("start") != "ja")
-        {
-            Console.WriteLine();
-            Console.WriteLine("Nichts gestartet. Zum Ausführen denselben Befehl mit \"--start ja\" wiederholen.");
-            return 0;
-        }
         var manifest = ToolManifest.Load(layout.ManifestPath);
         foreach (var name in new[] { "ryzen-smu-cli", "y-cruncher" })
         {
@@ -950,6 +940,15 @@ public static partial class Program
         using var report = new StringWriter();
         var tee = new TeeWriter(Console.Out, report);
         var ok = false;
+        var passed = new bool?[3];
+        double? hottest = null;
+        double?[] heavy = new double?[16], light = new double?[16];
+        bool? unchanged = null;
+        void Note(int step, LoadResult done)
+        {
+            passed[step] = done.Observation.IsPass;
+            foreach (var x in done.Samples) if (x.MaxTemperatureC is { } c && !(hottest >= c)) hottest = c;
+        }
         try
         {
             var reader = new ProcessCommandRunner();
@@ -973,21 +972,25 @@ public static partial class Program
                 view.Safe(v => { v.Stage("Probelauf, Schritt 1 von 3"); v.TestStarted(spec1, "Lastwechsel über alle Kerne", LoadChangeProfile.NominalSeconds(all)); v.Part("Lastwechsel"); });
                 var first = load.RunStages(1, all);
                 view.Safe(v => v.TestFinished(spec1, first.Observation));
+                Note(0, first);
                 var second = first;
                 if (first.Observation.IsPass)
                 {
                     string Row(double?[] v) => string.Join(" ", v.Select(x => x is { } m ? m.ToString("F0", inv).PadLeft(5) : "    -"));
+                    heavy = LightLoadClock.PerCore(first.Samples, 16, windows: first.Windows);
+                    light = LightLoadClock.PerCore(first.Samples, 16, windows: first.Windows, light: true);
                     tee.WriteLine("  Takt je Kern 0 bis 15 in MHz in den Fenstern der Kernpaare. Gewertet sind nur Messpunkte im eingeschwungenen");
                     tee.WriteLine("  Zustand, umgerechnet auf die arbeitenden Threads (die Tabelle oben mittelt über beide Threads und die ganze Zeit):");
-                    tee.WriteLine("    schwere Last: " + Row(LightLoadClock.PerCore(first.Samples, 16, windows: first.Windows)));
-                    tee.WriteLine("    leichte Last: " + Row(LightLoadClock.PerCore(first.Samples, 16, windows: first.Windows, light: true)));
+                    tee.WriteLine("    schwere Last: " + Row(heavy));
+                    tee.WriteLine("    leichte Last: " + Row(light));
                     tee.WriteLine("  \"-\" bedeutet: zu wenige gültige Messpunkte. Die Wiederholstreuung bestimmt der Suchlauf am Anfang selbst.");
-                    tee.WriteLine("  Zum Vergleich: Die Taktgrenze zeigt \"zen-read --start ja\" (zuletzt 5750 MHz).");
+                    tee.WriteLine("  Zum Vergleich: Die Taktgrenze zeigt \"zen-read --start ja\" (im Menü: Punkt 6).");
                     tee.WriteLine();
                     tee.WriteLine($"Schritt 2 von 3: Lastwechsel mit Kern {core} im Mittelpunkt, {single.Count} Stufenfolgen ...");
                     var spec2 = new TrialSpec { Id = 2 };
                     view.Safe(v => { v.Stage("Probelauf, Schritt 2 von 3"); v.TestStarted(spec2, "Lastwechsel mit einem Kern im Mittelpunkt", LoadChangeProfile.NominalSeconds(single)); v.Part("Lastwechsel"); });
                     second = load.RunStages(2, single);
+                    Note(1, second);
                     view.Safe(v => v.TestFinished(spec2, second.Observation));
                 }
                 if (second.Observation.IsPass)
@@ -997,12 +1000,16 @@ public static partial class Program
                     var spec3 = new TrialSpec { Id = 3 };
                     view.Safe(v => { v.Stage("Probelauf, Schritt 3 von 3"); v.TestStarted(spec3, "Leerlauf mit kurzem Aufwecken", LoadChangeProfile.NominalSeconds(LoadChangeProfile.IdleStages(60))); v.Part("Leerlauf"); });
                     second = load.RunStages(3, LoadChangeProfile.IdleStages(60), suffix: "-leerlauf");
+                    Note(2, second);
                     view.Safe(v => v.TestFinished(spec3, second.Observation));
                 }
                 var after = Offsets();
                 tee.WriteLine();
                 tee.WriteLine("CO-Werte nach dem Test (nur gelesen): " + after);
+                unchanged = after == "nicht lesbar" ? null : before == after;
                 ok = first.Observation.IsPass && second.Observation.IsPass && before == after;
+                LastBurst = new BurstResult(ok, [("Lastwechsel, alle Kerne", passed[0]), ($"Lastwechsel um Kern {core}", passed[1]), ("Leerlauf", passed[2])],
+                    heavy, light, hottest, limit, unchanged, runDir);
             }
         }
         finally
@@ -1023,7 +1030,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.31.1";
+    public const string Version = "0.32.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1035,9 +1042,15 @@ public static partial class Program
         var inv = CultureInfo.InvariantCulture;
         var minutes = double.Parse(opt.GetValueOrDefault("minutes", "120"), inv);
         var limit = double.Parse(opt.GetValueOrDefault("temp-limit", "95"), inv);
-        if (minutes is < 20 or > 1440) throw new ArgumentException("--minutes ausserhalb 20..1440.");
-        if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit ausserhalb 70..100.");
+        if (minutes is < 20 or > 1440) throw new ArgumentException("--minutes außerhalb 20..1440.");
+        if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit außerhalb 70..100.");
         var runs = Path.Combine(layout.Root, "runs");
+        if (opt.GetValueOrDefault("start") != "ja")
+        {
+            foreach (var line in Ui.StabilityPlanLines(minutes, StabilityTest.DefaultCycleSeconds, limit, StabilityTest.UnfinishedNote(runs))) Ui.Line(line);
+            if (opt.GetValueOrDefault("anzeige") != "tafel") Console.WriteLine(Environment.NewLine + "Nichts gestartet. Zum Ausführen denselben Befehl mit \"--start ja\" wiederholen.");
+            return 0;
+        }
         Console.WriteLine("Stabilitätstest für die im UEFI eingetragenen Werte. Dieser Befehl schreibt NICHTS auf die CPU.");
         Console.WriteLine($"Hauptordner: {layout.Root}");
         Console.Write(StabilityTest.Plan(minutes));
@@ -1049,12 +1062,6 @@ public static partial class Program
             Console.WriteLine("  Curve Shapers anheben.");
         }
         Console.WriteLine("Offene Arbeit vorher speichern.");
-        if (opt.GetValueOrDefault("start") != "ja")
-        {
-            Console.WriteLine();
-            Console.WriteLine("Nichts gestartet. Zum Ausführen denselben Befehl mit \"--start ja\" wiederholen.");
-            return 0;
-        }
         var manifest = ToolManifest.Load(layout.ManifestPath);
         foreach (var name in new[] { "ryzen-smu-cli", "y-cruncher" })
         {
@@ -1136,19 +1143,15 @@ public static partial class Program
     private static int ShowCommand(Dictionary<string, string> opt)
     {
         var layout = Layout(opt);
-        Console.WriteLine("Aktive Werte anzeigen (nur lesend): CO je Kern über ryzen-smu-cli, Taktgrenze und Curve Shaper über ZenStates-Core.");
         if (opt.GetValueOrDefault("start") != "ja")
         {
+            Console.WriteLine("Aktive Werte anzeigen (nur lesend): CO je Kern über ryzen-smu-cli, Taktgrenze und Curve Shaper über ZenStates-Core.");
             Console.WriteLine("Nichts gestartet. Zum Ausführen denselben Befehl mit \"--start ja\" wiederholen.");
             return 0;
         }
         var active = ReadActive(layout);
-        Console.WriteLine("  CO je Kern (Kern 0 bis 15): " + string.Join(",", active.Co));
-        Console.WriteLine(active.Shaper is null
-            ? "  Taktgrenze und Curve Shaper: nicht lesbar (" + active.PlatformNote + ")"
-            : $"  Taktgrenze: {active.BoostLimitMHz} MHz; Curve Shaper je Taktbereich ({string.Join(", ", ZenReadout.Tiers)}): {string.Join(",", active.Shaper)}");
         var (result, source) = StabilityTest.LatestResult(Path.Combine(layout.Root, "runs"));
-        foreach (var line in StabilityTest.Compare(active, result, source)) Console.WriteLine(line);
+        foreach (var line in Ui.ActiveLines(active, result, source, CoresPerCcd)) Ui.Line(line);
         return 0;
     }
 
@@ -1254,8 +1257,8 @@ public static partial class Program
     }
 
     /// <summary>
-    /// Vergrössert das Konsolenfenster auf mindestens die genannte Grösse, soweit der Bildschirm es zulässt. Verkleinert nie.
-    /// Wirkt im klassischen Konsolenfenster von Windows. In Windows Terminal bestimmt das Terminal die Fenstergrösse selbst;
+    /// Vergrößert das Konsolenfenster auf mindestens die genannte Größe, soweit der Bildschirm es zulässt. Verkleinert nie.
+    /// Wirkt im klassischen Konsolenfenster von Windows. In Windows Terminal bestimmt das Terminal die Fenstergröße selbst;
     /// ein Fehlschlag wird hier nie zum Fehler, die Anzeige blättert dann seitenweise.
     /// </summary>
     private static void FitWindow(int columns, int rows)
@@ -1272,7 +1275,7 @@ public static partial class Program
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or System.Security.SecurityException or PlatformNotSupportedException or InvalidOperationException)
         {
-            // Grösse nicht änderbar (zum Beispiel Windows Terminal oder kleiner Bildschirm): ohne Folgen.
+            // Größe nicht änderbar (zum Beispiel Windows Terminal oder kleiner Bildschirm): ohne Folgen.
         }
     }
 
@@ -1313,7 +1316,7 @@ public static partial class Program
             },
         };
         if (options.SecondsAllCore is < 0 or > 3600 || options.SecondsPerCore is < 1 or > 3600)
-            throw new ArgumentException("Zeiten ausserhalb des erlaubten Bereichs (Volllast 0..3600 s, Einzelkern 1..3600 s).");
+            throw new ArgumentException("Zeiten außerhalb des erlaubten Bereichs (Volllast 0..3600 s, Einzelkern 1..3600 s).");
         var steps = StressCheck.Plan(options);
         if (steps.Count == 0) throw new ArgumentException("Kein Testschritt gewählt.");
         var totalMiB = steps.Max(s => s.Request.TotalMemoryBytes) / (1024 * 1024);
@@ -1323,7 +1326,7 @@ public static partial class Program
         Console.WriteLine($"y-cruncher:  {layout.YCruncherZen5Binary}");
         Console.WriteLine("Plan:");
         Console.Write(StressCheck.Describe(steps));
-        Console.WriteLine($"Grösster Speicherbedarf: {totalMiB} MiB. Gesamtdauer rund {steps.Sum(s => s.Request.SecondsTotal)} s zuzüglich Start und Ende.");
+        Console.WriteLine($"Größter Speicherbedarf: {totalMiB} MiB. Gesamtdauer rund {steps.Sum(s => s.Request.SecondsTotal)} s zuzüglich Start und Ende.");
 
         if (opt.GetValueOrDefault("start") != "ja")
         {
@@ -1350,7 +1353,7 @@ public static partial class Program
         }
 
         var limit = double.Parse(opt.GetValueOrDefault("temp-limit", "95"), inv);
-        if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit ausserhalb 70..100.");
+        if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit außerhalb 70..100.");
         ISensorSource? sensors = null;
         var sensorMode = opt.GetValueOrDefault("sensors", "an");
         if (sensorMode is not ("an" or "aus")) throw new ArgumentException("--sensors erwartet \"an\" oder \"aus\".");

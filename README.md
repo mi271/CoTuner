@@ -1,8 +1,12 @@
-# CoTuner 0.31.1
+# CoTuner 0.32.0
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
-seine Tests besteht, prüft das Ergebnis 60 Minuten und stabilisiert es bei Bedarf über den Curve Shaper. Ziel: mehr Leistung bei stabilem
-System. Im UEFI ändert das Programm nichts; am Ende steht ein Blatt mit den Werten zum Eintragen.
+seine Tests besteht, prüft das Ergebnis 60 Minuten und stabilisiert es bei Bedarf über den Curve Shaper. Ziel:
+mehr Leistung bei stabilem System. Im UEFI ändert das Programm nichts; am Ende steht ein Blatt mit den Werten zum
+Eintragen.
+
+`Readme.txt` enthält die ausführliche Erklärung aus Menüpunkt 1 als Text. Diese Datei hier beschreibt Einrichtung,
+Kommandozeile, Ordner und Bau.
 
 **Auf eigene Gefahr.** Die Suche senkt Spannungen ab, bis Tests scheitern. Der Rechner kann dabei einfrieren
 oder neu starten; ungespeicherte Arbeit anderer Programme geht dann verloren. Ein bestandener Lauf beweist keine
@@ -33,7 +37,7 @@ dauerhafte Stabilität. Es gibt keine Gewährleistung (siehe `LICENSE`).
 - SMT eingeschaltet, alle 16 Kerne aktiv.
 - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis gilt nur dafür.
 
-Fehlt .NET, schliesst sich das Fenster von `CoTuner.exe` unter Umständen sofort. `CoTuner starten.cmd` meldet
+Fehlt .NET, schließt sich das Fenster von `CoTuner.exe` unter Umständen sofort. `CoTuner starten.cmd` meldet
 in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bevor etwas geschrieben wird.
 
 ## Start
@@ -45,14 +49,14 @@ in diesem Fall, was fehlt. Fehlt PawnIO, endet jeder Lauf mit einer Meldung, bev
 
 | Punkt | Inhalt | Wirkung auf die CPU |
 |---|---|---|
-| 1 | Erklärung auf acht Seiten: Voraussetzungen, was verändert wird und warum, CO-Suche, Ablauf eines Tests, Einfrieren und Neustart, Endprüfung mit Stabilisieren und Folgeschritte, Laufanzeige, Ergebnis und Bedienung | keine |
+| 1 | Erklärung auf zehn Seiten: Voraussetzungen, was verändert wird und warum, CO-Suche, Ablauf eines Tests, Volllast, Teillast, wechselnde Last und Leerlauf, die Tests von y-cruncher, Einfrieren und Neustart, Endprüfung mit Stabilisieren und Folgeschritte, Laufanzeige, Ergebnis und Bedienung | keine |
 | 2 | Suchlauf starten (fragt Umfang, CO-Startwert je CCD, Taktregel und Vorprüfung bei CO 0, zeigt den Plan, startet nach Bestätigung: "ja" ist vorbelegt, die Eingabetaste genügt) | schreibt |
 | 3 | Unterbrochenen Suchlauf fortsetzen, zum Beispiel nach einem Einfrieren (Bestätigung wie Punkt 2). An einem abgeschlossenen Lauf: Folgeschritte "CO tiefer versuchen" und "Taktgrenze anheben". Lauf einer Version bis 0.29: CO-Ergebnis in einen neuen Lauf übernehmen, der alte Ordner bleibt unverändert | schreibt |
 | 4 | Lauf abschließen: CO-Suche eines unterbrochenen Laufs beenden, wenn weitere Absenkungen nur noch Freezes und kaum Takt bringen (zeigt die Werte je Kern, startet erst nach "ja") | schreibt |
 | 5 | Stabilitätstest der im UEFI eingetragenen Werte | keine |
-| 6 | Aktive Werte anzeigen und mit dem letzten Ergebnis vergleichen | keine |
-| 7 | Letztes Übertragungsblatt anzeigen | keine |
-| 8 | Probelauf der Lasten und der Taktmessung, rund 9 Minuten | keine |
+| 6 | Aktive Werte je CCD anzeigen und mit Satz A und Satz B des letzten Ergebnisses vergleichen; Abweichungen sind gelb | keine |
+| 7 | Letztes Übertragungsblatt anzeigen und mit `s` an einem Ort nach Wahl speichern | keine |
+| 8 | Probelauf der Lasten, rund 9 Minuten; danach Takt je Kern unter schwerer und leichter Last und Höchsttemperatur | keine |
 | 9 | Mitgelieferte Programme gegen ihre Prüfsummen prüfen | keine |
 
 Empfohlene Reihenfolge beim ersten Mal: 1 lesen, 9, 8, dann 2. Ein voller Suchlauf dauert viele Stunden; wie
@@ -129,7 +133,7 @@ Schutzeinstellung geändert werden und keine Ausnahme im Virenschutz eingerichte
   Menüpunkts vollständig steht: `runs\menue-ausgaben\<Zeit>-<Punkt>.txt`. Diese Datei bitte mitgeben, wenn ein
   Fehler gemeldet werden soll.
 - Farben: Gelb = schreibt auf die CPU, Hinweis oder selbst vorzunehmende Einstellung, Grün = ändert nichts
-  oder bestanden, Rot = Fehler, Cyan = Überschrift oder nötige Software, Weiss = hervorgehoben. Jede Zeile
+  oder bestanden, Rot = Fehler, Blau = Überschrift oder nötige Software, Weiß = hervorgehoben. Jede Zeile
   sagt dasselbe auch ohne Farbe. Abschalten: Umgebungsvariable `NO_COLOR` setzen.
 - Das Fenster sollte mindestens 102 Zeichen breit und 36 Zeilen hoch sein; das Programm versucht, es so
   einzustellen.
@@ -140,6 +144,10 @@ Jeder Lauf legt einen Ordner unter `runs\` an. Am Ende eines Suchlaufs stehen do
 
 - `uebertragung-uefi.txt`: die Werte zum Eintragen, Satz A (Suchergebnis) und Satz B (mit 2 Punkten Reserve).
 - Bericht und Fehlerübersicht: welcher Test in welchem Teil woran gescheitert ist.
+
+Nach einem Suchlauf mit Ergebnis öffnet sich zusätzlich ein Speicherdialog, damit das Blatt an einem leicht
+auffindbaren Ort liegt. Er erscheint erst, wenn der Lauf beendet ist und alle Werte zurückgestellt sind. Abbrechen
+schadet nicht: Das Blatt steht im Laufordner, und Menüpunkt 7 bietet das Speichern jederzeit wieder an.
 
 Das Programm stellt am Ende alle Werte zurück. Dauerhaft wird nur, was im UEFI eingetragen wird. Danach
 empfiehlt sich der Stabilitätstest (Menüpunkt 5).
@@ -173,6 +181,8 @@ CoTuner-<version>\
   CoTuner.exe             Start per Doppelklick (Menü)
   CoTuner starten.cmd     Ersatzweg: Menü in PowerShell
   cotuner.cmd             einzelne Befehle auf der Kommandozeile
+  Readme.txt              Erklärung aus Menüpunkt 1 als Text
+  README.md               diese Datei
   LICENSE                 Lizenz von CoTuner: GPL-3.0
   app\                    fertiges Programm samt Bibliotheken
   lizenzen\               Lizenzübersicht und Lizenztexte
@@ -207,6 +217,7 @@ Das Skript schreibt `app\` und `CoTuner.exe` im Hauptordner neu. Ein Bau direkt 
 ## Stand der Erprobung
 
 Die Testsuite prüft die Logik gegen eine nachgebildete CPU. Auf Hardware ist das Programm nur an einem einzelnen
-Ryzen 9 9950X3D und dort nicht vollständig erprobt; ein kompletter Suchlauf über alle Schritte steht noch aus. Das Verfahren ab 0.30.0 (Endprüfung mit Stabilisieren
-über den Curve Shaper) ist bisher nur gegen die nachgebildete CPU geprüft.
-Was im Einzelnen offen ist, steht in `Quelltext\docs\ARCHITEKTUR.md`, Abschnitt 9.
+Ryzen 9 9950X3D erprobt. Dort ist die CO-Suche über alle 16 Kerne gelaufen, auch über viele Abstürze hinweg
+fortgesetzt, und die Endprüfung hat mit angehobenem Taktbereich Maximum bestanden. Die CO-Suche stammte dabei aus
+einer früheren Version und wurde übernommen; ein Suchlauf, der von Anfang bis Ende mit dem jetzigen Verfahren läuft,
+steht noch aus. Was im Einzelnen offen ist, steht in `Quelltext\docs\ARCHITEKTUR.md`, Abschnitt 9.

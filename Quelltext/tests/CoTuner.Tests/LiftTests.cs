@@ -98,7 +98,7 @@ public class LiftTests
     public void Hilft_die_untere_Anhebung_nicht_wird_sie_zurueckgestellt_und_Maximum_bis_plus_3_versucht()
     {
         var bench = new Bench { Verdict = FreezesUnless(s => s[4] >= 3) };
-        // Die oberen Bereiche würden anschliessend abgesenkt; jeder Absenkschritt scheitert hier sofort.
+        // Die oberen Bereiche würden anschließend abgesenkt; jeder Absenkschritt scheitert hier sofort.
         var inner = bench.Verdict;
         bench.Verdict = (co, s) => s.Skip(2).Take(2).Any(v => v < 0) || s[4] < 0 ? new Observation(OutcomeKind.ComputeError, 1) : inner(co, s);
         var state = Run(bench, Config(c => c with { ShaperFirstRegion = 2 }));

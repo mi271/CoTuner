@@ -37,12 +37,12 @@ public static partial class YCruncherStressConfig
     {
         var e = new List<string>();
         if (r.LogicalCpus.Count == 0) e.Add("Keine logischen Prozessoren angegeben.");
-        if (r.LogicalCpus.Any(c => c is < 0 or >= MaxLogicalCpus)) e.Add("Logischer Prozessor ausserhalb 0..63.");
+        if (r.LogicalCpus.Any(c => c is < 0 or >= MaxLogicalCpus)) e.Add("Logischer Prozessor außerhalb 0..63.");
         if (r.LogicalCpus.Distinct().Count() != r.LogicalCpus.Count) e.Add("Logischer Prozessor mehrfach angegeben.");
         if (r.Tests.Count == 0) e.Add("Keine Tests angegeben.");
         foreach (var t in r.Tests.Where(t => !KnownTests.Contains(t))) e.Add($"Unbekannter Test '{t}'.");
-        if (r.SecondsPerTest is < 1 or > MaxSeconds) e.Add("SecondsPerTest ausserhalb 1..14400.");
-        if (r.SecondsTotal is < 1 or > MaxSeconds) e.Add("SecondsTotal ausserhalb 1..14400.");
+        if (r.SecondsPerTest is < 1 or > MaxSeconds) e.Add("SecondsPerTest außerhalb 1..14400.");
+        if (r.SecondsTotal is < 1 or > MaxSeconds) e.Add("SecondsTotal außerhalb 1..14400.");
         if (r.TotalMemoryBytes < 64L * 1024 * 1024 * r.LogicalCpus.Count) e.Add("Weniger als 64 MiB Speicher je Thread.");
         return e;
     }

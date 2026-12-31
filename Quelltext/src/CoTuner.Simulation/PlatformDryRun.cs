@@ -4,7 +4,7 @@ namespace CoTuner.Simulation;
 
 public sealed record PlatformDryRunResult(PlatformState State, IReadOnlyList<string> LogLines, SimWorld World);
 
-/// <summary>Phasen 2 und 3 vollständig gegen die nachgebildete CPU, einschliesslich Absturz, Neustart und Fortsetzen.</summary>
+/// <summary>Phasen 2 und 3 vollständig gegen die nachgebildete CPU, einschließlich Absturz, Neustart und Fortsetzen.</summary>
 public static class PlatformDryRun
 {
     public static PlatformDryRunResult Execute(PlatformConfig cfg, Scenario scenario, ulong seed, SimWorld? world = null,

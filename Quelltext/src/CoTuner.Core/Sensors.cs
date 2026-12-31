@@ -115,7 +115,7 @@ public static class LightLoadClock
 /// <summary>
 /// Wiederholstreuung der Taktmessung und daraus abgeleitete Gewinnschwellen. Die Streuung wird am Anfang eines
 /// Suchlaufs bestimmt: dieselbe Messfolge mehrmals bei unveränderten Werten. Ein Gewinn gilt erst als gemessen, wenn
-/// er über dem Dreifachen der Streuung liegt (mindestens <see cref="FloorMHz"/>). Ist die Schwelle danach grösser als
+/// er über dem Dreifachen der Streuung liegt (mindestens <see cref="FloorMHz"/>). Ist die Schwelle danach größer als
 /// <see cref="MaxUsableMHz"/>, kann die Messung Gewinn und Zufall nicht trennen; dann wird das Kriterium
 /// abgeschaltet (Schwelle 0), statt "kein Gewinn" zu behaupten.
 /// ANNAHME: Obergrenze 30 MHz. Grundlage: Erfahrungswert von rund 8 bis 9 MHz je CO-Punkt an einem Kern
@@ -167,18 +167,18 @@ public sealed record ClockScatter(int Repeats, double? HeavySigmaMHz, double? Li
             ? $"  {what}: nicht bestimmbar (zu wenige gültige Messpunkte). {use}: Kriterium abgeschaltet."
             : gain > 0
                 ? string.Create(inv, $"  {what}: Streuung {s / Math.Sqrt(averaged):F1} MHz. {use}: Gewinn zählt ab {gain:0} MHz.")
-                : string.Create(inv, $"  {what}: Streuung {s / Math.Sqrt(averaged):F1} MHz, zu gross für eine Aussage. {use}: Kriterium abgeschaltet.");
+                : string.Create(inv, $"  {what}: Streuung {s / Math.Sqrt(averaged):F1} MHz, zu groß für eine Aussage. {use}: Kriterium abgeschaltet.");
         return
         [
-            Line("Schwere Last, je Kern", HeavySigmaMHz, 1, CoreGainMHz, "Phase 1 (Ende eines Kerns ohne Taktgewinn)"),
-            Line("Schwere Last, Mittel aller Kerne", HeavySigmaMHz, CoreCount, MeanGainMHz, "Phase 2 (Curve Shaper)"),
-            Line("Leichte Last, Mittel je CCD", LightSigmaMHz, Math.Max(1, CoreCount / 2), CcdTopGainMHz, "Phase 3 (Taktgrenze)"),
+            Line("Schwere Last, je Kern", HeavySigmaMHz, 1, CoreGainMHz, "CO-Suche (Ende eines Kerns ohne Taktgewinn)"),
+            Line("Schwere Last, Mittel aller Kerne", HeavySigmaMHz, CoreCount, MeanGainMHz, "Curve Shaper"),
+            Line("Leichte Last, Mittel je CCD", LightSigmaMHz, Math.Max(1, CoreCount / 2), CcdTopGainMHz, "Folgeschritt Taktgrenze"),
         ];
     }
 }
 
 /// <summary>
-/// Ordnet Rohwerte den Grössen zu, die CoTuner braucht. Sensornamen laut Quelltext von
+/// Ordnet Rohwerte den Größen zu, die CoTuner braucht. Sensornamen laut Quelltext von
 /// LibreHardwareMonitorLib 0.9.6 (auf einem Ryzen 9 9950X3D so gesehen):
 /// Temperatur "Core (Tctl/Tdie)" und "CCD{n} (Tdie)", Leistung "Package" und "Core #{n} (SMU)",
 /// Takt "Core #{n}" und "Core #{n} (Effective)", Auslastung je Thread "CPU Core #{n}".
@@ -271,7 +271,7 @@ public sealed record SensorSummary(
     double? MaxPackageW, double? AvgPackageW, IReadOnlyList<CoreSummary> Cores, bool ThermalTrip, string? LastError)
 {
     /// <summary>
-    /// Verwertbar heisst: genug Messpunkte mit Temperatur, und die Messung ist nicht mittendrin ausgefallen.
+    /// Verwertbar heißt: genug Messpunkte mit Temperatur, und die Messung ist nicht mittendrin ausgefallen.
     /// Nur dann darf ein Testschritt als thermisch überwacht gelten.
     /// </summary>
     public bool Usable(int minSamples) =>

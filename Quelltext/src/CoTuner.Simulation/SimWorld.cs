@@ -71,7 +71,7 @@ public sealed class SimWorld : ISmuPort, IStressPort, IClock, IPlatformPort
         _shaper = (int[])settings.Shaper.Clone();
     }
 
-    /// <summary>Wie viele Schritte Kern i jenseits seiner Grenze steht, einschliesslich Curve Shaper und Taktgrenze.</summary>
+    /// <summary>Wie viele Schritte Kern i jenseits seiner Grenze steht, einschließlich Curve Shaper und Taktgrenze.</summary>
     private int PlatformBeyond(int i, int threshold)
     {
         var m = Model;

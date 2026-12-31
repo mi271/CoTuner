@@ -99,7 +99,7 @@ public sealed class SmuWriteTest(ICommandRunner reader, ISmuSingleCoreWriter wri
     {
         try
         {
-            // Der Schreibtest selbst benutzt ausschliesslich -1 und 0, unabhängig davon, was der Schreibweg sonst zulässt.
+            // Der Schreibtest selbst benutzt ausschließlich -1 und 0, unabhängig davon, was der Schreibweg sonst zulässt.
             if (offset is not (0 or -1)) throw new GuardViolationException($"Wert {offset} gehört nicht zum Schreibtest.");
             return writer.SetSingleCore(cliExe, core, offset);
         }

@@ -71,7 +71,7 @@ public sealed class YCruncherStressAdapter(
             // Auf Anforderung beendet: kein Urteil über die Stabilität, aber nur wenn der Prozess wirklich weg ist.
             var gone = p.TerminationConfirmed && p.LeftoverProcesses.Count == 0;
             return new StressRunResult(new Observation(gone ? OutcomeKind.ThermalAbort : OutcomeKind.ToolError, minutes,
-                    Detail: gone ? "Abbruch: " + p.Aborted : "Programmfehler: Testprozess liess sich nach Abbruch (" + p.Aborted + ") nicht beenden"),
+                    Detail: gone ? "Abbruch: " + p.Aborted : "Programmfehler: Testprozess ließ sich nach Abbruch (" + p.Aborted + ") nicht beenden"),
                 configPath, logPath, null, 0, [], p.ExitCode, p.ElapsedSeconds);
         }
         var end = p.StartError is not null ? ProcessEnd.StartFailed

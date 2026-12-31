@@ -58,7 +58,7 @@ public sealed record LoadStage(string Label, IReadOnlyList<LoadLayer> Layers, in
 /// <summary>
 /// Profile für mehrstufige Lastwechsel. Hintergrund: Instabilität durch Curve Optimizer zeigt sich häufig beim
 /// Wechsel zwischen Lastzuständen und bei hohem Takt auf wenigen Kernen, nicht unter Dauerlast. Die Folgen hier sind fest und ohne Zufall, damit ein Lauf wiederholbar ist.
-/// ANNAHMEN: y-cruncher schliesst Stresstests von wenigen Sekunden sauber ab (bestätigt sind 60 s), und mehrere
+/// ANNAHMEN: y-cruncher schließt Stresstests von wenigen Sekunden sauber ab (bestätigt sind 60 s), und mehrere
 /// y-cruncher-Prozesse auf getrennten Kernen laufen gleichzeitig ohne gegenseitige Störung.
 /// </summary>
 public static class LoadChangeProfile
@@ -78,7 +78,7 @@ public static class LoadChangeProfile
     /// </summary>
     public static IReadOnlyList<LoadStage> StagesForAllCores(int totalSeconds, int coreCount = 16, int coresPerCcd = 8, int step = 10, int rotate = 0, int shift = 0)
     {
-        if (coreCount != 2 * coresPerCcd || coresPerCcd % 4 != 0) throw new ArgumentException("Das Stufenprofil ist für zwei gleich grosse CCDs mit durch 4 teilbarer Kernzahl ausgelegt.");
+        if (coreCount != 2 * coresPerCcd || coresPerCcd % 4 != 0) throw new ArgumentException("Das Stufenprofil ist für zwei gleich große CCDs mit durch 4 teilbarer Kernzahl ausgelegt.");
         var stages = new List<LoadStage>();
         var used = 0;
         for (var cycle = 0; used < totalSeconds; cycle++)
@@ -100,7 +100,7 @@ public static class LoadChangeProfile
             var cycleStages = new List<LoadStage>();
             // Messfolge: jeder Kern einmal je Zyklus in einer Zweiergruppe unter schwerer und einmal unter leichter Last.
             cycleStages.AddRange(MeasurementStages(coreCount, coresPerCcd, cycle, shift));
-            // Die vier grossen Folgen wechseln je Test und Zyklus die Reihenfolge, damit auch in kurzen Tests jede einmal vorn steht.
+            // Die vier großen Folgen wechseln je Test und Zyklus die Reihenfolge, damit auch in kurzen Tests jede einmal vorn steht.
             LoadStage[] big =
             [
                 new("Treppe auf und ab", stair, 4),

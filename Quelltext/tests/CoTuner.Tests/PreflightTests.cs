@@ -5,7 +5,7 @@ namespace CoTuner.Tests;
 
 public class PreflightTests
 {
-    /// <summary>Nachgebildete CLI; Ausgaben gemäss Projektübergabe Abschnitt 5 und Quelltext der CLI.</summary>
+    /// <summary>Nachgebildete CLI; Ausgaben gemäß Projektübergabe Abschnitt 5 und Quelltext der CLI.</summary>
     private sealed class FakeCli : ICommandRunner
     {
         public Dictionary<string, CommandResult> Responses { get; } = new()

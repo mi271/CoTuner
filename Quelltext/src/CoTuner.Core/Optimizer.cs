@@ -37,7 +37,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
         {
             if (s.Phase is not (Phase.Done or Phase.Halted) && s.TimeoutProbe is { CounterTestPending: true, Original: { } original })
             {
-                // Gleiches Lastprofil wie der hängende Test, aber ausschliesslich bestätigte Werte.
+                // Gleiches Lastprofil wie der hängende Test, aber ausschließlich bestätigte Werte.
                 var confirmedVector = original.Kind switch
                 {
                     TrialKind.PerCore => s.ConfirmedVector(),
@@ -171,7 +171,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
                 case Phase.FinalValidation:
                     if (cfg.SkipFinalValidation)
                     {
-                        // Die Endprüfung dieses Stands folgt ausserhalb der CO-Suche, dort mit Leerlaufphase und Curve Shaper.
+                        // Die Endprüfung dieses Stands folgt außerhalb der CO-Suche, dort mit Leerlaufphase und Curve Shaper.
                         s.FinalOffsets = FinalVector(s);
                         s.Phase = Phase.Done;
                         log.Write("search_finished", new { offsets = s.FinalOffsets, finalValidation = "folgt mit Curve Shaper" });
@@ -208,7 +208,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
 
     /// <summary>
     /// Absturz, bevor das Setzen der Testwerte bestätigt war. Liefert true, wenn er ohne Ergebnis bleibt: Der Stand der Suche
-    /// ist dann unverändert und derselbe Test wird neu angesetzt. False heisst, der Absturz zählt jetzt als nicht bestanden.
+    /// ist dann unverändert und derselbe Test wird neu angesetzt. False heißt, der Absturz zählt jetzt als nicht bestanden.
     /// </summary>
     public bool ApplyUnconfirmedStart(TunerState s, TrialSpec t)
     {
@@ -638,7 +638,7 @@ public sealed class Optimizer(TunerConfig cfg, IEventLog log)
     public static int[] BestPassedVector(TunerState s) => (int[])(s.Isolation?.Base ?? s.Validated).Clone();
 
     /// <summary>
-    /// Schliesst die Suche auf Wunsch vorzeitig ab: Der beste bestandene Stand wird übernommen, offene Kandidaten und eine
+    /// Schließt die Suche auf Wunsch vorzeitig ab: Der beste bestandene Stand wird übernommen, offene Kandidaten und eine
     /// laufende Eingrenzung entfallen, danach folgt die Endprüfung wie im normalen Ablauf. Nur während der Suche möglich.
     /// </summary>
     public bool FinishEarly(TunerState s)

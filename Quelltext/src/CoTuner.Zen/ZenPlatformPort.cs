@@ -7,7 +7,7 @@ namespace CoTuner.Zen;
 /// Curve Shaper und Taktgrenze der echten CPU für den Suchlauf "tune" (Phasen 2 und 3). Die Schranke steht hier,
 /// unabhängig von der Suchlogik: Curve Shaper nur von -50 bis 0, in den beiden unteren Taktbereichen bis +15, im Taktbereich Maximum bis +6, Taktgrenze nur von 5750 bis 5950 MHz
 /// in 25-MHz-Schritten. Je Taktbereich wird EIN Wert geführt und für alle drei Temperaturstufen gesetzt.
-/// Jeder Zugriff öffnet das PawnIO-Modul und schliesst es wieder; zwischen den Tests hält dieses Objekt nichts offen.
+/// Jeder Zugriff öffnet das PawnIO-Modul und schließt es wieder; zwischen den Tests hält dieses Objekt nichts offen.
 /// Ob ein Schreibvorgang gewirkt hat, entscheidet das Zurücklesen im Ablauf, nicht der Status.
 /// </summary>
 public sealed class ZenPlatformPort : IPlatformPort

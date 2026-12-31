@@ -41,9 +41,9 @@ public sealed record PreflightReport
 
 /// <summary>
 /// Liest den Ist-Zustand über ryzen-smu-cli und vergleicht ihn mit der Konfiguration. Jeder Schalter
-/// wird einzeln aufgerufen. Es werden ausschliesslich die fünf lesenden Schalter verwendet.
+/// wird einzeln aufgerufen. Es werden ausschließlich die fünf lesenden Schalter verwendet.
 /// Hinweis: Auch lesende Aufrufe sprechen die SMU über den Treiber an (die CLI liest beim Start die
-/// CO-Werte aller Kerne, um die Kernzuordnung zu bilden). "Read-only" heisst: kein Schreibkommando.
+/// CO-Werte aller Kerne, um die Kernzuordnung zu bilden). "Read-only" heißt: kein Schreibkommando.
 /// </summary>
 public sealed class SmuPreflight(ICommandRunner runner, string cliPath, TimeSpan? timeoutPerCall = null)
 {

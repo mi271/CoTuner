@@ -56,7 +56,7 @@ public static class Report
             sb.AppendLine(string.Join(",", s.FinalOffsets.Select(v => Math.Min(v + cfg.RecommendedMargin, cfg.ReferenceOffset))));
             if (s.Cores.Any(c => c.Status == CoreStatus.FloorReached))
                 sb.AppendLine("Kerne mit Status FloorReached haben die Untergrenze ohne Fehler erreicht; ihre tatsächliche Grenze liegt tiefer oder ist unbekannt.");
-            sb.AppendLine("Bestanden heisst: in diesem Lauf kein Fehler. Das ist kein Nachweis dauerhafter Stabilität, vor allem nicht im Leerlauf.");
+            sb.AppendLine("Bestanden heißt: in diesem Lauf kein Fehler. Das ist kein Nachweis dauerhafter Stabilität, vor allem nicht im Leerlauf.");
         }
         else if (s.FinalOffsets is not null)
         {

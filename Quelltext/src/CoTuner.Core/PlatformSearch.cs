@@ -12,7 +12,7 @@ public sealed record PlatformSettings(int BoostLimitMHz, int[] Shaper)
 }
 
 /// <summary>
-/// Einziger Weg zu Taktgrenze und Curve Shaper. Es gibt ausschliesslich die nachgebildete Implementierung
+/// Einziger Weg zu Taktgrenze und Curve Shaper. Es gibt ausschließlich die nachgebildete Implementierung
 /// in CoTuner.Simulation. Der Schreibweg zur echten CPU liegt getrennt in CoTuner.Zen (ZenPlatformPort).
 /// </summary>
 public interface IPlatformPort
@@ -117,7 +117,7 @@ public sealed record PlatformConfig
     [System.Text.Json.Serialization.JsonIgnore] public bool PauseWhenUnclear { get; init; }
     /// <summary>Wie oft ein Test ohne Stabilitätsergebnis (Fehler des Testwerkzeugs) unverändert wiederholt wird.</summary>
     public int MaxToolErrorRetries { get; init; } = 2;
-    /// <summary>Nummer des ersten Tests; im Suchlauf schliesst sie an Phase 1 an, damit Protokolldateien eindeutig bleiben.</summary>
+    /// <summary>Nummer des ersten Tests; im Suchlauf schließt sie an Phase 1 an, damit Protokolldateien eindeutig bleiben.</summary>
     public int FirstTrialId { get; init; } = 1;
     /// <summary>Leerlaufanteil je Test und in der Schlussprüfung (Leerlauf mit kurzem Aufwecken).</summary>
     public double IdleMinutes { get; init; } = 2;
@@ -127,7 +127,7 @@ public sealed record PlatformConfig
     /// <summary>Höchster positiver Curve-Shaper-Wert der beiden unteren Taktbereiche.</summary>
     public int IdleShaperCeiling { get; init; } = HardIdleShaperCeiling;
     /// <summary>
-    /// Obergrenze für positive Curve-Shaper-Werte. Die Bibliothek liesse bis +30 zu. Hier bewusst die Hälfte: Positive Werte
+    /// Obergrenze für positive Curve-Shaper-Werte. Die Bibliothek ließe bis +30 zu. Hier bewusst die Hälfte: Positive Werte
     /// dienen nur dazu, einen Teil der CO-Absenkung im Leerlauf zurückzunehmen, nie dazu, über die Werksspannung zu gehen.
     /// </summary>
     public const int HardIdleShaperCeiling = 15;
@@ -182,26 +182,26 @@ public sealed record PlatformConfig
     {
         var e = new List<string>();
         if (StartCo.Length == 0) e.Add("StartCo fehlt.");
-        if (StartCo.Any(v => v < HardCoFloor || v > CoReference)) e.Add($"StartCo ausserhalb [{HardCoFloor}, {CoReference}].");
-        if (ShaperStep is < 1 or > 5) e.Add("ShaperStep ausserhalb 1..5.");
-        if (ShaperFirstStep is < 1 or > 5) e.Add("ShaperFirstStep ausserhalb 1..5.");
-        if (ShaperFirstRegion is < 0 or > 5) e.Add("ShaperFirstRegion ausserhalb 0..5.");
-        if (ShaperFloor < HardShaperFloor || ShaperFloor > 0) e.Add($"ShaperFloor ausserhalb [{HardShaperFloor}, 0].");
-        if (BoostStepMHz is < 0 or > 100) e.Add("BoostStepMHz ausserhalb 0..100.");
-        if (MaxBoostRaiseMHz is < 0 or > HardMaxBoostRaiseMHz) e.Add($"MaxBoostRaiseMHz ausserhalb 0..{HardMaxBoostRaiseMHz}.");
+        if (StartCo.Any(v => v < HardCoFloor || v > CoReference)) e.Add($"StartCo außerhalb [{HardCoFloor}, {CoReference}].");
+        if (ShaperStep is < 1 or > 5) e.Add("ShaperStep außerhalb 1..5.");
+        if (ShaperFirstStep is < 1 or > 5) e.Add("ShaperFirstStep außerhalb 1..5.");
+        if (ShaperFirstRegion is < 0 or > 5) e.Add("ShaperFirstRegion außerhalb 0..5.");
+        if (ShaperFloor < HardShaperFloor || ShaperFloor > 0) e.Add($"ShaperFloor außerhalb [{HardShaperFloor}, 0].");
+        if (BoostStepMHz is < 0 or > 100) e.Add("BoostStepMHz außerhalb 0..100.");
+        if (MaxBoostRaiseMHz is < 0 or > HardMaxBoostRaiseMHz) e.Add($"MaxBoostRaiseMHz außerhalb 0..{HardMaxBoostRaiseMHz}.");
         if (Minutes <= 0 || FinalMinutes <= 0) e.Add("Testdauer muss positiv sein.");
         if (MinGainMHz < 0 || GainWindow < 1) e.Add("Ungültige Gewinnregel.");
-        if (MaxCoRelaxPerCore is < 0 or > 5) e.Add("MaxCoRelaxPerCore ausserhalb 0..5.");
+        if (MaxCoRelaxPerCore is < 0 or > 5) e.Add("MaxCoRelaxPerCore außerhalb 0..5.");
         if (IdleMinutes < 0 || IdleMinutes > Minutes / 2 || FinalIdleMinutes < 0 || FinalIdleMinutes > FinalMinutes / 2) e.Add("Leerlaufanteil höchstens die Hälfte der Testdauer.");
-        if (IdleShaperStep is < 1 or > 5) e.Add("IdleShaperStep ausserhalb 1..5.");
-        if (IdleShaperCeiling is < 0 or > HardIdleShaperCeiling) e.Add($"IdleShaperCeiling ausserhalb 0..{HardIdleShaperCeiling}.");
-        if (TopLiftCeiling is < 0 or > HardTopLiftCeiling) e.Add($"TopLiftCeiling ausserhalb 0..{HardTopLiftCeiling}.");
-        if (TopLiftStep is < 1 or > 3) e.Add("TopLiftStep ausserhalb 1..3.");
-        if (InitialTopLift < 0 || InitialTopLift > TopLiftCeiling || InitialIdleLift < 0 || InitialIdleLift > HardIdleShaperCeiling) e.Add("Übernommene Anhebung ausserhalb des zulässigen Rahmens.");
+        if (IdleShaperStep is < 1 or > 5) e.Add("IdleShaperStep außerhalb 1..5.");
+        if (IdleShaperCeiling is < 0 or > HardIdleShaperCeiling) e.Add($"IdleShaperCeiling außerhalb 0..{HardIdleShaperCeiling}.");
+        if (TopLiftCeiling is < 0 or > HardTopLiftCeiling) e.Add($"TopLiftCeiling außerhalb 0..{HardTopLiftCeiling}.");
+        if (TopLiftStep is < 1 or > 3) e.Add("TopLiftStep außerhalb 1..3.");
+        if (InitialTopLift < 0 || InitialTopLift > TopLiftCeiling || InitialIdleLift < 0 || InitialIdleLift > HardIdleShaperCeiling) e.Add("Übernommene Anhebung außerhalb des zulässigen Rahmens.");
         if (Lift is { } lift)
         {
             if (Stabilize) e.Add("Der Anhebungsversuch gehört zum früheren Verfahren und ist mit dem Stabilisieren nicht kombinierbar.");
-            if (lift.Points is < 1 or > HardMaxRegionLift) e.Add($"Lift.Points ausserhalb 1..{HardMaxRegionLift}.");
+            if (lift.Points is < 1 or > HardMaxRegionLift) e.Add($"Lift.Points außerhalb 1..{HardMaxRegionLift}.");
             if (lift.Cores.Length == 0 || lift.ProbeCo.Length != StartCo.Length) e.Add("Lift: Kerne oder Testwerte fehlen.");
             else
                 for (var i = 0; i < StartCo.Length; i++)
@@ -210,7 +210,7 @@ public sealed record PlatformConfig
                     // Nur die gebremsten Kerne dürfen tiefer, und nur bis zu dem Wert, an dem sie in Phase 1 gescheitert sind.
                     if (!braked && lift.ProbeCo[i] != StartCo[i]) e.Add($"Lift: Kern {i} ist nicht gebremst und darf nicht vom Ergebnis der Phase 1 abweichen.");
                     if (braked && (lift.ProbeCo[i] >= StartCo[i] || lift.ProbeCo[i] < StartCo[i] - PlatformLift.MaxDepth || lift.ProbeCo[i] < HardCoFloor))
-                        e.Add($"Lift: Testwert für Kern {i} ausserhalb [{StartCo[i] - PlatformLift.MaxDepth}, {StartCo[i] - 1}].");
+                        e.Add($"Lift: Testwert für Kern {i} außerhalb [{StartCo[i] - PlatformLift.MaxDepth}, {StartCo[i] - 1}].");
                 }
         }
         return e;
@@ -314,7 +314,7 @@ public sealed class PlatformState
     public string? HungTest { get; set; }
     /// <summary>Wie oft nach einem Einfrieren im Leerlauf alle CO-Werte um einen Punkt zurückgenommen wurden (wenn der Curve Shaper ausgeschöpft war).</summary>
     public int IdleCoReliefs { get; set; }
-    /// <summary>Takt unter leichter Last je CCD beim letzten bestandenen Test; Messgrösse für die Taktgrenze.</summary>
+    /// <summary>Takt unter leichter Last je CCD beim letzten bestandenen Test; Messgröße für die Taktgrenze.</summary>
     public double?[]? LastTopMHz { get; set; }
     /// <summary>Takt unter leichter Last je CCD vor dem ersten Schritt der Phase 3.</summary>
     public double?[]? BoostBaseTopMHz { get; set; }
@@ -330,7 +330,7 @@ public sealed class PlatformState
     /// <summary>Leistungswert je bestandenem Schritt des aktuellen Bereichs, beginnend mit dem Wert davor.</summary>
     public List<double> RegionScores { get; set; } = [];
     public List<int> RegionValues { get; set; } = [];
-    /// <summary>Wert des aktuellen Bereichs, der nach einem grösseren Schritt fehlgeschlagen ist; der Wert dazwischen wird noch geprüft.</summary>
+    /// <summary>Wert des aktuellen Bereichs, der nach einem größeren Schritt fehlgeschlagen ist; der Wert dazwischen wird noch geprüft.</summary>
     public int? RegionFailAt { get; set; }
     /// <summary>Taktregel beim letzten Start dieses Laufs (true = weitersuchen); null bei Läufen älterer Programmstände.</summary>
     public bool? LastNoGainStop { get; set; }
@@ -399,7 +399,7 @@ public static class PlatformGuard
                 : cfg.Lift is { } lift && lift.Cores.Contains(i) && i < lift.ProbeCo.Length
                 ? Math.Max(Math.Min(cfg.StartCo[i], lift.ProbeCo[i]), Math.Max(cfg.StartCo[i] - PlatformLift.MaxDepth, PlatformConfig.HardCoFloor)) : cfg.StartCo[i];
             if (co[i] < floor || co[i] > cfg.CoReference)
-                throw new GuardViolationException($"Kern {i}: CO {co[i]} liegt ausserhalb [{floor}, {cfg.CoReference}].");
+                throw new GuardViolationException($"Kern {i}: CO {co[i]} liegt außerhalb [{floor}, {cfg.CoReference}].");
         }
         if (s.Shaper.Length != state.ShaperStart.Length) throw new GuardViolationException("Curve Shaper hat die falsche Anzahl Bereiche.");
         for (var r = 0; r < s.Shaper.Length; r++)
@@ -413,14 +413,14 @@ public static class PlatformGuard
                 : r == s.Shaper.Length - 1 && cfg.Lift is { } l ? Math.Max(state.ShaperStart[r], Math.Min(PlatformConfig.HardMaxRegionLift, state.ShaperStart[r] + Math.Min(l.Points, PlatformConfig.HardMaxRegionLift)))
                 : state.ShaperStart[r];
             if (s.Shaper[r] < low || s.Shaper[r] > high)
-                throw new GuardViolationException($"Curve Shaper Bereich {r}: Wert {s.Shaper[r]} liegt ausserhalb [{low}, {high}].");
+                throw new GuardViolationException($"Curve Shaper Bereich {r}: Wert {s.Shaper[r]} liegt außerhalb [{low}, {high}].");
             // Ein angehobener Bereich darf zusammen mit CO bei keinem Kern über der Werksspannung liegen.
             if (s.Shaper[r] > Math.Max(0, state.ShaperStart[r]) && s.Shaper[r] + co.Max() > cfg.CoReference)
                 throw new GuardViolationException($"Curve Shaper Bereich {r}: {s.Shaper[r]} plus CO {co.Max()} läge über {cfg.CoReference}.");
         }
         var maxBoost = state.BoostStartMHz + Math.Min(cfg.MaxBoostRaiseMHz, PlatformConfig.HardMaxBoostRaiseMHz);
         if (s.BoostLimitMHz < state.BoostStartMHz || s.BoostLimitMHz > maxBoost)
-            throw new GuardViolationException($"Taktgrenze {s.BoostLimitMHz} MHz liegt ausserhalb [{state.BoostStartMHz}, {maxBoost}].");
+            throw new GuardViolationException($"Taktgrenze {s.BoostLimitMHz} MHz liegt außerhalb [{state.BoostStartMHz}, {maxBoost}].");
     }
 }
 
@@ -554,7 +554,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             decision = Pause(s, t, PauseText.Tool(t.Id, s.ToolErrorRetries, o.Detail));
         else if (o.Kind == OutcomeKind.Hang && cfg.PauseWhenUnclear && t.Kind is PlatformTrialKind.Baseline or PlatformTrialKind.Final or PlatformTrialKind.Stabilize or PlatformTrialKind.Trim or PlatformTrialKind.Deepen)
         {
-            // Kein klares Ergebnis und kein Kandidat, der sich verwerfen liesse: einmal wiederholen, dann fortsetzbar unterbrechen.
+            // Kein klares Ergebnis und kein Kandidat, der sich verwerfen ließe: einmal wiederholen, dann fortsetzbar unterbrechen.
             var test = $"{t.Kind}|{t.BoostLimitMHz}|{string.Join(',', t.Shaper)}|{string.Join(',', t.Co)}";
             var again = s.HungTest == test;
             decision = again ? Pause(s, t, PauseText.Hang(t.Id, t.Kind switch { PlatformTrialKind.Final => "Schlussprüfung", PlatformTrialKind.Baseline => "Eingangstest vor dem Curve Shaper", _ => "Endprüfung" }))
@@ -710,7 +710,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         if (!o.IsPass && cfg.NoFinalRelaxationLimit) return RelaxAfterBaseline(s, o);
         if (!o.IsPass && o.Part == "Leerlauf")
         {
-            Halt(s, $"Einfrieren im Leerlauf, das sich weder mit dem Curve Shaper im zulässigen Rahmen (höchstens {cfg.IdleCap:+0;-0;0} in den unteren Taktbereichen) noch mit {cfg.MaxIdleCoReliefs} CO-Punkten Rücknahme auffangen liess. Suche mit höheren (weniger negativen) CO-Startwerten wiederholen.");
+            Halt(s, $"Einfrieren im Leerlauf, das sich weder mit dem Curve Shaper im zulässigen Rahmen (höchstens {cfg.IdleCap:+0;-0;0} in den unteren Taktbereichen) noch mit {cfg.MaxIdleCoReliefs} CO-Punkten Rücknahme auffangen ließ. Suche mit höheren (weniger negativen) CO-Startwerten wiederholen.");
             return "Leerlauf nicht stabil, Lauf angehalten";
         }
         if (!o.IsPass)
@@ -1071,7 +1071,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
             var failed = t.Shaper[region];
             if (s.RegionFailAt is null && s.Shaper[region] - failed > 1)
             {
-                // Grösserer Schritt gescheitert: Der Wert dazwischen ist noch nie geprüft und wird als Nächstes getestet.
+                // Größerer Schritt gescheitert: Der Wert dazwischen ist noch nie geprüft und wird als Nächstes getestet.
                 s.RegionFailAt = failed;
                 return $"Bereich {region}: Fehler bei {failed}, Zwischenwert {s.Shaper[region] - 1} wird geprüft";
             }
@@ -1106,7 +1106,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
     {
         if (o.IsPass)
         {
-            // Messgrösse ist der Takt unter leichter Last je CCD; es zählt das CCD mit dem grösseren Gewinn, weil die CCDs
+            // Messgröße ist der Takt unter leichter Last je CCD; es zählt das CCD mit dem größeren Gewinn, weil die CCDs
             // eigene Obergrenzen haben können (3D-V-Cache). Fehlt die Messung, zählt der Takt unter schwerer Last auf 2 Kernen.
             var top = TopPerCcd(o);
             s.BoostBaseTopMHz ??= s.LastTopMHz;
@@ -1566,7 +1566,7 @@ public static class PlatformReport
         if (s.BoostBaseTopMHz is not { } baseTop) return lines;
         var inv = CultureInfo.InvariantCulture;
         var minGain = cfg.BoostMinGainMHz ?? cfg.MinGainMHz;
-        lines.Add("  Takt unter leichter Last, Mittel der Kerne je CCD, vor Phase 3 -> mit dem Ergebnis:");
+        lines.Add("  Takt unter leichter Last, Mittel der Kerne je CCD, vor der Anhebung -> mit dem Ergebnis:");
         for (var i = 0; i < baseTop.Length; i++)
         {
             if (baseTop[i] is not { } b) { lines.Add($"    CCD{i}: nicht gemessen"); continue; }
@@ -1580,10 +1580,10 @@ public static class PlatformReport
                 : gain is not { } g ? ""
                 : minGain > 0 && g < minGain ? string.Create(inv, $"; kein Gewinn über der Messschwelle von {minGain:0} MHz")
                 : minGain > 0 ? string.Create(inv, $"; Gewinn {g:+0;-0} MHz")
-                : string.Create(inv, $"; Änderung {g:+0;-0} MHz, wegen zu grosser Messstreuung nicht bewertet");
+                : string.Create(inv, $"; Änderung {g:+0;-0} MHz, wegen zu großer Messstreuung nicht bewertet");
             lines.Add(string.Create(inv, $"    CCD{i}: {b:0} -> {(end is { } x ? x.ToString("0", inv) : "-")} MHz; {note}{effect}"));
         }
-        if (minGain <= 0) lines.Add("  Hinweis: Die Messstreuung war für eine Gewinnaussage zu gross. Bestandene Schritte wurden übernommen; ob sie Takt bringen, ist nicht belegt.");
+        if (minGain <= 0) lines.Add("  Hinweis: Die Messstreuung war für eine Gewinnaussage zu groß. Bestandene Schritte wurden übernommen; ob sie Takt bringen, ist nicht belegt.");
         return lines;
     }
 

@@ -8,7 +8,7 @@ public static partial class Program
     /// beschreiben das Suchverfahren: Wer es ändert, passt sie mit an.
     /// </summary>
     public static readonly string[] ExplanationPages =
-        [Requirements, ExplanationBasics, ExplanationSearch, ExplanationTests, ExplanationFailures, ExplanationFinal, ExplanationDisplay, ExplanationResult];
+        [Requirements, ExplanationBasics, ExplanationSearch, ExplanationTests, ExplanationLoads, ExplanationYCruncher, ExplanationFailures, ExplanationFinal, ExplanationDisplay, ExplanationResult];
 
     /// <summary>
     /// Voraussetzungen, in zwei farblich und durch Überschriften getrennten Blöcken: was einzustellen ist und was
@@ -117,31 +117,86 @@ public static partial class Program
                      plötzlich steigt oder fällt. Bei wenig Last taktet er außerdem höher. Ein Test
                      muss deshalb viele Zustände und vor allem die Übergänge dazwischen durchlaufen.
 
-        Aufwärmen:   Jeder volle Test beginnt mit 2 bis 3 Minuten Volllast, damit der Prozessor warm ist.
+        TEILE JE TEST (Minuten)
+          - Vorprüfung, 10: 8 Lastwechsel, 2 Leerlauf. Mit CO 0, nur auf Wunsch.
+          - Vortest, rund 2: jedes Kernpaar einmal unter schwerer Last, dann den Kern 4 mal wecken.
+          - Voller Test, 12: 2 Aufwärmen, 8 Lastwechsel, 2 Volllast.
+          - Endprüfung, 60: 3 Aufwärmen, 30 Lastwechsel, 15 Leerlauf, 12 Volllast.
+          - Stabilitätstest, je Zyklus 20: 6 Volllast, 8 Lastwechsel, 6 Leerlauf.
 
-        Wechsel:     Der größte Teil sind Lastwechsel, weil die meisten Abstürze dort auftreten. Je zwei
-                     Kerne, einer aus jedem CCD, laufen 12 Sekunden unter schwerer Last, danach unter
-                     leichter Last mit höherem Takt; jeder Test beginnt mit einem anderen Paar. Es folgen
-                     Treppen von 1 bis 16 Kernen und Sprünge zwischen Leerlauf, Teillast und Volllast.
-                     Nach einem Absturz steht die Stelle in der Datei absturzstellen.jsonl im Laufordner.
+        Reihenfolge: Der Lastwechsel kommt früh, weil die meisten Abstürze dort auftreten. Ein instabiler
+                     Wert fällt so nach wenigen Minuten auf. Das Aufwärmen davor ist Volllast.
 
-        Häufung:     Folgen mindestens 3 von 3 oder 4 der letzten 5 Abstürze auf die Last desselben
-                     Kernpaars, läuft dieses Paar künftig zuerst und dreimal. Ein instabiler Wert fällt
-                     so früher auf. Der Rest des Tests bleibt; ohne Häufung ändert sich nichts.
-
-        Leerlauf:    Die Endprüfung hat danach eine Leerlaufphase, in der alle 15 Sekunden ein Kern kurz
-                     geweckt wird. Welcher Kern geweckt wird, steht vorher auf dem Datenträger.
-
-        Volllast:    Am Ende rechnen alle Kerne gleichzeitig; das liefert auch den Volllast-Takt.
-
-        Dauer:       Voller Test der CO-Suche 12 Minuten: 2 Aufwärmen, 8 Lastwechsel, 2 Volllast.
-                     Endprüfung 60 Minuten: 3 Aufwärmen, 30 Lastwechsel, 15 Leerlauf, 12 Volllast.
+        Häufung:     Nach einem Absturz im Lastwechsel steht die Stelle in absturzstellen.jsonl im
+                     Laufordner. Folgen 3 von 3 oder 4 der letzten 5 Abstürze auf die Last desselben
+                     Kernpaars, läuft dieses Paar künftig zuerst und dreimal. Der Rest bleibt.
 
         Bestanden:   Nur ohne Rechenfehler, Absturz, Hänger und WHEA-Fehler und mit vollständigem
-                     Protokoll. Unklares gilt nie als bestanden; dann pausiert der Lauf ohne Änderung.
+                     Protokoll. Unklares gilt nie als bestanden; dann wird wiederholt oder pausiert.
 
         Grenze:      Ein bestandener Lauf beweist keine dauerhafte Stabilität. Er zeigt nur, dass diese
                      Tests in dieser Zeit fehlerfrei liefen.
+        """;
+
+    internal const string ExplanationLoads = """
+        Volllast, Teillast, wechselnde Last, Leerlauf
+
+        VOLLLAST (alle 16 Kerne, beide Threads)
+            Höchster Strom, höchste Temperatur, niedrigster Takt. Zeigt, ob die Spannung bei voller
+            Belastung reicht. Die drei schweren Rechenverfahren laufen nacheinander, je 40 bis 120
+            Sekunden. Aus der Volllast stammt auch der Volllast-Takt im Ergebnis.
+
+        TEILLAST (wenige Kerne)
+            Mit weniger belasteten Kernen steigt der Takt. Ein Kern arbeitet dann an einer anderen
+            Stelle seiner Spannungskurve als unter Volllast. Zuerst laufen alle Kernpaare, je ein Kern
+            aus jedem CCD: 12 Sekunden schwere Last, 1 Sekunde Pause, nächstes Paar. Dann alle Paare
+            noch einmal unter leichter Last mit noch höherem Takt. Ein Rechenfehler ist damit auf zwei
+            Kerne eingegrenzt, und der Takt jedes Kerns wird hier gemessen.
+
+        WECHSELNDE LAST (der Sprung zählt)
+            Bei jedem Sprung muss die Spannung sofort nachkommen. Auf die Kernpaare folgen:
+          - Treppe: 1, 2, 4, 8, 16 Kerne und zurück, alle 10 Sekunden eine Stufe, ohne Pause.
+          - Sprung: aus dem Leerlauf auf alle 16 Kerne und wieder in den Leerlauf.
+          - Teillast und Volllast: 4 Kerne, 16 Kerne, 4 Kerne, Leerlauf.
+          - Volllast und Teillast: 16 Kerne, ein CCD mit 8 Kernen, Leerlauf.
+            Reihenfolge und erstes Kernpaar ändern sich im Suchlauf von Test zu Test.
+
+        LEERLAUF (fast keine Last)
+            Die Kerne schlafen. Alle 15 Sekunden wird reihum ein Kern für 2 Sekunden mit leichter Last
+            geweckt und springt dabei auf hohen Takt. Manche Werte bestehen jede Last und frieren genau
+            hier ein. Welcher Kern geweckt wird, steht vorher auf dem Datenträger.
+        """;
+
+    internal const string ExplanationYCruncher = """
+        Womit gerechnet wird: die Tests von y-cruncher
+
+        y-cruncher:  Ein Programm für sehr lange Zahlen, bekannt für Rekorde bei Pi. Sein Stresstest
+                     prüft die eigenen Ergebnisse: Verrechnet sich ein Kern, wird das gemeldet, und der
+                     Test endet sofort. CoTuner benutzt vier der dort wählbaren Verfahren.
+
+        SCHWERE LAST (Programmdatei für Zen 5 mit AVX-512, beide Threads je Kern)
+          - SVT: "Small In-Cache VT3". Kleine Datenmenge, die im Cache bleibt. Belastet vor
+            allem die Rechenwerke, kaum den Arbeitsspeicher.
+          - N63: "Classic NTT (v2)". Ganzzahlrechnung mit großer Datenmenge. Belastet Rechenwerke,
+            Cache und Arbeitsspeicher.
+          - VT3: "Vector Transform (v3)". Wie N63 mit großer Datenmenge und mit noch mehr Anteil von
+            Cache und Arbeitsspeicher.
+
+        LEICHTE LAST (Programmdatei ohne AVX, ein Thread je Kern)
+          - BKT: "Basecase + Karatsuba". Einfache Ganzzahlrechnung mit kleiner Datenmenge. Braucht
+            wenig Strom, deshalb taktet der Kern dabei am höchsten.
+
+        Verteilung:  Volllast: SVT, N63 und VT3 nacheinander. Teillast und wechselnde Last: je Stufe und
+                     Kerngruppe eines der drei, reihum verteilt; für leichte Last und Wecken BKT.
+
+        Speicher:    512 MB je Thread für N63 und VT3, unter Volllast also 16 GB.
+
+        Prüfung:     Jede Last ist ein eigener y-cruncher-Lauf auf fest zugewiesenen Kernen mit eigenem
+                     Protokoll. Er zählt nur, wenn das Protokoll vollständig ist und y-cruncher wirklich
+                     auf diesen Kernen gerechnet hat. Zusätzlich gilt das WHEA-Protokoll von Windows.
+
+        Nicht dabei: BBP, SFTv4, SNT und FFTv4. Wer sie zusätzlich prüfen will, startet y-cruncher selbst
+                     aus seinem Ordner; CoTuner darf dabei nicht laufen.
         """;
 
     internal const string ExplanationFailures = """
@@ -219,7 +274,8 @@ public static partial class Program
 
         CO:          "CO bestätigt" ist der tiefste Wert, der einen vollen Test bestanden hat oder nach
                      der Endprüfung zurückgenommen wurde. "CO im Test" sind die Werte, die gerade gesetzt
-                     sind; gelb heißt: weicht vom bestätigten Wert ab.
+                     sind; gelb heißt: weicht vom bestätigten Wert ab. Ab der Endprüfung stehen Curve
+                     Shaper und Taktgrenze ebenso in zwei Zeilen da.
 
         STAND JE KERN
           - fertig: Der CO-Wert dieses Kerns steht fest. Er wird in Tests anderer Kerne weiter
@@ -243,34 +299,75 @@ public static partial class Program
     internal const string ExplanationResult = """
         Ergebnis, UEFI und Bedienung
 
-        Flüchtig:    Alles, was das Programm setzt, gilt nur im laufenden Betrieb. Jeder Wert wird nach
-                     dem Setzen zurückgelesen. Am Ende und bei Strg+C stellt es alle Werte zurück. Nach
-                     dem Ausschalten gelten wieder die Werte aus dem UEFI. Dort ändert das Programm
-                     nichts.
+        Flüchtig:    Gesetzte Werte gelten nur im laufenden Betrieb und werden zurückgelesen. Am Ende und
+                     bei Strg+C stellt das Programm sie zurück; nach dem Ausschalten gilt wieder das UEFI.
+                     Dort ändert das Programm nichts.
 
-        Dauerhaft:   Auf Dauer gilt nur, was du selbst im UEFI einträgst. Menüpunkt 7 zeigt das Blatt: CO
-                     je Kern, Curve Shaper je Taktbereich und Boost Override. Satz A ist das getestete
-                     Ergebnis. Satz B hat 2 Punkte mehr Reserve und ist als Ganzes nicht getestet. Die
-                     Sätze nicht mischen.
+        Dauerhaft:   Auf Dauer gilt nur, was du selbst im UEFI einträgst: CO je Kern, Curve Shaper je
+                     Taktbereich und Boost Override. Satz A ist getestet. Satz B hat 2 CO-Punkte mehr
+                     Reserve und ist als Ganzes nicht getestet. Die Sätze nicht mischen.
 
-        Danach:      Nach dem Eintragen den Stabilitätstest starten (Menüpunkt 5). Er prüft, was im UEFI
-                     steht, und ändert nichts. Besteht er nicht, Satz B eintragen. Vor einem neuen
-                     Suchlauf muss CO im UEFI wieder auf 0 stehen.
+        Blatt:       Am Ende des Suchlaufs fragt ein Speicherdialog nach dem Ablageort. Das Blatt steht
+                     immer auch im Laufordner; Menüpunkt 7 zeigt und speichert es erneut.
+
+        Danach:      Mit Menüpunkt 6 nachsehen, ob die Werte aktiv sind, dann den Stabilitätstest starten
+                     (Menüpunkt 5). Besteht er nicht, Satz B eintragen. Vor einem neuen Suchlauf muss CO
+                     im UEFI wieder auf 0 stehen.
 
         MENÜPUNKTE
           - 2 Suchlauf starten: fragt Umfang, Startwerte, Taktregel, Vorprüfung, zeigt dann den Plan.
           - 3 Suchlauf fortsetzen: nach jeder Unterbrechung; Folgeschritte; früheren Lauf übernehmen.
           - 4 Lauf abschließen: beendet die CO-Suche mit dem besten bestandenen Stand.
-          - 5 Stabilitätstest, 6 aktive Werte lesen, 7 Übertragungsblatt.
-          - 8 Probelauf der Lasten ohne Änderung an der CPU, 9 Programme gegen ihre Prüfsummen prüfen.
+          - 5 Stabilitätstest, 6 aktive Werte, 7 Übertragungsblatt, 8 Probelauf der Lasten,
+            9 Programme prüfen: ändern nichts an der CPU.
 
         Abbruch:     Strg+C beendet den laufenden Test; alle Werte werden zurückgestellt. Weiter geht es
                      später mit Menüpunkt 3.
 
-        Dateien:     Jeder Lauf hat einen Ordner unter runs, mit Protokollen und dem Blatt
-                     uebertragung-uefi.txt. Bildschirmausgaben liegen unter runs\menue-ausgaben.
+        Dateien:     Je Lauf ein Ordner unter runs; Bildschirmausgaben unter runs\menue-ausgaben. Diese
+                     Erklärung steht auch als Readme.txt im Hauptordner.
 
-        Lizenz:      Freie Software unter GPL-3.0, Quelltext im Ordner Quelltext. Lizenzen der
-                     Hilfsprogramme: lizenzen\FREMDPROGRAMME.md.
+        Lizenz:      GPL-3.0, Quelltext liegt bei. Hilfsprogramme: lizenzen\FREMDPROGRAMME.md.
         """;
+
+    /// <summary>
+    /// Die ganze Erklärung als Textdatei. Sie entsteht aus denselben Seiten wie Menüpunkt 1 (Befehl "readme", aufgerufen beim
+    /// Bau des Pakets), damit beide nicht auseinanderlaufen. Zeilenenden wie unter Windows üblich.
+    /// </summary>
+    public static string ReadmeText()
+    {
+        var line = new string('=', 100);
+        var lines = new List<string>
+        {
+            line, $"CoTuner {Version}", line, "",
+            "CoTuner sucht für einen AMD Ryzen 9 9950X3D je Kern den tiefsten Curve-Optimizer-Wert, der die Tests besteht,",
+            "und stabilisiert das Ergebnis bei Bedarf mit dem Curve Shaper. Im UEFI ändert das Programm nichts; am Ende",
+            "steht ein Blatt mit den Werten zum Eintragen.",
+            "",
+            "AUF EIGENE GEFAHR: Die Suche senkt Spannungen ab, bis Tests scheitern. Der Rechner kann einfrieren oder neu",
+            "starten; offene Arbeit vorher speichern. Es gibt keine Gewährleistung (siehe LICENSE).",
+            "",
+            "START: Doppelklick auf CoTuner.exe. Windows fragt nach Administratorrechten. Passiert nichts oder schließt",
+            "sich das Fenster sofort, \"CoTuner starten.cmd\" benutzen; dort steht dann, was fehlt.",
+            "",
+            "Dieser Text ist die Erklärung aus Menüpunkt 1. Kommandozeile, Ordner und Bau beschreibt README.md.",
+            "", "INHALT", "",
+        };
+        for (var i = 0; i < ExplanationPages.Length; i++) lines.Add($"  {i + 1,2}  {Ui.ExplanationTitle(ExplanationPages[i])}");
+        for (var i = 0; i < ExplanationPages.Length; i++)
+        {
+            lines.AddRange(["", "", line, $"{i + 1}  {Ui.ExplanationTitle(ExplanationPages[i])}", line]);
+            lines.AddRange(ExplanationPages[i].TrimEnd().Split('\n').Skip(1).Select(l => l.TrimEnd()));
+        }
+        lines.AddRange(["", "", LicenseNotice]);
+        return string.Join("\r\n", lines) + "\r\n";
+    }
+
+    private static int ReadmeCommand(Dictionary<string, string> opt)
+    {
+        // Mit Kennung am Dateianfang, damit auch ältere Windows-Programme die Umlaute richtig zeigen.
+        if (opt.TryGetValue("out", out var path)) File.WriteAllText(path, ReadmeText(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        else Console.Write(ReadmeText());
+        return 0;
+    }
 }

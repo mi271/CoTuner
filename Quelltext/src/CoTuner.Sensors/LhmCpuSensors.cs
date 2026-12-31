@@ -7,7 +7,7 @@ namespace CoTuner.Sensors;
 
 /// <summary>
 /// CPU-Sensoren über LibreHardwareMonitorLib 0.9.6 und den installierten Treiber PawnIO. Aktiviert ist
-/// ausschliesslich die CPU; Mainboard, Grafikkarte, Speicher, Laufwerke, Netzwerk und Steuerungen bleiben aus.
+/// ausschließlich die CPU; Mainboard, Grafikkarte, Speicher, Laufwerke, Netzwerk und Steuerungen bleiben aus.
 ///
 /// Am Quelltext der Bibliothek geprüft (Commit 3d331e33): Der CPU-Pfad für Zen liest MSR und SMN-Register
 /// und fragt beim Öffnen die SMU nach Version und Tabellenlage. Schreibende Aufrufe enthält er nicht.
@@ -35,7 +35,7 @@ public sealed class LhmCpuSensors : ISensorSource
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Close();
-            throw new SensorUnavailableException("Sensorbibliothek liess sich nicht öffnen: " + ex.GetType().Name + ": " + ex.Message);
+            throw new SensorUnavailableException("Sensorbibliothek ließ sich nicht öffnen: " + ex.GetType().Name + ": " + ex.Message);
         }
         if (_cpus.Count == 0)
         {
@@ -70,7 +70,7 @@ public sealed class LhmCpuSensors : ISensorSource
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Beim Schliessen ist nichts mehr zu retten; der Prozess endet ohnehin.
+            // Beim Schließen ist nichts mehr zu retten; der Prozess endet ohnehin.
         }
     }
 }

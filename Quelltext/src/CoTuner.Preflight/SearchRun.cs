@@ -119,7 +119,7 @@ public sealed record SearchPlan
         }
         if (LoadStyle == LoadStyle.Mixed && Minutes < 2) e.Add("Mit Wechsellast mindestens 2 Minuten je Test.");
         if (MappingSeconds is < 30 or > 120) e.Add("Dauer je Zuordnungsphase: 30 bis 120 s.");
-        if (TemperatureLimitC is < 70 or > 100) e.Add("Temperaturgrenze ausserhalb 70..100.");
+        if (TemperatureLimitC is < 70 or > 100) e.Add("Temperaturgrenze außerhalb 70..100.");
         return e;
     }
 
@@ -211,7 +211,7 @@ public sealed record SearchPlan
             """);
         var (warm, change, steady) = HardwareStressPort.Split((int)Math.Round(Minutes * 60));
         var load = LoadStyle == LoadStyle.Mixed
-            ? string.Create(inv, $"{warm / 60.0:0.#} min Aufwärmen unter Volllast, {change / 60.0:0.#} min Lastwechsel (Kernpaare unter schwerer Last,\n     dieselben Paare unter leichter Last mit hohem Takt, dann Teillast auf 1, 2, 4 und 8 Kernen, Volllast und Sprünge),\n     zuletzt {steady / 60.0:0.#} min Volllast. Der Lastwechsel steht vorn, weil Abstürze erfahrungsgemäss dort auftreten")
+            ? string.Create(inv, $"{warm / 60.0:0.#} min Aufwärmen unter Volllast, {change / 60.0:0.#} min Lastwechsel (Kernpaare unter schwerer Last,\n     dieselben Paare unter leichter Last mit hohem Takt, dann Teillast auf 1, 2, 4 und 8 Kernen, Volllast und Sprünge),\n     zuletzt {steady / 60.0:0.#} min Volllast. Der Lastwechsel steht vorn, weil Abstürze erfahrungsgemäß dort auftreten")
             : "Volllast auf allen Kernen";
         var between = Step < 2 ? "" : string.Create(inv, $"\n     Liegt zwischen dem Fehlerwert und dem letzten bestandenen Wert noch ein ungeprüfter Wert (bei {Step}er-Schritten: 1 Punkt\n     über dem Fehlerwert), wird er in der nächsten Runde geprüft. Er gilt nur, wenn er selbst besteht.");
         var (finalWarm, finalChange, finalSteady) = HardwareStressPort.Split((int)Math.Round(FinalMinutes * 0.75 * 60));
@@ -684,7 +684,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             if (!resume)
             {
                 if (found.Shaper.Length != 5 || found.Shaper.Any(v => v is > 0 or < PlatformConfig.HardShaperFloor))
-                { output.WriteLine("Abbruch ohne Schreibzugriff: Der Curve Shaper enthält Werte ausserhalb von -50 bis 0; damit beginnt dieser Lauf nicht."); return false; }
+                { output.WriteLine("Abbruch ohne Schreibzugriff: Der Curve Shaper enthält Werte außerhalb von -50 bis 0; damit beginnt dieser Lauf nicht."); return false; }
                 // Der Schreibweg lässt nur 5750 bis 5950 MHz in Schritten von 25 MHz zu. Steht die CPU anders, könnte der
                 // Ausgangswert später nicht wiederhergestellt werden: dann gar nicht erst beginnen.
                 if (found.BoostLimitMHz is < 5750 or > 5950 || found.BoostLimitMHz % 25 != 0)

@@ -1,7 +1,7 @@
 namespace CoTuner.Core;
 
 /// <summary>
-/// Einziger Weg zu den CO-Werten. In dieser Entwicklungsphase existiert ausschliesslich eine simulierte
+/// Einziger Weg zu den CO-Werten. In dieser Entwicklungsphase existiert ausschließlich eine simulierte
 /// Implementierung; es gibt im gesamten Quelltext keinen Prozessstart und keinen Hardwarezugriff.
 /// </summary>
 public interface ISmuPort
@@ -50,7 +50,7 @@ public static class OffsetGuard
             var v = vector[i];
             if (v < cfg.FloorOffset || v < TunerConfig.AbsoluteMinOffset || v > cfg.ReferenceOffset)
                 throw new GuardViolationException(
-                    $"Kern {i}: Wert {v} liegt ausserhalb [{cfg.FloorOffset}, {cfg.ReferenceOffset}].");
+                    $"Kern {i}: Wert {v} liegt außerhalb [{cfg.FloorOffset}, {cfg.ReferenceOffset}].");
         }
     }
 }

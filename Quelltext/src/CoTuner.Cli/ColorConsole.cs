@@ -5,7 +5,7 @@ namespace CoTuner.Cli;
 
 /// <summary>
 /// Färbt ganze Zeilen im Konsolenfenster nach ihrer Bedeutung. Benutzt die Farbfunktion der Konsole selbst
-/// (Console.ForegroundColor), keine Steuerzeichen im Text: Was in Berichte und Dateien geht, bleibt reiner Text.
+/// (Console.ForegroundColor), nur für den Blauton der Überschriften eine Steuerfolge. In Berichte und Dateien geht reiner Text.
 /// Aus, wenn die Ausgabe umgeleitet ist oder die Umgebungsvariable NO_COLOR gesetzt ist.
 /// </summary>
 public sealed class ColorConsole(TextWriter inner) : TextWriter
@@ -29,19 +29,27 @@ public sealed class ColorConsole(TextWriter inner) : TextWriter
     }
 
     /// <summary>
+    /// Farbe der Überschriften: ein mittleres Blau (Entwurfsvorgabe, vorher helles Türkis). Der genaue Ton geht als
+    /// Steuerfolge an die Konsole, damit er nicht von der Farbtabelle des Fensters abhängt. Versteht sie keine Steuerfolgen,
+    /// bleibt DarkCyan; das ist in der Standardpalette heutiger Windows-Konsolen derselbe Ton (#3A96DD).
+    /// </summary>
+    public const ConsoleColor Accent = ConsoleColor.DarkCyan;
+    public const string AccentOn = "\u001b[38;2;58;150;221m", AccentOff = "\u001b[39m";
+
+    /// <summary>
     /// Die ganze Farbpalette. Jede Farbe hat genau eine Bedeutung: Grün = in Ordnung oder liest nur, Gelb = Achtung oder
-    /// ändert Werte der CPU, Rot = Fehler, Cyan = Überschrift, Weiss = wichtig, Grau = alles Übrige. Normaler Text
-    /// bleibt in der Farbe des Fensters. Alle Farben sind auf dunklem Hintergrund gut lesbar; Blau und Magenta entfallen.
+    /// ändert Werte der CPU, Rot = Fehler, Blau (Accent) = Überschrift, Weiß = wichtig, Grau = alles Übrige. Normaler Text
+    /// bleibt in der Farbe des Fensters. Alle Farben sind auf dunklem Hintergrund gut lesbar; das dunkle Standardblau und Magenta entfallen.
     /// </summary>
     public static ConsoleColor? ColorOf(Tone tone) => tone switch
     {
         Tone.Good or Tone.ReadOnly => ConsoleColor.Green,
         Tone.Bad => ConsoleColor.Red,
         Tone.Warn or Tone.Writes or Tone.Setting => ConsoleColor.Yellow,
-        Tone.Heading or Tone.Installed => ConsoleColor.Cyan,
+        Tone.Heading or Tone.Installed => Accent,
         Tone.Strong => ConsoleColor.White,
         // Nebensächliches steht im normalen Grau des Fensters: Dunkelgrau war auf schwarzem Grund zu schwach lesbar.
-        // Die Abstufung entsteht dadurch, dass Wichtiges weiss oder farbig ist.
+        // Die Abstufung entsteht dadurch, dass Wichtiges weiß oder farbig ist.
         Tone.Dim => ConsoleColor.Gray,
         _ => null,
     };
@@ -96,6 +104,7 @@ public sealed class ColorConsole(TextWriter inner) : TextWriter
         lock (_sync)
         {
             if (color is not { } c) { inner.Write(text); return; }
+            if (c == Accent && Screen.SequencesOn()) { inner.Write(AccentOn + text + AccentOff); return; }
             var before = Console.ForegroundColor;
             try
             {

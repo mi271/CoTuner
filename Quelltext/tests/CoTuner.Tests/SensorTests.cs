@@ -71,7 +71,7 @@ public sealed class SensorTests : IDisposable
         double?[][] wild = [[4768, 5053], [4501, 4900], [4298, 4431]];
         var w = ClockScatter.From(wild, wild, 2);
         Assert.Equal(0, w.CoreGainMHz);
-        Assert.Contains(w.Describe(), l => l.Contains("zu gross für eine Aussage") && l.Contains("Kriterium abgeschaltet"));
+        Assert.Contains(w.Describe(), l => l.Contains("zu groß für eine Aussage") && l.Contains("Kriterium abgeschaltet"));
         // Zu wenige Werte: nicht bestimmbar, ebenfalls aus.
         var none = ClockScatter.From([[null, null], [5000, null]], [], 2);
         Assert.Null(none.HeavySigmaMHz);
@@ -202,7 +202,7 @@ public sealed class SensorTests : IDisposable
     [Fact]
     public void Uebertemperatur_loest_erst_nach_drei_Messpunkten_in_Folge_aus()
     {
-        // Zwei heisse Messpunkte, dann einer darunter, immer im Wechsel: kein Auslösen.
+        // Zwei heiße Messpunkte, dann einer darunter, immer im Wechsel: kein Auslösen.
         var flaky = new FakeSensors(n => Raw(n % 3 == 0 ? 80 : 96));
         var r1 = new SensorRecorder(flaky, 95, TimeSpan.FromMilliseconds(2), null);
         r1.Start();
@@ -230,7 +230,7 @@ public sealed class SensorTests : IDisposable
         Assert.True(r.FastEnabled);
         r.Start();
         var window = r.Fast(TimeSpan.Zero, TimeSpan.FromSeconds(30));
-        // Nach gut einer halben Sekunde liegen mehrere schnelle Messpunkte vor, alle heiss, aber die Zeitregel (zwei
+        // Nach gut einer halben Sekunde liegen mehrere schnelle Messpunkte vor, alle heiß, aber die Zeitregel (zwei
         // Messabstände = 2 s) ist noch nicht erfüllt: kein Abbruch allein durch die dichtere Messung.
         for (var i = 0; i < 400 && r.FastSamples < 4; i++) Thread.Sleep(5);
         Assert.True(r.FastSamples >= 4);
@@ -390,7 +390,7 @@ public sealed class SensorTests : IDisposable
     [Fact]
     public void Probelauf_bricht_bei_Uebertemperatur_ab_und_wertet_den_Schritt_nicht_als_bestanden()
     {
-        // Vor dem Test kühl (2 Probeablesungen), im Test heiss.
+        // Vor dem Test kühl (2 Probeablesungen), im Test heiß.
         var sensors = new FakeSensors(n => Raw(n <= 2 ? 50 : 97));
         var dir = Path.Combine(_dir, "hot");
         var launcher = new Launcher(inv => PassAfter(inv, 5000));

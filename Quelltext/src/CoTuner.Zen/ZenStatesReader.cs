@@ -6,7 +6,7 @@ using ZenStates.Core.PawnIo;
 namespace CoTuner.Zen;
 
 /// <summary>
-/// Liest Taktgrenze und Curve Shaper über ZenStates-Core, und nur das. Von der Bibliothek wird ausschliesslich
+/// Liest Taktgrenze und Curve Shaper über ZenStates-Core, und nur das. Von der Bibliothek wird ausschließlich
 /// die Klasse RyzenSmu benutzt (ein PawnIO-Modul, dasselbe Verfahren wie bei der Sensorabfrage), nicht die
 /// Klasse Cpu, die beim Start weit mehr anfasst (weitere Treiber, SMBus, Speicher-SPD, WMI).
 /// Gesendet werden genau zwei lesende RSMU-Befehle, deren Nummern die Bibliothek für Granite Ridge führt.

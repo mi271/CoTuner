@@ -36,6 +36,11 @@ public static partial class Program
         {
             Ui.Title("Ergebnis des Probelaufs");
             Ui.Blank();
+            if (LastBurst is { } burst)
+            {
+                foreach (var line in Ui.BurstResultLines(burst, CoresPerCcd, logPath)) Ui.Line(line);
+                return;
+            }
             foreach (var line in Ui.TextResultLines(code == 0, "Der Probelauf ist vollständig durchgelaufen.", "Der Probelauf ist NICHT in Ordnung oder wurde nicht regulär beendet.", tail, logPath)) Ui.Line(line);
         });
 
@@ -101,6 +106,7 @@ public static partial class Program
             {
                 var resultPath = Path.Combine(last.RunDir, SearchRun.ResultFileName);
                 if (ok && File.Exists(resultPath)) result = JsonSerializer.Deserialize<TuneResult>(File.ReadAllText(resultPath), Json.Options);
+                SheetToOffer = result is not null;
                 var coPath = Path.Combine(last.RunDir, "checkpoint.json");
                 var platformPath = Path.Combine(last.RunDir, "checkpoint-phasen-2-3.json");
                 var co = File.Exists(coPath) ? new FileCheckpointStore(coPath).Load() : null;
@@ -120,6 +126,55 @@ public static partial class Program
         Ui.Title("Ergebnis des Suchlaufs");
         Ui.Blank();
         foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, failures, LastTune?.CoRestored, LastTune?.PlatformRestored, runDir, logPath, lastLines, boostStart, reached, failureList, paused)) Ui.Line(line);
+    }
+
+    /// <summary>Ergebnis des zuletzt in diesem Prozess beendeten Probelaufs; null, wenn er vor der ersten Last endete.</summary>
+    private static BurstResult? LastBurst;
+
+    /// <summary>true, wenn gerade ein Suchlauf mit Ergebnis geendet hat und sein Blatt noch zum Speichern anzubieten ist.</summary>
+    private static bool SheetToOffer;
+
+    /// <summary>Jüngstes Ergebnis mit dem Startwert der Taktgrenze (aus dem Checkpoint desselben Laufs; null, wenn unbekannt).</summary>
+    internal static (TuneResult Result, string RunDir, int? BoostStartMHz)? LatestSheet(string runs)
+    {
+        var (result, source) = StabilityTest.LatestResult(runs);
+        if (result is null) return null;
+        var dir = Path.Combine(runs, source!);
+        int? start = null;
+        try
+        {
+            var path = Path.Combine(dir, "checkpoint-phasen-2-3.json");
+            if (File.Exists(path)) start = new FileStateStore<PlatformState>(path).Load()?.BoostStartMHz;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException or TunerStartException) { /* ohne Startwert zeigt das Blatt nur den Endwert */ }
+        return (result, dir, start);
+    }
+
+    /// <summary>
+    /// Bietet das Blatt zusätzlich an einem Ort nach Wahl zum Speichern an. Das Blatt im Laufordner ist da schon geschrieben;
+    /// Abbrechen und jeder Fehler hier lassen es unberührt und enden mit einer Zeile Text.
+    /// </summary>
+    internal static void SaveSheetAs((TuneResult Result, string RunDir, int? BoostStartMHz) sheet, Func<string, string, SaveChoice>? ask = null)
+    {
+        Ui.Line(new Span("   \u25aa ", Tone.Heading), new Span("Speicherdialog geöffnet. Liegt er hinter diesem Fenster, steht er in der Taskleiste."));
+        var name = "CoTuner-Uebertragungsblatt-" + sheet.Result.FinishedUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt";
+        var choice = (ask ?? SaveDialog.Ask)("Übertragungsblatt speichern unter", name);
+        if (choice.Path is { Length: > 0 } path)
+        {
+            try
+            {
+                File.WriteAllText(path, TransferSheet.Render(sheet.Result, sheet.BoostStartMHz, CoresPerCcd), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                Ui.Line(new Span("   \u2588 ", Tone.Good), new Span("Gespeichert: ", Tone.Good), new Span(path));
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                choice = new SaveChoice(null, ex.Message);
+            }
+        }
+        if (choice.Problem is { } problem) Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span("Nicht zusätzlich gespeichert: ", Tone.Warn), new Span(ViewingEventLog.SingleLine(problem)));
+        else Ui.Line(new Span("   \u25aa ", Tone.Heading), new Span("Nicht zusätzlich gespeichert."));
+        Ui.Text("Das Blatt im Laufordner bleibt: " + Path.Combine(sheet.RunDir, "uebertragung-uefi.txt"), Tone.Dim);
     }
 
     private static string? Ask(string prompt, string hint = "")
@@ -246,9 +301,9 @@ public static partial class Program
         Ui.Blank();
         Group("PRÜFEN UND ANZEIGEN", "", Tone.ReadOnly);
         Item("5", "Stabilitätstest", "prüft die im UEFI eingetragenen Werte unter Last", Tone.ReadOnly);
-        Item("6", "Aktive Werte", "lesen und mit dem letzten Ergebnis vergleichen", Tone.ReadOnly);
-        Item("7", "Übertragungsblatt", "letztes Blatt mit den Werten für das UEFI anzeigen", Tone.ReadOnly);
-        Item("8", "Probelauf", "Lasten und Taktmessung ausprobieren, rund 9 Minuten", Tone.ReadOnly);
+        Item("6", "Aktive Werte", "CO, Curve Shaper, Taktgrenze lesen und mit dem Ergebnis vergleichen", Tone.ReadOnly);
+        Item("7", "Übertragungsblatt", "Werte für das UEFI anzeigen und an einem Ort nach Wahl speichern", Tone.ReadOnly);
+        Item("8", "Probelauf", "Lasten ausprobieren, Takt und Temperatur sehen, rund 9 Minuten", Tone.ReadOnly);
         Item("9", "Programme prüfen", "mitgelieferte Programme gegen ihre Prüfsummen prüfen", Tone.ReadOnly);
         Ui.Blank();
         Item("0", "Beenden", "", Tone.None);
@@ -454,36 +509,43 @@ public static partial class Program
                     case "5":
                     {
                         OpenView("Stabilitätstest", false,
-                            "Prüft unter Last die Werte, die du ins UEFI eingetragen hast. Das Programm setzt dabei selbst nichts.",
-                            "Der Test läuft in Zyklen von 20 Minuten: Volllast, Lastwechsel, Leerlauf.");
+                            StabilityIntro);
                         var minutes = AskValid("Dauer in Minuten, 20 bis 1440", "(Eingabetaste = 120, Esc = zurück)", "120",
                             a => int.TryParse(a, NumberStyles.None, inv, out var v) && v is >= 20 and <= 1440, "Bitte eine ganze Zahl von 20 bis 1440 eingeben.");
                         if (minutes is null) { leftEarly = true; break; }
                         Ui.Blank();
-                        if (Main(Root("stability-test", "--minutes", minutes)) != 0) break;
+                        if (Main(Root("stability-test", "--minutes", minutes, "--anzeige", "tafel")) != 0) break;
                         if (ConfirmStart("Stabilitätstest starten")) { Ui.Blank(); Main(Root("stability-test", "--minutes", minutes, "--start", "ja", "--anzeige", "tafel")); }
                         break;
                     }
                     case "6":
-                        OpenView("Aktive Werte", false, "Liest CO, Curve Shaper und Taktgrenze, wie sie jetzt wirken, und vergleicht sie mit dem letzten Ergebnis.");
+                        OpenView("Aktive Werte", false, ActiveIntro);
                         Main(Root("show", "--start", "ja"));
                         break;
                     case "7":
-                        OpenView("Übertragungsblatt", false, "Das Blatt des letzten vollständigen Suchlaufs mit den Werten zum Eintragen ins UEFI.");
-                        var sheet = (Directory.Exists(runs) ? Directory.GetDirectories(runs, "tune-*") : []).OrderByDescending(d => d, StringComparer.Ordinal)
-                            .Select(d => Path.Combine(d, "uebertragung-uefi.txt")).FirstOrDefault(File.Exists);
-                        if (sheet is null) Ui.Text("Es gibt noch kein Übertragungsblatt. Es entsteht am Ende eines Suchlaufs (Menüpunkt 2).");
-                        else { Console.WriteLine(File.ReadAllText(sheet)); Ui.Pair("Datei", sheet); }
+                    {
+                        Ui.Title("Übertragungsblatt");
+                        if (LatestSheet(runs) is not { } sheet)
+                        {
+                            Ui.Blank();
+                            Ui.Line(new Span("   \u2588 ", Tone.Warn), new Span("Es gibt noch kein Übertragungsblatt.", Tone.Warn));
+                            Ui.Text("Es entsteht, sobald ein Suchlauf seine Endprüfung bestanden hat." + (LatestRunDirectory(layout.Root) is null ? " Einen Suchlauf startet Menüpunkt 2." : " Einen offenen Lauf setzt Menüpunkt 3 fort."));
+                            break;
+                        }
+                        foreach (var line in Ui.SheetLines(sheet.Result, sheet.BoostStartMHz, Path.GetFileName(sheet.RunDir), CoresPerCcd)) Ui.Line(line);
+                        Ui.Keys(("s", "speichern unter ..."), ("Eingabetaste oder Esc", "zurück zum Menü"));
+                        leftEarly = true; // die Ansicht hat ihre eigene Tastenzeile
+                        while (Ask("Eingabe") is { } key && key.Equals("s", StringComparison.OrdinalIgnoreCase)) SaveSheetAs(sheet);
                         break;
+                    }
                     case "8":
                         OpenView("Probelauf", false,
-                            "Probiert die Lasten und die Taktmessung aus, ohne einen Wert der CPU zu ändern: schwere und leichte Last,",
-                            "Kernpaare und Volllast. Dauer rund 9 Minuten. Geeignet, um vor dem ersten Suchlauf Kühlung und Messung zu sehen.");
-                        if (Main(Root("burst-check")) != 0) break;
+                            BurstIntro);
+                        if (Main(Root("burst-check", "--anzeige", "tafel")) != 0) break;
                         if (ConfirmStart("Probelauf starten")) { Ui.Blank(); Main(Root("burst-check", "--start", "ja", "--anzeige", "tafel")); }
                         break;
                     case "9":
-                        OpenView("Programme prüfen", false, "Vergleicht die mitgelieferten Hilfsprogramme Datei für Datei mit ihren Prüfsummen. Es wird nichts gestartet.");
+                        OpenView("Programme prüfen", false, ToolsIntro);
                         Main(Root("tools"));
                         break;
                 }
@@ -498,6 +560,13 @@ public static partial class Program
                 stop();
             }
             if (leftEarly) continue;
+            // Erst wenn der Lauf ganz beendet ist und alle Werte zurückgestellt sind: Der Dialog kann dann nichts mehr aufhalten.
+            if (SheetToOffer)
+            {
+                SheetToOffer = false;
+                Ui.Blank();
+                if (LatestSheet(runs) is { } finished) SaveSheetAs(finished);
+            }
             Ui.Blank();
             if (transcriptPath is not null) Ui.Pair("Gespeichert in", transcriptPath);
             else Ui.Line(new Span("   \u2588 ACHTUNG  ", Tone.Bad), new Span("Diese Ausgabe konnte nicht gespeichert werden (" + transcriptNote + "). Bitte vor dem Weitergehen kopieren."));
@@ -516,6 +585,16 @@ public static partial class Program
         foreach (var v in verdicts) Console.WriteLine("  " + v.Text);
         return verdicts.All(v => v.Confirmed) ? 0 : 3;
     }
+
+    private const string ActiveIntro = "Liest CO, Curve Shaper und Taktgrenze, wie sie jetzt wirken, und vergleicht sie mit dem letzten Ergebnis.";
+    private const string StabilityIntro = "Prüft unter Last die Werte, die du ins UEFI eingetragen hast. Das Programm setzt dabei selbst nichts.";
+    private const string BurstIntro = "Probiert die Lasten und die Taktmessung aus, rund 9 Minuten. Geeignet, um vor dem ersten Suchlauf zu sehen, ob Kühlung und Messung mitspielen.";
+    private const string ToolsIntro = "Vergleicht die mitgelieferten Hilfsprogramme Datei für Datei mit ihren Prüfsummen. Gestartet wird nichts.";
+
+    /// <summary>Frei gewählte Werte für die Vorschau; keine Messergebnisse.</summary>
+    private static readonly int[] DemoCo = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
+    private static TuneResult DemoResult => new(new DateTime(2000, 1, 12, 9, 30, 0, DateTimeKind.Utc), Version, DemoCo, [.. DemoCo.Select(v => v + 2)], [0, 0, 0, 0, 2], 5750);
+    private const string DemoRun = "tune-20000110-000000";
 
     /// <summary>
     /// Zeigt die Ansichten mit künstlichen, frei gewählten Werten, um die Darstellung zu beurteilen. Startet nichts, liest
@@ -681,17 +760,17 @@ public static partial class Program
                 Ui.Title("Ergebnis des Suchlaufs (Vorschau mit künstlichen Werten)");
                 Ui.Blank();
                 int[] co = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
-                var result = ok ? new TuneResult(DateTime.UtcNow, Version, co, [.. co.Select(v => v + 2)], [0, 0, -7, -5, -3], 5825) : null;
+                var result = ok ? DemoResult : null;
                 string[] last =
                 [
-                    "Test 57: Rundentest aller Kerne mit den neuen Werten; Volllast auf allen Kernen, 360 s, danach 360 s Lastwechsel",
+                    "Test 57: Rundentest aller Kerne mit den neuen Werten",
                     "Ergebnis:     NICHT BESTANDEN: ThermalAbort (Temperaturgrenze 95 °C erreicht)",
                     "Der Lauf ist ohne Stabilitätsergebnis unterbrochen. Fortsetzen wiederholt diesen Test.",
                     "CO-Werte am Ende (gelesen):    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0",
                     "Alle Kerne stehen auf 0.",
                 ];
                 FailureRecord Demo(int trial, int? core, string consequence) =>
-                    new("Phase 1 (CO)", trial, "Rundentest", core is null ? OutcomeKind.SystemCrash : OutcomeKind.ComputeError, co, null, null, core is { } k ? [k] : null, null, consequence);
+                    new("CO-Suche", trial, "Rundentest", core is null ? OutcomeKind.SystemCrash : OutcomeKind.ComputeError, co, null, null, core is { } k ? [k] : null, null, consequence);
                 FailureRecord[] demoFailures = [Demo(38, 5, "Kern 5 zurück auf -21, fertig"), Demo(44, null, "Auslöser gesucht"), Demo(51, 12, "Kern 12 zurück auf -20, fertig")];
                 foreach (var line in Ui.ResultLines(ok, result, CoresPerCcd, 3, true, true, Path.Combine("runs", "tune-20000110-000000"),
                              Path.Combine("runs", "menue-ausgaben", "20000110-000000-suchlauf.txt"), last, 5750, ok ? null : co, demoFailures)) Ui.Line(line);
@@ -699,15 +778,59 @@ public static partial class Program
                 break;
             }
             case "blatt":
-            {
                 Ui.Title("Übertragungsblatt (Vorschau mit künstlichen Werten)");
-                int[] co = [-24, -25, -22, -25, -25, -21, -24, -25, -24, -24, -24, -24, -20, -24, -24, -24];
-                var state = new TunerState { Phase = Phase.Done, FinalOffsets = co };
-                var platform = new PlatformState { Phase = PlatformPhase.Done, Co = co, Shaper = [0, 0, -7, -5, -3], BoostStartMHz = 5750, BoostLimitMHz = 5825 };
-                Console.WriteLine(TransferSheet.Render(new TunerConfig(), state, platform, true, Version, new DateTime(2000, 1, 12, 9, 30, 0)));
+                foreach (var line in Ui.SheetLines(DemoResult, 5750, DemoRun, CoresPerCcd)) Ui.Line(line);
+                Ui.Keys(("s", "speichern unter ..."), ("Eingabetaste oder Esc", "zurück zum Menü"));
+                ColorConsole.Write("  Eingabe: ", Tone.Strong);
+                break;
+            case "blatt-datei":
+                Console.Write(TransferSheet.Render(DemoResult, 5750, CoresPerCcd));
+                break;
+            case "werte":
+            case "werte-abweichung":
+            {
+                int[] active = [.. DemoResult.Co];
+                if (which == "werte-abweichung") { active[4] = -20; active[12] = 0; }
+                Ui.Title("Aktive Werte (Vorschau mit künstlichen Werten)");
+                Ui.Text(ActiveIntro);
+                Ui.Blank();
+                foreach (var line in Ui.ActiveLines(new ActiveValues(active, 5750, which == "werte" ? [0, 0, 0, 0, 2] : [0, 0, 0, 0, 0], null), DemoResult, DemoRun, CoresPerCcd)) Ui.Line(line);
+                Ui.Keys(("Eingabetaste oder Esc", "zurück zum Menü (das Fenster wird dann geleert)"));
                 break;
             }
-            default: return Fail("--ansicht erwartet start, erklaerung, plan, test, endpruefung, fehler, stabilitaet, ergebnis, ergebnis-fehler oder blatt.");
+            case "stabilitaet-plan":
+                Ui.Title("Stabilitätstest");
+                Ui.Text(StabilityIntro);
+                Ui.Blank();
+                foreach (var line in Ui.StabilityPlanLines(120, StabilityTest.DefaultCycleSeconds, 95, null)) Ui.Line(line);
+                Ui.Keys(("ja", "Stabilitätstest starten"), ("Esc", "zurück zum Menü, nichts starten"));
+                break;
+            case "probelauf-plan":
+                Ui.Title("Probelauf");
+                Ui.Text(BurstIntro);
+                Ui.Blank();
+                foreach (var line in Ui.BurstPlanLines(LoadChangeProfile.StagesForAllCores(240), LoadChangeProfile.StagesForCore(0, 120), 0, 95)) Ui.Line(line);
+                Ui.Keys(("ja", "Probelauf starten"), ("Esc", "zurück zum Menü, nichts starten"));
+                break;
+            case "probelauf":
+            {
+                Ui.Title("Ergebnis des Probelaufs (Vorschau mit künstlichen Werten)");
+                Ui.Blank();
+                double?[] Clocks(double ccd0, double ccd1) => [.. Enumerable.Range(0, 16).Select(c => (double?)((c < 8 ? ccd0 : ccd1) + c * 7 % 5 * 6))];
+                var burst = new BurstResult(true, [("Lastwechsel, alle Kerne", true), ("Lastwechsel um Kern 0", true), ("Leerlauf", true)],
+                    Clocks(5000, 5100), Clocks(5200, 5500), 81.3, 95, true, Path.Combine("runs", "burst-check-20000110-000000"));
+                foreach (var line in Ui.BurstResultLines(burst, CoresPerCcd, Path.Combine("runs", "menue-ausgaben", "20000110-000000-probelauf.txt"))) Ui.Line(line);
+                Ui.Keys(("Eingabetaste oder Esc", "zurück zum Menü (das Fenster wird dann geleert)"));
+                break;
+            }
+            case "programme":
+                Ui.Title("Programme prüfen");
+                Ui.Text(ToolsIntro);
+                Ui.Blank();
+                Tools(opt);
+                Ui.Keys(("Eingabetaste oder Esc", "zurück zum Menü (das Fenster wird dann geleert)"));
+                break;
+            default: return Fail("--ansicht erwartet start, erklaerung, plan, uebernahme, test, fehler, endpruefung, ergebnis, ergebnis-fehler, stabilitaet, stabilitaet-plan, werte, werte-abweichung, blatt, blatt-datei, probelauf-plan, probelauf oder programme.");
         }
         Console.Out.Flush();
         return 0;

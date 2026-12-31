@@ -35,7 +35,7 @@ public sealed class TunerRunner(
             if (state.ConfigHash != cfg.Hash())
                 throw new TunerStartException("Konfiguration weicht vom Checkpoint ab; Resume abgelehnt.");
             Recover(state);
-            // Vorzeitiges Abschliessen auf Wunsch: erst nachdem ein unterbrochener Test als nicht bestanden verbucht ist.
+            // Vorzeitiges Abschließen auf Wunsch: erst nachdem ein unterbrochener Test als nicht bestanden verbucht ist.
             if (finishEarly && _optimizer.FinishEarly(state)) store.Save(state);
             else if (_optimizer.ReopenNoGainCores(state)) store.Save(state);
         }

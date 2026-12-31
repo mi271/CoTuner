@@ -17,7 +17,7 @@ namespace CoTuner.Core;
 /// sie wird deshalb hier nicht ausgewertet.
 ///
 /// Regeln: Eine Fehlermarke ergibt ComputeError, auch ohne Abschlusszeile. "Passed" gibt es nur mit
-/// Abschlusszeile, mindestens einem Test und ausschliesslich bestandenen Tests. Alles andere ist
+/// Abschlusszeile, mindestens einem Test und ausschließlich bestandenen Tests. Alles andere ist
 /// Incomplete oder Unrecognized und wird damit weder als bestanden noch als Rechenfehler gewertet.
 /// </summary>
 public sealed partial class YCruncherStressLogInterpreter : ITestLogInterpreter

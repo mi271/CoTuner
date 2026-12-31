@@ -21,6 +21,8 @@ data[at:at + len(new)] = new
 assert b'requireAdministrator' in data, 'Manifest fehlt im Startprogramm'
 open('../CoTuner.exe', 'wb').write(data)
 PY
+# Readme.txt entsteht aus der Erklärung des Programms (Menüpunkt 1).
+dotnet ../app/cotuner.dll readme --out ../Readme.txt
 rm -rf /tmp/cotuner-winpub third_party/ZenStates-Core/bin third_party/ZenStates-Core/obj src/*/bin/Release/net10.0/win-x64 src/*/obj/Release/net10.0/win-x64
 echo "app und CoTuner.exe gebaut."
 [ -n "$1" ] || exit 0

@@ -51,7 +51,7 @@ public sealed record ToolEntry
 }
 
 /// <param name="Unreadable">
-/// Vorhandene Dateien, die sich nicht lesen liessen (gesperrt, Zugriff verweigert, vom Virenschutz
+/// Vorhandene Dateien, die sich nicht lesen ließen (gesperrt, Zugriff verweigert, vom Virenschutz
 /// blockiert), jeweils mit der Meldung des Betriebssystems. Über ihren Inhalt ist nichts bekannt.
 /// </param>
 public sealed record ToolCheck(string Tool, int FilesExpected, List<string> Missing, List<string> Changed,

@@ -8,7 +8,8 @@ public static class FailureOverview
 {
     public static IReadOnlyList<FailureRecord> Collect(TunerState co, PlatformState? platform)
     {
-        var list = new List<FailureRecord>(co.Failures);
+        // Gespeichert steht der Abschnitt unter seinem früheren Namen; angezeigt wird der heutige.
+        var list = co.Failures.Select(f => f.Phase == "Phase 1 (CO)" ? f with { Phase = "CO-Suche" } : f).ToList();
         if (platform is null) return list;
         foreach (var h in platform.History.Where(h => h.Outcome != OutcomeKind.Pass))
         {
@@ -16,7 +17,7 @@ public static class FailureOverview
             {
                 PlatformTrialKind.Baseline => ("Phase 2 (Curve Shaper)", "Eingangstest"),
                 PlatformTrialKind.Shaper => ("Phase 2 (Curve Shaper)", $"Taktbereich {(h.Region is { } r && r < ZenReadout.Tiers.Length ? ZenReadout.Tiers[r] : h.Region?.ToString(CultureInfo.InvariantCulture))}"),
-                PlatformTrialKind.Boost => ("Phase 3 (Taktgrenze)", $"Taktgrenze {h.BoostLimitMHz} MHz"),
+                PlatformTrialKind.Boost => (platform.Procedure == 2 ? "Folgeschritt Taktgrenze" : "Phase 3 (Taktgrenze)", $"Taktgrenze {h.BoostLimitMHz} MHz"),
                 PlatformTrialKind.Lift => ("Phase 2 (Curve Shaper)", "Anhebung für gebremste Kerne"),
                 PlatformTrialKind.Stabilize => ("Endprüfung", "Endprüfung, bei Bedarf Stabilisieren"),
                 PlatformTrialKind.Trim => ("Endprüfung", "Maximum 1 Punkt tiefer"),
@@ -91,7 +92,7 @@ public static class TransferSheet
         var complete = platformPlanned ? platform?.Phase == PlatformPhase.Done : co.Phase == Phase.Done && co.FinalOffsets is not null;
         var values = platform?.Phase == PlatformPhase.Done ? platform.Co : co.FinalOffsets;
         var sb = new StringBuilder();
-        var line = new string('=', 78);
+        var line = new string('=', SheetWidth);
         sb.AppendLine(line);
         sb.AppendLine(complete ? "CoTuner: Werte zum Übertragen ins UEFI" : "CoTuner: UNVOLLSTÄNDIG - NICHT INS UEFI ÜBERTRAGEN");
         sb.AppendLine(line);
@@ -112,76 +113,123 @@ public static class TransferSheet
                 sb.AppendLine("  " + string.Join(",", co.FinalOffsets.Select(Signed)));
             }
             sb.AppendLine();
-            sb.AppendLine("Fortsetzen: tune --resume letzter --start ja");
+            sb.AppendLine("Fortsetzen: Menüpunkt 3 (oder der Befehl: tune --resume letzter --start ja)");
             return sb.ToString();
         }
 
-        sb.AppendLine("Status:   Endprüfung bestanden. Alle Werte unten wurden GEMEINSAM getestet und gehören zusammen.");
-        sb.AppendLine();
-        sb.AppendLine("A. GEMESSEN: dieser Wertesatz hat die Endprüfung bestanden");
-        sb.AppendLine(new string('-', 78));
-        sb.AppendLine();
-        sb.AppendLine("1. Curve Optimizer je Kern (negativ = weniger Spannung)");
-        AppendCores(sb, cfg, values!);
-        sb.AppendLine();
-        if (platform is not null)
-        {
-            sb.AppendLine("2. Curve Shaper (je Taktbereich und Temperaturstufe)");
-            sb.AppendLine("     Taktbereich   niedrige Temp.  mittlere Temp.  hohe Temp.");
-            for (var r = 0; r < platform.Shaper.Length; r++)
-            {
-                var v = Signed(platform.Shaper[r]);
-                sb.AppendLine($"     {(r < ZenReadout.Tiers.Length ? ZenReadout.Tiers[r] : r.ToString(inv)),-12} {v,15} {v,15} {v,11}");
-            }
-            sb.AppendLine("   Der Lauf setzt je Taktbereich denselben Wert für alle drei Temperaturstufen.");
-            sb.AppendLine();
-            var raise = platform.BoostLimitMHz - platform.BoostStartMHz;
-            sb.AppendLine("3. Taktgrenze (Boost Override)");
-            sb.AppendLine($"     Anhebung gegenüber dem Startwert: {Signed(raise)} MHz   (Startwert {platform.BoostStartMHz} MHz, Ergebnis {platform.BoostLimitMHz} MHz)");
-            sb.AppendLine();
-        }
-        else
-        {
-            sb.AppendLine("2. Curve Shaper und 3. Taktgrenze: in diesem Lauf nicht verändert, im UEFI so lassen, wie sie beim Lauf standen.");
-            sb.AppendLine("   Ein Lauf nur mit der CO-Suche enthält keine Leerlaufphase; der Leerlauf ist mit diesen Werten nicht geprüft.");
-            sb.AppendLine();
-        }
-
-        sb.AppendLine($"B. RESERVE: rechnerischer Vorschlag, als Ganzes NICHT getestet");
-        sb.AppendLine(new string('-', 78));
-        sb.AppendLine($"Wie A, aber jeder CO-Wert um {cfg.RecommendedMargin} Punkte Richtung 0. Curve Shaper und Taktgrenze wie in A.");
-        sb.AppendLine("Mehr Spannung als im getesteten Satz; ein eigener Test dieses Satzes hat nicht stattgefunden.");
-        sb.AppendLine();
-        AppendCores(sb, cfg, values!.Select(v => Math.Min(v + cfg.RecommendedMargin, cfg.ReferenceOffset)).ToArray());
-        sb.AppendLine();
-        sb.AppendLine("C. HINWEISE");
-        sb.AppendLine(new string('-', 78));
-        sb.AppendLine("- Entweder Satz A oder Satz B übertragen, nicht mischen. Curve Shaper und Taktgrenze nur zusammen mit den CO-Werten.");
-        sb.AppendLine("- Bezeichnungen im UEFI: Bei AMD heissen die Einstellungen üblicherweise \"Curve Optimizer\" (je Kern, Vorzeichen");
-        sb.AppendLine("  und Betrag getrennt), \"Curve Shaper\" und \"Max CPU Boost Clock Override\". Auf diesem Mainboard und dieser");
-        sb.AppendLine("  UEFI-Version sind Namen und Menüpfade NICHT geprüft.");
-        sb.AppendLine("- Nicht belegt: dass die im UEFI gesetzten Werte genau so wirken wie die im laufenden Windows gesetzten,");
-        sb.AppendLine("  und welche Temperaturstufe im UEFI welchem Feld entspricht (hier ohne Belang, da alle drei gleich sind).");
-        sb.AppendLine("- Kernzählung: Kern 0 bis 7 = CCD0, Kern 8 bis 15 = CCD1, wie in Windows und in der Kernzuordnungsprüfung des Laufs.");
-        sb.AppendLine("- Bestanden heisst: in diesem Lauf kein Fehler. Das ist kein Nachweis dauerhafter Stabilität. Nach dem Übertragen");
-        sb.AppendLine("  das System im Alltag beobachten; bei Einfrieren im Leerlauf zuerst auf Satz B gehen.");
-        sb.AppendLine("- Positive Werte im Curve Shaper geben einem Taktbereich Spannung zurück: Minimum und Niedrig nach einem Einfrieren");
-        sb.AppendLine("  im Leerlauf, Maximum nach einem Absturz unter wechselnder Last. Im UEFI mit Vorzeichen \"+\" (Positive) eintragen.");
-        sb.AppendLine("  Ob Bereich 0 bis 4 des Programms den UEFI-Feldern Min bis Max entspricht, ist nur aus einer Quelle belegt.");
-        sb.AppendLine("- Nach dem Übertragen: den reinen Stabilitätstest starten (Menüpunkt Stabilitätstest oder \"stability-test\").");
-        sb.AppendLine("  Er vergleicht die aktiven Werte mit diesem Blatt und ändert nichts.");
-        sb.AppendLine("- Die Werte gelten für dieses System in diesem Zustand (Kühlung, UEFI-Version, Leistungsgrenzen).");
+        var margin = values!.Select(v => Math.Min(v + cfg.RecommendedMargin, cfg.ReferenceOffset)).ToArray();
+        AppendValues(sb, new TuneResult(nowLocal, version, values!, margin, platform?.Shaper, platform?.BoostLimitMHz), platform?.BoostStartMHz, cfg.CoresPerCcd);
         return sb.ToString();
     }
 
-    private static void AppendCores(StringBuilder sb, TunerConfig cfg, int[] values)
+    private const int SheetWidth = 78;
+
+    /// <summary>
+    /// Das Blatt eines abgeschlossenen Laufs allein aus seinem Ergebnis (ergebnis.json), für das Speichern an einem gewählten
+    /// Ort. So trägt auch ein Lauf einer früheren Version das jetzige Layout, und ein später begonnener, noch offener
+    /// Folgeschritt macht das bestandene Ergebnis nicht unsichtbar.
+    /// </summary>
+    public static string Render(TuneResult result, int? boostStartMHz, int coresPerCcd)
     {
-        for (var ccd = 0; ccd * cfg.CoresPerCcd < values.Length; ccd++)
+        var sb = new StringBuilder();
+        var line = new string('=', SheetWidth);
+        sb.AppendLine(line);
+        sb.AppendLine("CoTuner: Werte zum Übertragen ins UEFI");
+        sb.AppendLine(line);
+        sb.AppendLine($"Erstellt: {result.FinishedUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)}, CoTuner {result.Version}");
+        AppendValues(sb, result, boostStartMHz, coresPerCcd);
+        return sb.ToString();
+    }
+
+    private static void Heading(StringBuilder sb, string text)
+    {
+        sb.AppendLine();
+        sb.AppendLine(new string('-', SheetWidth));
+        sb.AppendLine(" " + text);
+        sb.AppendLine(new string('-', SheetWidth));
+        sb.AppendLine();
+    }
+
+    /// <summary>Werte und Hinweise. Je Kern eine Zeile mit Kästchen zum Abhaken, weil im UEFI jeder Kern einzeln eingetragen wird.</summary>
+    private static void AppendValues(StringBuilder sb, TuneResult r, int? boostStartMHz, int coresPerCcd)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        sb.AppendLine("Status:   Endprüfung bestanden.");
+        sb.AppendLine();
+        sb.AppendLine("  Satz A = getestet. Alle Werte von Satz A liefen gemeinsam und gehören zusammen.");
+        sb.AppendLine("  Satz B = Reserve, rechnerisch, als Ganzes NICHT getestet. Nur die CO-Werte");
+        sb.AppendLine("           unterscheiden sich; Curve Shaper und Taktgrenze sind wie bei Satz A.");
+        sb.AppendLine("  Entweder Satz A oder Satz B eintragen, nicht mischen.");
+
+        Heading(sb, "1. CURVE OPTIMIZER   (je Kern; negativ = weniger Spannung)");
+        var ccds = (r.Co.Length + coresPerCcd - 1) / coresPerCcd;
+        for (var left = 0; left < ccds; left += 2)
         {
-            var cores = Enumerable.Range(ccd * cfg.CoresPerCcd, Math.Min(cfg.CoresPerCcd, values.Length - ccd * cfg.CoresPerCcd)).ToArray();
-            sb.AppendLine($"     CCD{ccd}   " + string.Join(" ", cores.Select(c => $"Kern {c,2}".PadLeft(8))));
-            sb.AppendLine("            " + string.Join(" ", cores.Select(c => Signed(values[c]).PadLeft(8))));
+            var pair = Enumerable.Range(left, Math.Min(2, ccds - left)).ToArray();
+            if (left > 0) sb.AppendLine();
+            sb.AppendLine(string.Join("     ", pair.Select(c => $"  CCD{c}".PadRight(12) + "Satz A   Satz B      ")).TrimEnd());
+            for (var i = 0; i < coresPerCcd; i++)
+                sb.AppendLine(string.Join("     ", pair.Select(c => c * coresPerCcd + i).Where(k => k < r.Co.Length)
+                    .Select(k => $"  Kern {k,2}".PadRight(12) + $"{Signed(r.Co[k]),6}   {Signed(r.CoReserve[k]),6}   [ ]")));
         }
+
+        if (r.Shaper is { } shaper && r.BoostLimitMHz is { } boost)
+        {
+            Heading(sb, "2. CURVE SHAPER   (je Taktbereich und Temperaturstufe)");
+            sb.AppendLine("  Taktbereich   niedrige Temp.   mittlere Temp.   hohe Temp.");
+            for (var i = 0; i < shaper.Length; i++)
+            {
+                var v = Signed(shaper[i]);
+                sb.AppendLine($"  {(i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : i.ToString(inv)),-12}{v,12}{v,17}{v,15}        [ ]");
+            }
+            sb.AppendLine();
+            sb.AppendLine("  Je Taktbereich gilt derselbe Wert für alle drei Temperaturstufen.");
+            Heading(sb, "3. TAKTGRENZE   (Boost Override)");
+            if (boostStartMHz is { } start)
+            {
+                sb.AppendLine($"  Anhebung gegenüber dem Startwert: {Signed(boost - start)} MHz        [ ]");
+                sb.AppendLine($"  (Startwert {start} MHz, Ergebnis {boost} MHz)");
+            }
+            else sb.AppendLine($"  Ergebnis: {boost} MHz        [ ]");
+        }
+        else
+        {
+            Heading(sb, "2. CURVE SHAPER   3. TAKTGRENZE");
+            sb.AppendLine("  In diesem Lauf nicht verändert: im UEFI so lassen, wie sie beim Lauf standen.");
+            sb.AppendLine("  Ein Lauf nur mit der CO-Suche enthält keine Leerlaufphase; der Leerlauf ist mit");
+            sb.AppendLine("  diesen Werten nicht geprüft.");
+        }
+
+        Heading(sb, "HINWEISE");
+        foreach (var note in Notes)
+        {
+            var first = true;
+            foreach (var part in Wrap(note, SheetWidth - 4)) { sb.AppendLine((first ? "  - " : "    ") + part); first = false; }
+        }
+    }
+
+    private static readonly string[] Notes =
+    [
+        "Im UEFI sind Vorzeichen und Betrag meist getrennt: -24 bedeutet Vorzeichen \"Negative\" und Betrag 24, +2 bedeutet \"Positive\" und Betrag 2.",
+        "Übliche Bezeichnungen bei AMD: \"Curve Optimizer\" (je Kern), \"Curve Shaper\" und \"Max CPU Boost Clock Override\". Namen und Menüpfade deines Mainboards kennt das Programm nicht.",
+        "Kern 0 bis 7 = CCD0, Kern 8 bis 15 = CCD1, gezählt wie in Windows. Nicht geprüft ist, ob das UEFI die Kerne ebenso zählt.",
+        "Curve Shaper und Taktgrenze nur zusammen mit den CO-Werten eintragen.",
+        "Positive Werte im Curve Shaper geben einem Taktbereich Spannung zurück: Minimum und Niedrig nach einem Einfrieren im Leerlauf, Maximum nach einem Absturz unter wechselnder Last. Dass die fünf Taktbereiche den UEFI-Feldern Min, Low, Med, High und Max entsprechen, ist nur aus einer Quelle belegt.",
+        "Nicht belegt ist, dass im UEFI eingetragene Werte genau so wirken wie die im laufenden Windows gesetzten. Deshalb nach dem Eintragen den Stabilitätstest starten (Menüpunkt 5). Menüpunkt 6 vergleicht die aktiven Werte mit diesem Blatt.",
+        "Bestanden heißt: in diesem Lauf kein Fehler. Das beweist keine dauerhafte Stabilität. Treten später Fehler auf oder friert der Rechner ein, auf Satz B wechseln.",
+        "Die Werte gelten für dieses System in diesem Zustand (Kühlung, UEFI-Version, Leistungsgrenzen, RAM).",
+    ];
+
+    private static IEnumerable<string> Wrap(string text, int width)
+    {
+        var line = new StringBuilder();
+        foreach (var word in text.Split(' '))
+        {
+            if (line.Length > 0 && line.Length + 1 + word.Length > width) { yield return line.ToString(); line.Clear(); }
+            if (line.Length > 0) line.Append(' ');
+            line.Append(word);
+        }
+        yield return line.ToString();
     }
 
     private static string Signed(int v) => v.ToString("+0;-0;0", CultureInfo.InvariantCulture);

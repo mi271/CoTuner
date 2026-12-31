@@ -92,12 +92,26 @@ public class ContractTests
                 Assert.True(isRunner || !text.Contains(token, StringComparison.Ordinal), $"{name} enthält '{token}'");
             if (name == "Screen.cs")
             {
-                // Einzige Stelle mit Aufrufen der Windows-API: genau drei Funktionen aus kernel32, die nur die Betriebsart des
+                // Eine von zwei Stellen mit Aufrufen der Windows-API: genau drei Funktionen aus kernel32, die nur die Betriebsart des
                 // eigenen Konsolenfensters lesen und setzen (Steuerfolge "Verlauf löschen"). Kein Treiber, keine Hardware.
                 Assert.Equal(3, Count(text, "DllImport(\"kernel32.dll\")"));
                 Assert.Equal(3, Count(text, "extern "));
                 foreach (var function in new[] { "GetStdHandle(int", "GetConsoleMode(IntPtr", "SetConsoleMode(IntPtr" })
                     Assert.Contains("extern " + (function.StartsWith("GetStd", StringComparison.Ordinal) ? "IntPtr " : "bool ") + function, text);
+                foreach (var token in neverAllowed.Where(t => t != "DllImport"))
+                    Assert.False(text.Contains(token, StringComparison.Ordinal), $"{name} enthält '{token}'");
+            }
+            else
+            if (name == "SaveDialog.cs")
+            {
+                // Zweite Stelle mit Aufrufen der Windows-API: der Speicherdialog. Genau drei Funktionen; geschrieben wird dort nichts.
+                Assert.Equal(3, Count(text, "[DllImport("));
+                Assert.Equal(3, Count(text, "extern "));
+                Assert.Equal(2, Count(text, "DllImport(\"comdlg32.dll\""));
+                Assert.Equal(1, Count(text, "DllImport(\"kernel32.dll\""));
+                foreach (var function in new[] { "extern bool GetSaveFileName(", "extern int CommDlgExtendedError(", "extern IntPtr GetConsoleWindow(" })
+                    Assert.Contains(function, text);
+                Assert.DoesNotContain("File.", text.Replace("System.File.", ""));
                 foreach (var token in neverAllowed.Where(t => t != "DllImport"))
                     Assert.False(text.Contains(token, StringComparison.Ordinal), $"{name} enthält '{token}'");
             }
@@ -131,7 +145,7 @@ public class ContractTests
                 Assert.Contains("RyzenSmuCliContract.EnsureReadOnly(arguments);", smu);
                 Assert.True(smu.IndexOf("EnsureReadOnly", StringComparison.Ordinal) < smu.IndexOf("ProcessHost.Run(", StringComparison.Ordinal));
                 Assert.True(yc.IndexOf("ist keine vorhandene Datei im mitgelieferten y-cruncher-Ordner", StringComparison.Ordinal) < yc.IndexOf("ProcessHost.Run(", StringComparison.Ordinal));
-                // y-cruncher erhält ausschliesslich die feste Argumentliste; der Aufrufer kann keine Argumente einschleusen.
+                // y-cruncher erhält ausschließlich die feste Argumentliste; der Aufrufer kann keine Argumente einschleusen.
                 Assert.DoesNotContain("Arguments", yc.Replace("psi.ArgumentList.Add(a)", ""));
                 Assert.Contains("UseShellExecute = false", text);
             }

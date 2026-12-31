@@ -10,9 +10,9 @@ public readonly record struct Span(string Text, Tone Tone = Tone.None);
 /// <summary>
 /// Bausteine aller Ansichten des Menüs: Jede Ansicht beginnt auf geleertem Fenster mit einer Titelzeile, erklärt in
 /// wenigen Zeilen, was sie tut, zeigt den Inhalt und nennt unten den nächsten Schritt. Die Farbe wird hier ausdrücklich
-/// vergeben; die Schlüsselworterkennung für Fliesstext (LineTone.Classify) ist an diesen Ausgaben nicht beteiligt.
+/// vergeben; die Schlüsselworterkennung für Fließtext (LineTone.Classify) ist an diesen Ausgaben nicht beteiligt.
 /// </summary>
-public static class Ui
+public static partial class Ui
 {
     /// <summary>Breite des Fensters in Zeichen. Jede Zeile bleibt mindestens ein Zeichen darunter, damit die Konsole nicht umbricht.</summary>
     public const int Width = 102;
@@ -46,7 +46,7 @@ public static class Ui
 
     public static void Section(string text) => Line(new Span(" " + text, Tone.Heading));
 
-    /// <summary>Fliesstext, eingerückt; zu lange Zeilen werden an Wortgrenzen umbrochen, damit die Konsole es nicht mitten im Wort tut.</summary>
+    /// <summary>Fließtext, eingerückt; zu lange Zeilen werden an Wortgrenzen umbrochen, damit die Konsole es nicht mitten im Wort tut.</summary>
     public static void Text(string text, Tone tone = Tone.None)
     {
         foreach (var line in Wrap(text, Width - 5)) Line(new Span("   " + line, tone));
@@ -100,7 +100,7 @@ public static class Ui
 
     /// <summary>
     /// Erklärungsseite aus dem Text der Programmkonstanten. Die Gliederung des Texts bestimmt die Farbe: erste Zeile =
-    /// Titel der Ansicht, Zeile in Grossbuchstaben am Zeilenanfang = Blocküberschrift, "Stichwort:" am Zeilenanfang oder
+    /// Titel der Ansicht, Zeile in Großbuchstaben am Zeilenanfang = Blocküberschrift, "Stichwort:" am Zeilenanfang oder
     /// nach einem Spiegelstrich = hervorgehobenes Stichwort. Der Rest bleibt neutral.
     /// </summary>
     public static IEnumerable<Span[]> ExplanationLines(string page)
@@ -299,7 +299,7 @@ public static class Ui
                 yield return line;
             if (result.Shaper is not null || result.BoostLimitMHz is not null) yield return [];
             if (result.Shaper is { } shaper)
-                yield return [new("   Curve Shaper        ", Tone.Dim), new(string.Join("   ", shaper.Select((v, i) => (i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "Bereich " + i) + " " + v.ToString(inv))), Tone.Strong)];
+                yield return [new("   Curve Shaper        ", Tone.Dim), new(string.Join("   ", shaper.Select((v, i) => (i < ZenReadout.Tiers.Length ? ZenReadout.Tiers[i] : "Bereich " + i) + " " + Signed(v))), Tone.Strong)];
             if (result.BoostLimitMHz is { } boost)
                 yield return [new("   Taktgrenze          ", Tone.Dim), new(boost.ToString(inv) + " MHz", Tone.Strong), new(boostStartMHz is { } b0 ? string.Create(inv, $"   (Start {b0} MHz, also Boost Override +{boost - b0} MHz)") : "")];
             yield return [];
@@ -309,7 +309,7 @@ public static class Ui
             yield return [];
             yield return [new(" NÄCHSTER SCHRITT", Tone.Heading)];
             yield return [new("   1. Werte aus Satz A von Hand ins UEFI eintragen (Blatt: "), new("Menüpunkt 7", Tone.Strong), new(").")];
-            yield return [new("   2. Mit "), new("Menüpunkt 5", Tone.Strong), new(" den Stabilitätstest laufen lassen. Besteht er nicht: Satz B eintragen.")];
+            yield return [new("   2. Mit "), new("Menüpunkt 6", Tone.Strong), new(" vergleichen, dann "), new("Menüpunkt 5", Tone.Strong), new(" (Stabilitätstest). Besteht er nicht: Satz B.")];
             yield return [new("   Ein bestandener Lauf beweist keine dauerhafte Stabilität.", Tone.Dim)];
         }
         else

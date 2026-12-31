@@ -383,7 +383,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal("16", all[17].Levels());                   // Leerlauf, Volllast, Leerlauf
         Assert.Equal("4>16>4", all[18].Levels());               // Teillast, Volllast, Teillast
         Assert.Equal("16>8", all[19].Levels());                 // Volllast, Teillast, Leerlauf
-        // Die grossen Folgen wechseln je Test die Reihenfolge, damit auch kurze Tests jede einmal enthalten.
+        // Die großen Folgen wechseln je Test die Reihenfolge, damit auch kurze Tests jede einmal enthalten.
         Assert.Equal("16", LoadChangeProfile.StagesForAllCores(600, rotate: 1)[16].Levels());
         // Leerlaufphase: fast nur Leerlauf, alle 15 s ein kurzes Aufwecken auf wechselnden Kernen.
         var idle = LoadChangeProfile.IdleStages(120);
@@ -551,8 +551,8 @@ public sealed class SearchRunTests : IDisposable
         Assert.Contains("Tiefste Werte, die Abstieg und Endprüfung bestanden haben", output);
         // Nur CO-Suche: Blatt mit CO, Curve Shaper und Taktgrenze als unverändert vermerkt; Fehler der Phase 1 in der Übersicht.
         Assert.Contains("CoTuner: Werte zum Übertragen ins UEFI", output);
-        Assert.Contains("2. Curve Shaper und 3. Taktgrenze: in diesem Lauf nicht verändert", output);
-        Assert.Contains("Phase 1 (CO), Vortest Kern 8: Rechenfehler im Lasttest", output);
+        Assert.Contains("  In diesem Lauf nicht verändert: im UEFI so lassen, wie sie beim Lauf standen.", output);
+        Assert.Contains("CO-Suche, Vortest Kern 8: Rechenfehler im Lasttest", output);
         Assert.Contains("    Kern:         Der fehlgeschlagene Lastprozess rechnete auf Kern 0, 8.", output);
         Assert.Contains("    Folge:        Kern 8: -8 gilt als nicht stabil", output);
         // Jeder Endwert hat trotzdem einen Test der ganzen Runde bestanden; der Vortest allein bestätigt nichts.
@@ -851,7 +851,7 @@ public sealed class SearchRunTests : IDisposable
         // Keine Skriptdatei, kein verschlüsselter Befehl, kein Eingriff in die Ausführungsrichtlinie.
         foreach (var forbidden in new[] { ".ps1", "-File ", "Bypass", "Unrestricted", "EncodedCommand", "-enc " })
             Assert.DoesNotContain(forbidden, launcher, StringComparison.OrdinalIgnoreCase);
-        Assert.All(launcher, ch => Assert.True(ch < 128, "Startdatei enthält ein Zeichen ausserhalb von ASCII"));
+        Assert.All(launcher, ch => Assert.True(ch < 128, "Startdatei enthält ein Zeichen außerhalb von ASCII"));
         // Das Manifest der exe verlangt Administratorrechte über die normale Windows-Abfrage, sonst nichts.
         var manifest = File.ReadAllText(Path.Combine(root, "src", "CoTuner.Cli", "app.manifest"));
         Assert.Contains("level=\"requireAdministrator\" uiAccess=\"false\"", manifest);
@@ -871,7 +871,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal(Tone.Warn, LineTone.Classify("Abbruch ohne Schreibzugriff: Sensoren nicht lesbar"));
         Assert.DoesNotContain('\u001b', text.ToString());
 
-        // Entwurfsvorgabe: Das Programm gibt keine Hinweise mehr aus, andere Programme zu schliessen.
+        // Entwurfsvorgabe: Das Programm gibt keine Hinweise mehr aus, andere Programme zu schließen.
         foreach (var file in Directory.GetFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)))
             foreach (var line in File.ReadLines(file).Where(l => l.Contains('"') && !l.TrimStart().StartsWith("//", StringComparison.Ordinal)))
                 Assert.False(line.Contains("Ryzen Master") || line.Contains("HWiNFO") || line.Contains("müssen geschlossen"), $"{Path.GetFileName(file)}: {line.Trim()}");
@@ -912,9 +912,9 @@ public sealed class SearchRunTests : IDisposable
         var sheet = File.ReadAllText(Path.Combine(lauf, "uebertragung-uefi.txt"));
         Assert.StartsWith(new string('=', 78) + Environment.NewLine + "CoTuner: Werte zum Übertragen ins UEFI", sheet);
         Assert.Contains("Status:   Endprüfung bestanden.", sheet);
-        Assert.Contains("B. RESERVE: rechnerischer Vorschlag, als Ganzes NICHT getestet", sheet);
-        Assert.Contains("                  -9       -9        0        0        0        0        0        0", sheet); // CCD0 gemessen
-        Assert.Contains("                  -7       -7        0        0        0        0        0        0", sheet); // CCD0 mit Reserve
+        Assert.Contains("Satz B = Reserve, rechnerisch, als Ganzes NICHT getestet.", sheet);
+        Assert.Contains("  Kern  0       -9       -7   [ ]       Kern  8       -7       -5   [ ]", sheet); // Satz A und B nebeneinander
+        Assert.Contains("  Kern  7        0        0   [ ]       Kern 15        0        0   [ ]", sheet);
         Assert.Contains(sheet, output);
         Assert.Equal(SearchRun.RunSituation.Finished, SearchRun.Inspect(lauf));
         Assert.True(SearchRun.FollowUpPossible(lauf));
@@ -928,8 +928,10 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal(5775, state.BoostLimitMHz);
         Assert.Equal(PlatformTrialKind.Final, state.History[^1].Kind);
         Assert.Equal(OutcomeKind.Pass, state.History[^1].Outcome);
-        Assert.Contains("Folgeschritt Taktgrenze, Taktgrenze 5800 MHz: Rechenfehler im Lasttest", output.Replace("Phase 3 (Taktgrenze)", "Folgeschritt Taktgrenze"));
-        Assert.Contains("Anhebung gegenüber dem Startwert: +25 MHz   (Startwert 5750 MHz, Ergebnis 5775 MHz)", File.ReadAllText(Path.Combine(lauf, "uebertragung-uefi.txt")));
+        Assert.Contains("Folgeschritt Taktgrenze, Taktgrenze 5800 MHz: Rechenfehler im Lasttest", output);
+        sheet = File.ReadAllText(Path.Combine(lauf, "uebertragung-uefi.txt"));
+        Assert.Contains("  Anhebung gegenüber dem Startwert: +25 MHz        [ ]", sheet);
+        Assert.Contains("  (Startwert 5750 MHz, Ergebnis 5775 MHz)", sheet);
         Assert.All(w.PlatformWrites, s => Assert.InRange(s.BoostLimitMHz, 5750, 5950));
         Assert.Equal(5750, w.Boost);
 
@@ -997,7 +999,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.False(ok);
         w.Reboot();
         w.PlatformFreeze = _ => false;
-        // Den Ordner so herrichten, wie ihn eine Version bis 0.29 hinterliess: Endprüfung der CO-Suche einmal abgestürzt, danach
+        // Den Ordner so herrichten, wie ihn eine Version bis 0.29 hinterließ: Endprüfung der CO-Suche einmal abgestürzt, danach
         // im früheren zweiten Teil ein Einfrieren im Leerlauf, während laut Messdatei nur Kern 9 geweckt war.
         var coStore = new FileCheckpointStore(Path.Combine(old, "checkpoint.json"));
         var co = coStore.Load()!;
@@ -1114,7 +1116,7 @@ public sealed class SearchRunTests : IDisposable
         w.Shaper[2] = 3; // positiver Wert im UEFI: damit beginnt der Lauf nicht
         var (ok, output) = Execute(w, FullPlan);
         Assert.False(ok);
-        Assert.Contains("Abbruch ohne Schreibzugriff: Der Curve Shaper enthält Werte ausserhalb von -50 bis 0", output);
+        Assert.Contains("Abbruch ohne Schreibzugriff: Der Curve Shaper enthält Werte außerhalb von -50 bis 0", output);
         Assert.Empty(w.Writes);
         Assert.Empty(w.PlatformWrites);
         Assert.NotEmpty((DescentPlan with { PlatformPhases = true, LoadStyle = LoadStyle.Steady }).Validate());

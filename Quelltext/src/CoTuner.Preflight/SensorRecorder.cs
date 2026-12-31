@@ -11,7 +11,7 @@ namespace CoTuner.Preflight;
 ///
 /// Übertemperatur: die höchste gelesene Temperatur liegt durchgehend über zwei Messabstände hinweg (bei 2 s Abstand
 /// also 4 s lang) und in mindestens <see cref="TripSamples"/> aufeinander folgenden Messpunkten bei oder über dem
-/// Grenzwert. Ein einzelner Ausreisser löst nicht aus. Die Regel hängt an der Zeit, damit die schnelle Messung rund um
+/// Grenzwert. Ein einzelner Ausreißer löst nicht aus. Die Regel hängt an der Zeit, damit die schnelle Messung rund um
 /// ein Lastende den Schutz weder verschärft noch verzögert.
 ///
 /// Schnelle Messung: Für angemeldete Zeitfenster (<see cref="Fast"/>) wird zusätzlich alle <see cref="FastInterval"/>
@@ -27,7 +27,7 @@ public sealed class SensorRecorder(ISensorSource source, double limitC, TimeSpan
     /// <summary>Ein angemeldetes Zeitfenster für die schnelle Messung, in Ticks der Uhr dieses Recorders.</summary>
     public sealed class FastWindow { internal long From, Until; }
 
-    /// <summary>Gleichmässig laufende Uhr in Millisekunden (unabhängig von der einstellbaren Systemzeit).</summary>
+    /// <summary>Gleichmäßig laufende Uhr in Millisekunden (unabhängig von der einstellbaren Systemzeit).</summary>
     private static long Ticks => Environment.TickCount64;
     private readonly List<FastWindow> _fast = [];
     private readonly AutoResetEvent _wake = new(false);
@@ -88,7 +88,7 @@ public sealed class SensorRecorder(ISensorSource source, double limitC, TimeSpan
     private volatile bool _trip;
     private string? _lastError;
 
-    /// <summary>Grund für einen Abbruch oder null. Wird vom Prozesswächter regelmässig abgefragt.</summary>
+    /// <summary>Grund für einen Abbruch oder null. Wird vom Prozesswächter regelmäßig abgefragt.</summary>
     public string? AbortReason => _trip
         ? string.Create(CultureInfo.InvariantCulture, $"Temperatur {Math.Max(TripSamples - 1, 1) * interval.TotalSeconds:0.#} s durchgehend bei oder über {limitC:F0} °C")
         : null;
@@ -146,8 +146,8 @@ public sealed class SensorRecorder(ISensorSource source, double limitC, TimeSpan
                         {
                             if (_hot == 0) _hotSince = at;
                             _hot++;
-                            // Zeitregel: zwei Messabstände durchgehend heiss; die Mindestzahl an Messpunkten verhindert, dass
-                            // bei sehr kurzem Raster ein einzelner Ausreisser genügt. Ein Viertel Abstand Spielraum für die Uhr.
+                            // Zeitregel: zwei Messabstände durchgehend heiß; die Mindestzahl an Messpunkten verhindert, dass
+                            // bei sehr kurzem Raster ein einzelner Ausreißer genügt. Ein Viertel Abstand Spielraum für die Uhr.
                             if (_hot >= TripSamples && at - _hotSince >= (TripSamples - 1) * gridMs - gridMs / 4) _trip = true;
                         }
                         else _hot = 0;

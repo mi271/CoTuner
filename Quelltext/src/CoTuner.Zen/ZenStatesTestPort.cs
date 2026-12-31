@@ -29,7 +29,7 @@ public sealed class ZenStatesTestPort : IZenTestPort, IDisposable
 
     public int WriteShaperLow(int tier, int low)
     {
-        if (!IsShaperAllowed(tier, low)) throw new GuardViolationException($"Curve Shaper: Taktbereich {tier}, Wert {low} liegt ausserhalb des Umfangs des Schreibtests.");
+        if (!IsShaperAllowed(tier, low)) throw new GuardViolationException($"Curve Shaper: Taktbereich {tier}, Wert {low} liegt außerhalb des Umfangs des Schreibtests.");
         var args = new uint[6];
         args[0] = ShaperArgument(tier, low);
         return _smu.SendRsmuCommand(new Zen5Settings().Rsmu.SMU_MSG_SetCurveShaperMargin, ref args);
@@ -37,7 +37,7 @@ public sealed class ZenStatesTestPort : IZenTestPort, IDisposable
 
     public int WriteBoostLimit(int mhz)
     {
-        if (!IsBoostAllowed(mhz)) throw new GuardViolationException($"Taktgrenze {mhz} MHz liegt ausserhalb des Umfangs des Schreibtests.");
+        if (!IsBoostAllowed(mhz)) throw new GuardViolationException($"Taktgrenze {mhz} MHz liegt außerhalb des Umfangs des Schreibtests.");
         var args = new uint[6];
         args[0] = (uint)mhz & 0xfffff;
         return _smu.SendRsmuCommand(new Zen5Settings().Rsmu.SMU_MSG_SetBoostLimitFrequencyAllCores, ref args);

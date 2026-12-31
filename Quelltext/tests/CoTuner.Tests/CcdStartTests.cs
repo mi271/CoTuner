@@ -46,7 +46,7 @@ public class CcdStartTests
         Assert.Contains(r.LogLines, l => l.Contains("[-20,-20,-10,-10]"));
         Assert.DoesNotContain(r.LogLines, l => l.Contains("[-20,-20,-20,-20]") || l.Contains("[-10,-10,-10,-10]"));
         Assert.Equal([0, 0, 0, 0], r.World.ReadOffsets());
-        // Kein Kern wurde je positiver als sein Startwert getestet, ausser beim Zurückstellen auf 0.
+        // Kein Kern wurde je positiver als sein Startwert getestet, außer beim Zurückstellen auf 0.
         Assert.Equal([-27, -27, -27, -27], r.State.FinalOffsets!);
     }
 

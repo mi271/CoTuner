@@ -164,7 +164,7 @@ public static class TrialEvaluator
             case ProcessEnd.StartFailed:
                 return Tool(t, "Programmfehler: Testprozess konnte nicht gestartet werden");
             case ProcessEnd.TerminationFailed:
-                return Tool(t, "Programmfehler: Testprozess liess sich nach Zeitüberschreitung nicht beenden");
+                return Tool(t, "Programmfehler: Testprozess ließ sich nach Zeitüberschreitung nicht beenden");
             case ProcessEnd.TimedOutAndTerminated:
                 return new Observation(OutcomeKind.Hang, t, Detail: "Zeitlimit überschritten, Test kontrolliert beendet");
         }

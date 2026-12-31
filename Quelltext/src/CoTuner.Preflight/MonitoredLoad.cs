@@ -265,7 +265,7 @@ public enum LoadStyle
 /// Lasttest des Suchlaufs: Einzelkernlast für Einzelkern- und Gegentests mit Kernangabe, sonst Volllast.
 /// Im Stil Mixed besteht der Test aus vier Teilen in dieser Reihenfolge: kurzes Aufwärmen unter Volllast, Lastwechsel mit
 /// schwerer und leichter Last, Leerlauf (wenn der Test ihn verlangt), zuletzt Volllast. Der Lastwechsel steht vorn, weil
-/// Abstürze erfahrungsgemäss dort auftreten: Ein Fehlschlag kostet so wenige Minuten statt der halben Testzeit.
+/// Abstürze erfahrungsgemäß dort auftreten: Ein Fehlschlag kostet so wenige Minuten statt der halben Testzeit.
 /// Bestanden ist der Test nur, wenn alle Teile bestehen. Vor jedem Teil wird sein Name bis auf den Datenträger geschrieben,
 /// damit nach einem Einfrieren feststeht, in welchem Teil der Rechner stehen blieb.
 /// </summary>
@@ -385,7 +385,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
 
     /// <summary>
     /// Kurzer Vortest: nur die schwere Last nacheinander auf jedem Kernpaar. Es gelten dieselben Regeln wie im vollen Test
-    /// (Rechenfehler, WHEA, Sensoren, vollständiges Protokoll). Bestanden heisst nur: Der volle Test lohnt sich.
+    /// (Rechenfehler, WHEA, Sensoren, vollständiges Protokoll). Bestanden heißt nur: Der volle Test lohnt sich.
     /// </summary>
     private Observation RunPretest(TrialSpec trial)
     {
@@ -424,7 +424,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         Mark(trial.Id, firstPart);
         var firstRun = load.Run(trial.Id, single, warm);
         var first = Tag(firstRun.Observation, firstPart);
-        // Leistungsmessgrösse nur aus Volllast: Mittel des effektiven Takts über alle Kerne. Je Kern zählen nur
+        // Leistungsmessgröße nur aus Volllast: Mittel des effektiven Takts über alle Kerne. Je Kern zählen nur
         // Messpunkte, in denen er voll rechnete. An- und Auslauf und Pausen zwischen den Rechenverfahren liefern Bruchteile des
         // Takts; ihre Zahl schwankt von Test zu Test und würde das Mittel um zweistellige MHz-Beträge verschieben.
         double? Performance(LoadResult run, string label)
@@ -447,7 +447,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         var second = Tag(secondRun.Observation, PartChange);
         if (second.IsPass && single is null)
         {
-            // Takt je Kern: unter schwerer Last in der Zweiergruppe (Messgrösse der CO-Suche) und unter leichter Last (Messgrösse der Taktgrenze).
+            // Takt je Kern: unter schwerer Last in der Zweiergruppe (Messgröße der CO-Suche) und unter leichter Last (Messgröße der Taktgrenze).
             var windows = secondRun.Windows.Count > 0 ? secondRun.Windows : null;
             var light = LightLoadClock.PerCore(secondRun.Samples, coreCount, windows: windows);
             second = second with { CoreLightMHz = light };

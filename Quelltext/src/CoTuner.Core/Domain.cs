@@ -75,16 +75,16 @@ public sealed record Observation(OutcomeKind Kind, double ElapsedMinutes, int? W
 {
     /// <summary>
     /// Kerne, an die der fehlgeschlagene Lastprozess gebunden war; null = unbekannt oder alle. Nur bei einem
-    /// Rechenfehler grenzt das den Verursacher ein: Gerechnet wurde ausschliesslich auf diesen Kernen.
+    /// Rechenfehler grenzt das den Verursacher ein: Gerechnet wurde ausschließlich auf diesen Kernen.
     /// </summary>
     public int[]? SuspectCores { get; init; }
     /// <summary>
-    /// Leistungsmessgrösse des Tests: mittlerer effektiver Takt aller Kerne unter Volllast in MHz; null = nicht gemessen.
+    /// Leistungsmessgröße des Tests: mittlerer effektiver Takt aller Kerne unter Volllast in MHz; null = nicht gemessen.
     /// </summary>
     public double? PerformanceMHz { get; init; }
     /// <summary>Je Kern der effektive Takt bei geringer Last (siehe <see cref="LightLoadClock"/>); null = nicht gemessen.</summary>
     public double?[]? CoreLightMHz { get; init; }
-    /// <summary>Je Kern der effektive Takt unter leichter Last (ein Thread, skalar); Messgrösse für die Taktgrenze. null = nicht gemessen.</summary>
+    /// <summary>Je Kern der effektive Takt unter leichter Last (ein Thread, skalar); Messgröße für die Taktgrenze. null = nicht gemessen.</summary>
     public double?[]? CoreTopMHz { get; init; }
     /// <summary>Testteil, in dem das Ergebnis entstand: "Aufwärmen", "Lastwechsel", "Leerlauf" oder "Volllast"; null = unbekannt.</summary>
     public string? Part { get; init; }
@@ -260,7 +260,7 @@ public sealed class TunerState
     public bool BudgetExhausted { get; set; }
     /// <summary>Nur Descent: Zahl der Rücknahmen nach einer nicht bestandenen Endprüfung.</summary>
     public int FinalRelaxations { get; set; }
-    /// <summary>Nur Descent: Leistungsmessgrösse jeder bestandenen Runde in der Reihenfolge der Runden.</summary>
+    /// <summary>Nur Descent: Leistungsmessgröße jeder bestandenen Runde in der Reihenfolge der Runden.</summary>
     public List<double> RoundPerformance { get; set; } = [];
     /// <summary>Nur Descent: Für mindestens einen Kern endete der Abstieg, weil sein Takt nicht mehr gestiegen ist.</summary>
     public bool StoppedForNoGain { get; set; }

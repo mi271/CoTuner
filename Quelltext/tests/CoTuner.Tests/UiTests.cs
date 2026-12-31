@@ -269,7 +269,7 @@ public class UiTests
         var failed = Ui.ResultLines(false, null, 8, 0, null, false, "runs/tune-x", "x.txt", ["Die Suche beginnt nicht: CO ist nicht 0."], null).ToList();
         text = Text(failed);
         Assert.Contains("NICHT regulär beendet", text);
-        Assert.Contains("NICHT nachgewiesen auf 0", text);          // nicht geprüft heisst nicht "in Ordnung"
+        Assert.Contains("NICHT nachgewiesen auf 0", text);          // nicht geprüft heißt nicht "in Ordnung"
         Assert.Contains("NICHT nachgewiesen auf Startwerten", text);
         Assert.Contains("Die Suche beginnt nicht: CO ist nicht 0.", text);
         Assert.DoesNotContain("Satz A", text);

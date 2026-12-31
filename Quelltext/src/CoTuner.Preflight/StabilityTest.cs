@@ -18,6 +18,7 @@ public sealed record ActiveValues(int[] Co, int? BoostLimitMHz, int[]? Shaper, s
 public sealed class StabilityTest(string directory, Func<ActiveValues> readActive, MonitoredLoad load, TextWriter output,
     int coreCount = 16, int coresPerCcd = 8, Func<DateTime>? utcNow = null, IRunView? view = null)
 {
+    public const int DefaultCycleSeconds = 1200;
     public const string JournalName = "stabilitaet-journal.txt";
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
 
@@ -183,7 +184,7 @@ public sealed class StabilityTest(string directory, Func<ActiveValues> readActiv
         if (failure is null)
         {
             output.WriteLine(string.Create(inv, $"Ergebnis Stabilitätstest: BESTANDEN, {cycles} Zyklen, rund {cycles * cycleSeconds / 60} min."));
-            output.WriteLine("Bestanden heisst: in diesem Test kein Fehler. Das ist kein Nachweis dauerhafter Stabilität.");
+            output.WriteLine("Bestanden heißt: in diesem Test kein Fehler. Das ist kein Nachweis dauerhafter Stabilität.");
         }
         else if (failure.Kind == OutcomeKind.ThermalAbort)
         {

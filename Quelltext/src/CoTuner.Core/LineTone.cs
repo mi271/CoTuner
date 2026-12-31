@@ -7,7 +7,7 @@ public enum Tone { None, Good, Bad, Warn, Heading, ReadOnly, Writes, Setting, In
 
 /// <summary>
 /// Ordnet Ausgabezeilen eine Bedeutung zu. Die Farbe ist nur Zusatz: Jede Zeile sagt dasselbe auch ohne Farbe,
-/// und in Berichte und Protokolle gelangt ausschliesslich der Text.
+/// und in Berichte und Protokolle gelangt ausschließlich der Text.
 /// </summary>
 public static class LineTone
 {

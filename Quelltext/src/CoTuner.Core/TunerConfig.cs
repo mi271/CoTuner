@@ -33,7 +33,7 @@ public enum SearchMode
 
 /// <summary>
 /// Vollständige Konfiguration eines Laufs. Alle Werte sind explizit; es gibt keine versteckten Defaults
-/// ausserhalb dieser Klasse. Der Hash der Konfiguration wird im Checkpoint gespeichert, ein Resume mit
+/// außerhalb dieser Klasse. Der Hash der Konfiguration wird im Checkpoint gespeichert, ein Resume mit
 /// geänderter Konfiguration wird abgelehnt.
 /// </summary>
 public sealed record TunerConfig
@@ -154,7 +154,7 @@ public sealed record TunerConfig
         if (CoresPerCcd < 1) e.Add("CoresPerCcd muss >= 1 sein.");
         else if (StartOffsetPerCcd.Length != 0)
         {
-            if (StartOffset is not null) e.Add("StartOffset und StartOffsetPerCcd schliessen sich aus.");
+            if (StartOffset is not null) e.Add("StartOffset und StartOffsetPerCcd schließen sich aus.");
             if (CoreCount % CoresPerCcd != 0 || StartOffsetPerCcd.Length != CoreCount / CoresPerCcd)
                 e.Add("StartOffsetPerCcd braucht genau einen Wert je CCD (CoreCount / CoresPerCcd).");
             if (StartOffsetPerCcd.Any(v => v > ReferenceOffset || v < FloorOffset))

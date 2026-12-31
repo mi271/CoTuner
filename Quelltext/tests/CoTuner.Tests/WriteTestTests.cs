@@ -98,7 +98,7 @@ public class WriteTestTests
         var (ok, output) = Run(cpu);
         Assert.False(ok);
         Assert.Contains("Geändert haben sich Kern(e) 9 auf -1; erwartet war nur Kern 5 auf -1.", output);
-        // Kern 5 auf 0 trifft in der Nachbildung wieder Kern 9; es darf kein Wert ausser 0 und -1 geschrieben worden sein.
+        // Kern 5 auf 0 trifft in der Nachbildung wieder Kern 9; es darf kein Wert außer 0 und -1 geschrieben worden sein.
         Assert.All(cpu.Writes, w => Assert.Contains(w.Offset, new[] { 0, -1 }));
         Assert.Single(cpu.Writes, w => w.Offset == -1);
         Assert.All(cpu.Offsets, v => Assert.Equal(0, v));

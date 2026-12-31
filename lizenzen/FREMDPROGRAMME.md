@@ -11,7 +11,7 @@ Der vollständige Quelltext samt Tests und Bauanleitung liegt im Ordner `Quellte
 
 Die GPL gilt für CoTuner (Ordner `app`, `Quelltext`, Startdateien, Dokumente). Die Hilfsprogramme in den Ordnern
 `ryzen-smu-cli` und `y-cruncher` sind eigenständige Programme anderer Urheber. CoTuner startet sie als getrennte
-Prozesse und bindet sie nicht ein. Für sie gelten ausschliesslich ihre eigenen Lizenzen.
+Prozesse und bindet sie nicht ein. Für sie gelten ausschließlich ihre eigenen Lizenzen.
 
 ## Mitgelieferte Hilfsprogramme
 
@@ -27,7 +27,7 @@ Prozesse und bindet sie nicht ein. Für sie gelten ausschliesslich ihre eigenen 
 Wortlaut aus `Read Me.txt`: "You may mirror and distribute this software free of charge for any purpose. You may use
 this software free of charge for any non-commercial purpose. You may also use this software for any academic purpose
 (including technology reviews), even if they are commercial." Für kommerzielle Nutzung verweist der Text an den
-Entwickler. Der Text behält sich Änderungen vor und nennt als massgebliche Fassung
+Entwickler. Der Text behält sich Änderungen vor und nennt als maßgebliche Fassung
 www.numberworld.org/y-cruncher/license.html.
 
 Folge: Kostenlose Weitergabe ist erlaubt. Wer CoTuner kommerziell einsetzen will, darf das mit CoTuner (GPL), braucht

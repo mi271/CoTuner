@@ -11,7 +11,7 @@ public interface ICommandRunner
 }
 
 /// <summary>Start von y-cruncher für einen Stresstest. Alle Angaben sind typisiert; freie Argumente gibt es nicht.</summary>
-/// <param name="AbortReason">Wird während des Laufs regelmässig abgefragt; ein Text ungleich null beendet den Prozessbaum.</param>
+/// <param name="AbortReason">Wird während des Laufs regelmäßig abgefragt; ein Text ungleich null beendet den Prozessbaum.</param>
 /// <param name="AllowSiblings">Lastschichten: Weitere eigene y-cruncher-Läufe dürfen gleichzeitig laufen.</param>
 public sealed record YCruncherInvocation(string BinaryPath, string ConfigPath, string LogPath, TimeSpan Timeout, Func<string?>? AbortReason = null,
     bool AllowSiblings = false);
@@ -32,10 +32,10 @@ public interface IYCruncherLauncher
 /// <summary>
 /// DIESE DATEI ist die einzige Stelle im gesamten Quelltext, die Prozesse startet oder beendet (ein Test
 /// erzwingt das). Es gibt genau vier Eingänge, alle mit eigener Prüfung vor dem Start:
-///  1. <see cref="ProcessCommandRunner"/>: ryzen-smu-cli, ausschliesslich mit lesenden Schaltern.
+///  1. <see cref="ProcessCommandRunner"/>: ryzen-smu-cli, ausschließlich mit lesenden Schaltern.
 ///  2. <see cref="YCruncherLauncher"/>: eine y-cruncher-Binary aus dem mitgelieferten Ordner, mit fest
 ///     vorgegebener Argumentliste (Konfigurations- und Protokolldatei).
-///  3. <see cref="EventLogQueryRunner"/>: das Windows-eigene wevtutil.exe, ausschliesslich mit dem
+///  3. <see cref="EventLogQueryRunner"/>: das Windows-eigene wevtutil.exe, ausschließlich mit dem
 ///     lesenden Befehl "qe" auf das Protokoll "System".
 ///  4. <see cref="SmuSingleCoreWriter"/>: ryzen-smu-cli mit "--offset {Kern}:{Wert}" für genau einen Kern
 ///     und nur für die dort fest eingebauten Kombinationen.
@@ -90,7 +90,7 @@ internal static class ProcessHost
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
                     {
-                        // Prozess war bereits beendet oder liess sich nicht beenden; "confirmed" bleibt falsch.
+                        // Prozess war bereits beendet oder ließ sich nicht beenden; "confirmed" bleibt falsch.
                     }
                     return new Result(null, Completed(stdout), Completed(stderr), aborted is null, confirmed, null, watch.Elapsed.TotalSeconds, aborted);
                 }
@@ -262,7 +262,7 @@ public interface ISmuSingleCoreWriter
 
 /// <summary>
 /// Eingang 4: der EINZIGE Schreibweg zur CPU im gesamten Quelltext. Der Umfang ist hier fest eingebaut.
-/// Das Programm soll für JEDEN Kern selbstständig die tiefste stabile Absenkung finden. Deshalb gilt: jeder Kern 0 bis 15, Werte von <see cref="HardFloor"/> bis 0. Positive Werte und Werte ausserhalb
+/// Das Programm soll für JEDEN Kern selbstständig die tiefste stabile Absenkung finden. Deshalb gilt: jeder Kern 0 bis 15, Werte von <see cref="HardFloor"/> bis 0. Positive Werte und Werte außerhalb
 /// des Wertebereichs kann das Programm nicht schreiben.
 /// Jede andere Kombination scheitert vor dem Prozessstart. Je Aufruf genau ein Kern.
 /// Argumentform laut Quelltext der CLI: --offset {Kern}:{Wert}.
@@ -283,7 +283,7 @@ public sealed class SmuSingleCoreWriter : ISmuSingleCoreWriter
 
     public CommandResult SetSingleCore(string executable, int core, int offset)
     {
-        if (!IsAllowed(core, offset)) throw new GuardViolationException($"CO-Wert {offset} auf Kern {core} liegt ausserhalb des zulässigen Umfangs.");
+        if (!IsAllowed(core, offset)) throw new GuardViolationException($"CO-Wert {offset} auf Kern {core} liegt außerhalb des zulässigen Umfangs.");
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         var psi = new ProcessStartInfo(executable);
         psi.ArgumentList.Add("--offset");

@@ -12,6 +12,32 @@ public static class Screen
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GetConsoleMode(IntPtr handle, out uint mode);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool SetConsoleMode(IntPtr handle, uint mode);
 
+    private static uint? _originalMode;
+
+    /// <summary>
+    /// Sorgt dafür, dass die Konsole Steuerfolgen auswertet, und sagt, ob sie es tut. Gebraucht für den genauen Blauton der
+    /// Überschriften. Geprüft wird vor jeder solchen Ausgabe, denn ein anderes Programm im selben Fenster kann die Betriebsart
+    /// ändern; ohne sie stünden die Steuerzeichen als Text da. Beim Beenden kommt die ursprüngliche Betriebsart zurück.
+    /// </summary>
+    public static bool SequencesOn()
+    {
+        if (!OperatingSystem.IsWindows()) return true;
+        try
+        {
+            var handle = GetStdHandle(StdOutputHandle);
+            if (!GetConsoleMode(handle, out var mode)) return false;
+            if ((mode & EnableVirtualTerminalProcessing) != 0) return true;
+            if (!SetConsoleMode(handle, mode | EnableVirtualTerminalProcessing)) return false;
+            if (_originalMode is null)
+            {
+                _originalMode = mode;
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => SetConsoleMode(handle, _originalMode.Value);
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return false; }
+    }
+
     /// <summary>
     /// Bei umgeleiteter Ausgabe geschieht nichts. Sonst zuerst Console.Clear (im klassischen Konsolenfenster wird damit der
     /// ganze Puffer geleert). Windows Terminal behält dabei unter Umständen den Verlauf, deshalb folgt die Steuerfolge

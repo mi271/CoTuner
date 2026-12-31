@@ -291,7 +291,7 @@ public sealed class YCruncherAdapterTests : IDisposable
         var r = new YCruncherStressAdapter(launcher, bin, RunDir, "real", sleep: _ => { }).Run(1, 1, Core1);
         Assert.Equal(OutcomeKind.ToolError, r.Observation.Kind);
 
-        // Binary ausserhalb des y-cruncher-Ordners wird nicht gestartet.
+        // Binary außerhalb des y-cruncher-Ordners wird nicht gestartet.
         r = new YCruncherStressAdapter(launcher, "/bin/sh", RunDir, "real", sleep: _ => { }).Run(2, 1, Core1);
         Assert.Equal(OutcomeKind.ToolError, r.Observation.Kind);
         Assert.Contains("Start verweigert", r.Observation.Detail);

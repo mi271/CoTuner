@@ -26,7 +26,7 @@ public class SimulationTests
         return d;
     }
 
-    /// <summary>Prüft die Sicherheitsregeln ausschliesslich anhand des Ereignisprotokolls, über viele Seeds.</summary>
+    /// <summary>Prüft die Sicherheitsregeln ausschließlich anhand des Ereignisprotokolls, über viele Seeds.</summary>
     [Theory]
     [MemberData(nameof(Matrix))]
     public void Sicherheitsregeln_gelten_fuer_jeden_Seed(FineStrategy strategy, bool wheaVerified, double noise)

@@ -42,7 +42,7 @@ public static partial class RyzenSmuCliContract
         [3] = "CPU unterstützt keine PBO-Offsets",
         [4] = "Format des Offset-Arguments ungültig",
         [5] = "Mehr Offsets als aktive Kerne",
-        [6] = "Kernnummer ausserhalb des Bereichs",
+        [6] = "Kernnummer außerhalb des Bereichs",
         [7] = "Downcore-Option nicht vorhanden",
         [8] = "Kernzuordnung fehlgeschlagen",
     };
@@ -105,7 +105,7 @@ public static partial class RyzenSmuCliContract
     {
         if (offsets.Count is < 1 or > 32) throw new GuardViolationException("Ungültige Anzahl Offsets.");
         if (offsets.Any(o => o is < TunerConfig.AbsoluteMinOffset or > 0))
-            throw new GuardViolationException("Offset ausserhalb des zulässigen Bereichs.");
+            throw new GuardViolationException("Offset außerhalb des zulässigen Bereichs.");
         var arg = string.Join(",", offsets.Select((o, i) =>
             i.ToString(CultureInfo.InvariantCulture) + ":" + o.ToString(CultureInfo.InvariantCulture)));
         if (!CliOffsetArgument().IsMatch(arg)) throw new GuardViolationException("Argument entspricht nicht dem CLI-Format.");

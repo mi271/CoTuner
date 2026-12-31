@@ -1,13 +1,14 @@
 # CoTuner: Architektur
 
-Stand: Version 0.29.2. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.32.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
 
 CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig die tiefsten Curve-Optimizer-Werte (CO) je Kern, die
-seine Tests bestehen, verfeinert danach den Curve Shaper und hebt zuletzt die Taktgrenze (Boost Override) an,
-soweit das stabil bleibt und messbar Takt bringt. Ziel ist mehr Leistung bei stabilem System.
+seine Tests bestehen, prüft das Ergebnis 60 Minuten und hebt bei Bedarf einzelne Taktbereiche des Curve Shapers an, bis
+es stabil ist. Auf Wunsch versucht es danach tiefere CO-Werte oder eine höhere Taktgrenze (Boost Override). Ziel ist
+mehr Leistung bei stabilem System.
 
 - Das Programm ändert nichts im UEFI. Es setzt Werte zur Laufzeit über die SMU, stellt sie am Ende zurück und
   gibt ein Blatt aus, dessen Werte der Benutzer selbst ins UEFI einträgt.
@@ -48,9 +49,9 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
 
 ## 3. Suchverfahren
 
-### Messgrössen und Anzeige
+### Messgrößen und Anzeige
 
-- Takt unter Volllast (Bericht "Leistung je Runde"; Rückfallgrösse, wenn die Messung unter leichter Last fehlt):
+- Takt unter Volllast (Bericht "Leistung je Runde"; Rückfallgröße, wenn die Messung unter leichter Last fehlt):
   Mittel des effektiven Takts je Kern, nur aus Messpunkten, in denen der Kern mit mindestens 90 % rechnete
   (`HardwareStressPort.FullLoadClocks`). An- und Auslauf sowie Pausen zwischen den Rechenverfahren zählen nicht;
   ihre Zahl schwankt von Test zu Test und verschob das einfache Mittel um zweistellige MHz-Beträge.
@@ -84,7 +85,7 @@ Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-ma
    die Prüfung aus den Sensordateien eines Laufordners nach, ohne etwas zu starten.
 3. Messstreuung: drei Wiederholungen bei CO 0 bestimmen, wie stark die Taktmessung von Lauf zu Lauf schwankt.
    Daraus entsteht die Schwelle, ab der ein Taktgewinn als echt gilt (mindestens 5 MHz). Ist die Streuung
-   grösser als 30 MHz, wird das Kriterium "kein Gewinn mehr" abgeschaltet, statt etwas zu behaupten.
+   größer als 30 MHz, wird das Kriterium "kein Gewinn mehr" abgeschaltet, statt etwas zu behaupten.
 4. Start mit dem vom Benutzer genannten Wert je CCD. Nach jeder bestandenen Runde sinken alle noch offenen Kerne
    um 2 Punkte (`--step`, 1 bis 5).
 5. Vortest (`TrialKind.PreTest`): Bevor eine Runde mit mehr als einem abgesenkten Kern getestet wird, läuft
@@ -165,7 +166,7 @@ nicht erreichbar. Alle neuen Schalter sind `[JsonIgnore]`, der Konfigurations-Ha
 Fünf Taktbereiche, je Bereich ein Wert für alle drei Temperaturstufen. Abgesenkt werden nur Mittel, Hoch und
 Maximum: erst 1 Punkt (nach Phase 1 steht CO schon an der Grenze; scheitert der kleine Schritt, kostet der
 Bereich nur einen Test), danach in 2er-Schritten. Scheitert ein 2er-Schritt, wird der Wert dazwischen geprüft.
-Mit der Taktregel "aufhören" endet ein Bereich ausserdem, wenn zwei Schritte in Folge keinen messbaren
+Mit der Taktregel "aufhören" endet ein Bereich außerdem, wenn zwei Schritte in Folge keinen messbaren
 Taktgewinn bringen; diese Schritte werden zurückgenommen. Mit "weitersuchen" sinkt ein Bereich bis zum Fehler
 (samt Zwischenwert) oder bis -50, und bestandene Schritte bleiben. Beim Fortsetzen gleicht
 `PlatformOptimizer.ApplyGainRule` den Stand ab: Bereiche, die nur wegen fehlenden Gewinns geschlossen wurden,
@@ -299,26 +300,26 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 | Regel | Umsetzung | Nachweis |
 |---|---|---|
 | Ein einziger Schreibweg für CO | `SmuSingleCoreWriter`: je Aufruf ein Kern, Kern 0 bis 15, Wert -50 bis 0 | Quelltext-Test prüft den Wortlaut der Schranke und dass kein anderer Code Prozesse startet |
-| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15, Bereich Maximum bis +3; `PlatformGuard` lässt Maximum nur im Anhebungsversuch über den Startwert), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
+| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15, Bereich Maximum bis +6; `PlatformGuard` begrenzt zusätzlich Curve Shaper plus höchsten CO-Wert auf 0), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
 | Jeder gesetzte Wert wird danach gelesen und verglichen | Runner und Ports | Tests mit nachgebildeter SMU, die falsch antwortet |
 | Start nur nach ausdrücklicher Eingabe | Befehle zeigen ohne `--start ja` nur den Plan; das Menü fragt nach "ja" | Tests je Befehl |
 | Kein Start auf unpassendem Rechner | `SystemRequirements`: AMD, Familie 26, 32 logische Prozessoren, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
 | Kein Start ohne Überwachung | Sensoren und Ereignisprotokoll müssen lesbar sein | Tests |
 | Hilfsprogramme unverändert | SHA-256 jeder Datei gegen das Manifest, vor dem Suchlauf und mit Menüpunkt 9 | Test gegen das Paket |
 | Keine Systemänderungen | Kein Dienst, kein Autostart, keine Registry, keine Schutzeinstellung, keine Skriptdatei | Quelltext-Test über verbotene Aufrufe |
-| Aufrufe der Windows-API | Nur `Screen.cs`: drei Konsolenfunktionen aus kernel32 für das Leeren des Fensters | Quelltext-Test |
+| Aufrufe der Windows-API | `Screen.cs`: drei Konsolenfunktionen aus kernel32 (Fenster leeren, Steuerfolgen einschalten); `SaveDialog.cs`: Speicherdialog aus comdlg32 und Fenstergriff der Konsole. Sonst keine | Quelltext-Test |
 
 Ohne PawnIO endet jeder Lauf mit der Meldung, dass die Sensoren nicht verfügbar sind. Auf einer anderen
 Prozessorgeneration als Granite Ridge werden für Curve Shaper und Taktgrenze keine Befehle gesendet. Steht die
-Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 und 3 nicht.
+Taktgrenze beim Start außerhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 und 3 nicht.
 
 ## 7. Bedienung
 
 - `CoTuner.exe` (Startprogramm von .NET mit Manifest für Administratorrechte) zeigt ohne Parameter das Menü:
   Startseite mit Kurzeinführung, darunter 1 Erklärung, 2 Suchlauf, 3 Fortsetzen, 4 Lauf abschließen,
   5 Stabilitätstest, 6 aktive Werte, 7 Übertragungsblatt, 8 Probelauf, 9 Programme prüfen.
-- Erklärung (`Cli/Program.Explanation.cs`): acht Seiten, je Thema was geschieht, wie und warum; eine Seitenzahl
-  springt zur Seite. Wer das Suchverfahren ändert, passt die Texte mit an.
+- Erklärung (`Cli/Program.Explanation.cs`): zehn Seiten, je Thema was geschieht, wie und warum; eine Seitenzahl
+  springt zur Seite. `Readme.txt` im Hauptordner entsteht beim Bau aus denselben Seiten (Befehl `readme`). Wer das Suchverfahren ändert, passt die Texte mit an.
 - Bei jeder Rückkehr ins Menü wird das Fenster samt Verlauf geleert (`Console.Clear` und die Steuerfolge
   "Verlauf löschen"). Vorher wartet das Programm auf die Eingabetaste und nennt die Datei mit der Mitschrift.
 - Jeder Menüpunkt hat eine eigene Ansicht auf geleertem Fenster (`Cli/Program.Menu.cs`, Bausteine in
@@ -331,12 +332,17 @@ Taktgrenze beim Start ausserhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 un
   durch. Fehler der Anzeige werden abgefangen und beeinflussen den Lauf nicht. Ein Zeitgeber zeichnet jede
   Sekunde neu; im Kopf stehen ein wechselndes Zeichen und die Uhrzeit mit Sekunden als Lebenszeichen. Die Zeile
   "CO im Test" nennt für jeden Kern die Zahl.
+- Ansichten der Punkte 5 bis 9 (`Cli/Ui.Views.cs`): Funktionen ohne Nebenwirkung, die aus Daten farbige Zeilen machen.
+- Speicherdialog (`Cli/SaveDialog.cs`, `Program.SaveSheetAs`): Nach einem Suchlauf mit Ergebnis und in Menüpunkt 7. Er
+  öffnet sich erst, wenn der Lauf beendet und alles zurückgestellt ist, wirft nie und schreibt eine Kopie; das Blatt
+  im Laufordner bleibt unberührt. Aufgerufen wird GetSaveFileNameW direkt, weil Windows Forms die Desktop-Laufzeit
+  von .NET verlangen würde.
 - Ergebnisansicht nach dem Lauf; nach einem vorzeitigen Ende je Kern der zuletzt bestätigte CO-Wert und die
   Zahl der Fehler.
 - `ui-demo --ansicht ...` zeigt jede Ansicht mit künstlichen, so beschrifteten Werten; es startet, liest und
   schreibt nichts.
 - Farben tragen Bedeutung (Gelb schreibt, Hinweis oder selbst vorzunehmende Einstellung; Grün ändert nichts
-  oder bestanden; Rot Fehler; Cyan Überschrift oder nötige Software; Weiss hervorgehoben) und sind immer nur
+  oder bestanden; Rot Fehler; Blau #3A96DD Überschrift oder nötige Software; Weiß hervorgehoben) und sind immer nur
   Zusatz zum Text. Ansichten färben ausdrücklich; nur durchlaufender Text wird nach Stichwörtern gefärbt.
 - Alle Befehle gibt es auch einzeln: `cotuner.cmd help`.
 
@@ -363,24 +369,19 @@ Feste Annahmen im Quelltext (für das spätere Ziel "alle Zen-5-Desktopmodelle" 
 
 Auf Hardware nur an einem einzelnen Ryzen 9 9950X3D erprobt und dort nicht vollständig:
 
-- Erprobt: Lesen und Setzen von CO, Lesen und ein Schreibtest für Curve Shaper und Taktgrenze, Sensoren,
-  schwere und leichte Last, ein kurzer Suchlauf über zwei Kerne.
-- Verfahren ab 0.30.0: nur gegen die nachgebildete CPU geprüft. Nicht belegt: dass eine Anhebung im Taktbereich
-  Maximum Abstürze unter wechselnder Last verhindert (ob dieser Bereich bei den Takten der Lastwechsel wirkt, ist nicht
-  gemessen); dass der Wecktest im Vortest ein Einfrieren beim Aufwecken zuverlässig auslöst; ein Absturz im Aufwärmen
-  wird wie einer im Lastwechsel behandelt (Festlegung, kein Messergebnis).
-- Nicht erprobt: ein vollständiger Suchlauf über alle Phasen, das Fortsetzen nach einem echten Einfrieren, die
-  Messstreuung und die daraus abgeleiteten Schwellen, die Wirkung des Curve Shaper im Leerlauf, positive
-  Curve-Shaper-Werte, die Wirkung der Taktgrenze auf das CCD mit V-Cache.
-- Nicht geprüft: ob die Kernnummern im UEFI den Nummern des Programms entsprechen; wie ein echtes
-  WHEA-Ereignis oder ein echtes Fehlerprotokoll von y-cruncher aussieht (beides nur nach Beschreibung umgesetzt).
-- Die Auswertung der Kernzuordnung ist an den Sensordateien eines echten Laufs über alle 16 Kerne
-  nachgerechnet; die Suche in 2er-Schritten und das neue Vorgehen beim Curve Shaper sind nur simuliert.
-- Der Anhebungsversuch und die schnelle Messung rund um Lastenden sind nur mit Nachbildungen getestet. Ob die
-  CPU positive Curve-Shaper-Werte annimmt, zeigt erst der Lauf; nimmt sie sie nicht an, wird der Versuch
-  übersprungen. Ob eine Anhebung einem eingefrorenen Kern hilft, ist eine Vermutung, die der Versuch prüft.
-- Unter Windows nicht geprüft: die feste Laufanzeige (Cursor-Positionierung, Sonderzeichen der Rahmen), Farben,
-  Leeren des Verlaufs in Windows Terminal, Fenstervergrösserung, Bau des Programms.
+- Erprobt: Lesen und Setzen von CO, Curve Shaper und Taktgrenze; Sensoren; schwere und leichte Last; Kernzuordnung und
+  CO-Suche über alle 16 Kerne; Fortsetzen nach echtem Einfrieren und Neustart; Übernahme eines Laufs aus dem früheren
+  Verfahren; Endprüfung mit positivem Wert im Taktbereich Maximum.
+- Nicht erprobt: ein Suchlauf, der von Anfang bis Ende mit dem Verfahren ab 0.30.0 läuft; die Folgeschritte "CO tiefer"
+  und "Taktgrenze"; Minimum und Niedrig als Mittel gegen Einfrieren im Leerlauf in diesem Verfahren.
+- Nicht belegt: dass eine Anhebung im Taktbereich Maximum Abstürze unter wechselnder Last allgemein verhindert (eine
+  bestandene Endprüfung ist ein Hinweis, kein Nachweis); dass der Wecktest im Vortest ein Einfrieren beim Aufwecken
+  zuverlässig auslöst. Ein Absturz im Aufwärmen wird wie einer im Lastwechsel behandelt (Festlegung, kein Messergebnis).
+- Nicht geprüft: ob die Kernnummern im UEFI den Nummern des Programms entsprechen; ob die Taktbereiche den UEFI-Feldern
+  Min bis Max entsprechen; ob im UEFI eingetragene Werte genau so wirken wie zur Laufzeit gesetzte; die Wirkung der
+  Taktgrenze auf das CCD mit V-Cache.
+- Unter Windows nicht geprüft (neu in 0.32.0): Speicherdialog, Blauton über Steuerfolge, neue Ansichten der Punkte 5
+  bis 9. Der Bau des Programms unter Windows ist ebenfalls nicht erprobt.
 
 Für eine spätere Version notiert: Laut CoreCycler-Anleitung zeigen die y-cruncher-Binaries `04-P4P` und
 `19-ZN2 ~ Kagari` auf Ryzen Fehler am schnellsten; die leichte Last verwendet bisher `05-A64 ~ Kasumi`.
@@ -388,7 +389,7 @@ Für eine spätere Version notiert: Laut CoreCycler-Anleitung zeigen die y-crunc
 ## 10. Bauen und Paket
 
 Im Ordner `Quelltext`: `dotnet test tests/CoTuner.Tests -c Release`, dann `sh paket-bauen.sh <version>`. Das
-Skript baut `app\` (portabel) und `CoTuner.exe` (Startprogramm für Windows x64, eingetragener Pfad auf
+Skript baut `app\` (portabel), `Readme.txt` (aus der Erklärung) und `CoTuner.exe` (Startprogramm für Windows x64, eingetragener Pfad auf
 `app\cotuner.dll` angepasst) in den Hauptordner und packt den ganzen Hauptordner als ZIP. Die Testdaten unter
 `tests/CoTuner.Tests/fixtures` sind nachgebildet und so gekennzeichnet.
 
@@ -408,3 +409,9 @@ Skript baut `app\` (portabel) und `CoTuner.exe` (Startprogramm für Windows x64,
   Ablauf getrennt und wird nur berichtet.
 - Suchlogik, Konfiguration, Zustandsdateien und Schreibgrenzen sind unverändert; Läufe aus 0.30.x lassen sich fortsetzen
   (ältere Vermerke ohne Stufe ergeben keine Absturzstelle).
+
+## Ab 0.32.0: nur Anzeige und Texte
+
+- Suchlogik, Schreibgrenzen, Konfiguration und Laufdateien sind gegenüber 0.31.1 unverändert; Läufe ab 0.30.0 lassen sich
+  fortsetzen.
+- Die Versionsnummer steht an zwei Stellen (`Program.Version`, `Directory.Build.props`); ein Test vergleicht sie.

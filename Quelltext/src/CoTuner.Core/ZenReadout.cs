@@ -49,7 +49,7 @@ public sealed record ZenReadout(string CodeName, uint SmuVersion, uint BoostLimi
         yield return string.Create(inv, $"Taktgrenze (Befehl 0x{BoostLimitCommand:X2}): Status 0x{BoostLimitStatus:X8}, Antwort {string.Join(" ", BoostLimitArgs.Select(v => "0x" + v.ToString("X8", inv)))}");
         yield return BoostLimitMHz is { } mhz
             ? string.Create(inv, $"  Gelesene Taktgrenze: {mhz} MHz")
-            : "  Keine plausible Taktgrenze gelesen (Status ungleich 0 oder Wert ausserhalb 1000 bis 8000 MHz).";
+            : "  Keine plausible Taktgrenze gelesen (Status ungleich 0 oder Wert außerhalb 1000 bis 8000 MHz).";
         yield return string.Create(inv, $"Curve Shaper (Befehl 0x{CurveShaperCommand:X2}): Status 0x{CurveShaperStatus:X8}");
         if (CurveShaperStatus != 0)
         {

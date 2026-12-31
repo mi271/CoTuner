@@ -4,8 +4,8 @@ namespace CoTuner.Preflight;
 
 /// <summary>
 /// CO-Schnittstelle des Suchlaufs auf der echten CPU. Lesen über die lesenden Schalter der CLI, Schreiben
-/// ausschliesslich über <see cref="ISmuSingleCoreWriter"/>, also je Kern einzeln und nur im dort fest
-/// eingebauten Umfang. Ein Vektor, der irgendwo ausserhalb dieses Umfangs liegt, wird
+/// ausschließlich über <see cref="ISmuSingleCoreWriter"/>, also je Kern einzeln und nur im dort fest
+/// eingebauten Umfang. Ein Vektor, der irgendwo außerhalb dieses Umfangs liegt, wird
 /// vollständig abgelehnt, bevor der erste Kern geschrieben wird.
 /// Ob ein Schreibvorgang gewirkt hat, entscheidet nicht der Exit-Code, sondern das Zurücklesen im Ablauf.
 /// </summary>
@@ -37,7 +37,7 @@ public sealed class CliSmuPort(ICommandRunner reader, ISmuSingleCoreWriter write
         if (offsets.Count != coreCount) throw new GuardViolationException($"Vektor hat {offsets.Count} statt {coreCount} Werte.");
         for (var core = 0; core < coreCount; core++)
             if (!_allowed(core, offsets[core]))
-                throw new GuardViolationException($"CO-Wert {offsets[core]} auf Kern {core} liegt ausserhalb des zulässigen Umfangs; es wurde nichts geschrieben.");
+                throw new GuardViolationException($"CO-Wert {offsets[core]} auf Kern {core} liegt außerhalb des zulässigen Umfangs; es wurde nichts geschrieben.");
         var current = ReadOffsets();
         for (var core = 0; core < coreCount; core++)
         {

@@ -13,7 +13,7 @@ Sie bringt weitere Pakete mit. Alle Dateien stammen unverändert von nuget.org.
 | System.Management, System.IO.Ports, System.CodeDom | 10.0.x | MIT | https://dot.net/ |
 | Mono.Posix.NETStandard | 1.0.0 | im Paket nur als Verweis angegeben (https://go.microsoft.com/fwlink/?linkid=869050) | |
 
-CoTuner aktiviert in der Bibliothek ausschliesslich die CPU. Die übrigen Pakete werden mitgeliefert,
+CoTuner aktiviert in der Bibliothek ausschließlich die CPU. Die übrigen Pakete werden mitgeliefert,
 weil die Bibliothek sie als Abhängigkeit verlangt; CoTuner ruft sie nicht auf.
 Der Treiber PawnIO gehört nicht zum Paket. Er muss wie bisher separat installiert sein.
 
