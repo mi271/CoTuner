@@ -53,7 +53,7 @@ public class UiTests
             "Maximum +2: Die Endprüfung der CO-Suche ist dort 4 mal abgestürzt (Test 78, 79, 80 und 81), ohne Anhebung.",
             "Kern 11: in Test 88 und 103 im Leerlauf eingefroren, als nur er geweckt war (CO -33). Startwert deshalb -32 statt -38.",
         ]);
-        var lines = Ui.TakeoverLines(plan, @"C:\Tools\CoTuner-0.30.1\runs\tune-20000109-200000", 8).ToList();
+        var lines = Ui.TakeoverLines(plan, @"C:\Tools\CoTuner-0.31.0\runs\tune-20000109-200000", 8).ToList();
         FitsWindow(lines, Ui.Rows - 7); // Titel (2), Einleitung und Leerzeile (2), Tastenzeile (2), Eingabe (1)
         // Je CCD ein Kopf mit acht Kernnummern und darunter genau zwei Wertezeilen; nie 16 Werte in einer Zeile.
         var heads = lines.Where(l => l.Length > 0 && l[0].Text.StartsWith(" CCD", StringComparison.Ordinal)).ToList();

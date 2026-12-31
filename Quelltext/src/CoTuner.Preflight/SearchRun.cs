@@ -891,6 +891,11 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         }
 
         if (state is null) return false;
+        if (CrashSites.Summary(CrashSites.Read(directory)) is { Count: > 0 } siteLines)
+        {
+            output.WriteLine();
+            foreach (var line in siteLines) output.WriteLine(line);
+        }
         if (scatter is not null)
         {
             output.WriteLine();

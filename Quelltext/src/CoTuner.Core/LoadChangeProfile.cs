@@ -76,7 +76,7 @@ public static class LoadChangeProfile
     ///  5. Kurzlasten auf Zweiergruppen (je ein Kern aus jedem CCD) mit kurzen Pausen, bis jeder Kern einmal dran war.
     /// Mit jedem Zyklus rücken die Kerne um eins weiter, damit jeder Kern einmal die erste, allein belastete Stufe ist.
     /// </summary>
-    public static IReadOnlyList<LoadStage> StagesForAllCores(int totalSeconds, int coreCount = 16, int coresPerCcd = 8, int step = 10, int rotate = 0)
+    public static IReadOnlyList<LoadStage> StagesForAllCores(int totalSeconds, int coreCount = 16, int coresPerCcd = 8, int step = 10, int rotate = 0, int shift = 0)
     {
         if (coreCount != 2 * coresPerCcd || coresPerCcd % 4 != 0) throw new ArgumentException("Das Stufenprofil ist für zwei gleich grosse CCDs mit durch 4 teilbarer Kernzahl ausgelegt.");
         var stages = new List<LoadStage>();
@@ -99,7 +99,7 @@ public static class LoadChangeProfile
             var ccd1 = Enumerable.Range(coresPerCcd, coresPerCcd).ToArray();
             var cycleStages = new List<LoadStage>();
             // Messfolge: jeder Kern einmal je Zyklus in einer Zweiergruppe unter schwerer und einmal unter leichter Last.
-            cycleStages.AddRange(MeasurementStages(coreCount, coresPerCcd, cycle));
+            cycleStages.AddRange(MeasurementStages(coreCount, coresPerCcd, cycle, shift));
             // Die vier grossen Folgen wechseln je Test und Zyklus die Reihenfolge, damit auch in kurzen Tests jede einmal vorn steht.
             LoadStage[] big =
             [
@@ -170,13 +170,16 @@ public static class LoadChangeProfile
     /// Threads, Zen-5-Binary), dann alle unter leichter Last (ein Thread, skalarer Test; Entwurfsvorgabe).
     /// Ein Rechenfehler in einer Gruppe ist auf zwei Kerne eingegrenzt.
     /// </summary>
-    public static IReadOnlyList<LoadStage> MeasurementStages(int coreCount = 16, int coresPerCcd = 8, int cycle = 0)
+    public static IReadOnlyList<LoadStage> MeasurementStages(int coreCount = 16, int coresPerCcd = 8, int cycle = 0, int shift = 0)
     {
         int A(int i) => (i + cycle) % coresPerCcd;
         int B(int i) => coresPerCcd + (i + cycle) % coresPerCcd;
+        // Die Reihenfolge der Paare beginnt je Test an anderer Stelle (shift). Das Rechenverfahren bleibt am Paar: So lässt
+        // sich nach mehreren Abstürzen unterscheiden, ob sie am Kernpaar hängen oder an der Stelle im Ablauf.
+        int K(int p) => (p + Math.Max(0, shift)) % coresPerCcd;
         var stages = new List<LoadStage>();
-        for (var k = 0; k < coresPerCcd; k++) stages.Add(new("Kurzlast auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / coresPerCcd) % coresPerCcd)], 0, MeasureSeconds, Tests[(cycle + k) % Tests.Length])], 1));
-        for (var k = 0; k < coresPerCcd; k++) stages.Add(new("Leichte Last auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / coresPerCcd) % coresPerCcd)], 0, LightSeconds, LightTest, Light: true)], 1));
+        for (var p = 0; p < coresPerCcd; p++) { var k = K(p); stages.Add(new("Kurzlast auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / coresPerCcd) % coresPerCcd)], 0, MeasureSeconds, Tests[(cycle + k) % Tests.Length])], 1)); }
+        for (var p = 0; p < coresPerCcd; p++) { var k = K(p); stages.Add(new("Leichte Last auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / coresPerCcd) % coresPerCcd)], 0, LightSeconds, LightTest, Light: true)], 1)); }
         return stages;
     }
 
@@ -185,8 +188,27 @@ public static class LoadChangeProfile
     /// Übergängen dazwischen. Das ist der erste Block der Messfolge eines vollen Tests. Es läuft immer der ganze Block, nicht
     /// nur das Paar des geprüften Kerns: Ein zu tiefer Wert kann sich auch zeigen, während der Kern selbst unbelastet ist.
     /// </summary>
-    public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8, int? wakeCore = null) =>
-        [.. MeasurementStages(coreCount, coresPerCcd).Take(coresPerCcd), .. wakeCore is { } core ? WakeStages(core) : []];
+    public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8, int? wakeCore = null, int shift = 0) =>
+        [.. MeasurementStages(coreCount, coresPerCcd, shift: shift).Take(coresPerCcd), .. wakeCore is { } core ? WakeStages(core) : []];
+
+    /// <summary>Wie oft die Stufe eines erkannten Schwerpunkts zusätzlich am Anfang läuft.</summary>
+    public const int FocusRepeats = 2;
+
+    /// <summary>
+    /// Schwerpunkt: Häufen sich die Abstürze eines Laufs nach der schweren Last auf denselben Kernen, läuft diese Stufe
+    /// zuerst und <see cref="FocusRepeats"/> mal zusätzlich. Ein instabiler Wert zeigt sich so früher. Die übrigen Stufen
+    /// folgen unverändert; es entfällt nichts. Gibt es keine solche Stufe in der Folge, bleibt die Folge, wie sie ist.
+    /// </summary>
+    public static IReadOnlyList<LoadStage> WithFocus(IReadOnlyList<LoadStage> stages, IReadOnlyCollection<int>? focusCores, int repeats = FocusRepeats)
+    {
+        if (focusCores is null || focusCores.Count == 0) return stages;
+        var at = -1;
+        for (var i = 0; i < stages.Count && at < 0; i++)
+            if (stages[i].Layers is [{ Light: false } layer] && layer.Cores.Count == focusCores.Count && layer.Cores.All(focusCores.Contains)) at = i;
+        if (at < 0) return stages;
+        var focus = stages[at] with { Label = "Schwerpunkt: " + stages[at].Label };
+        return [.. Enumerable.Repeat(focus, repeats + 1), .. stages.Where((_, i) => i != at)];
+    }
 
     /// <summary>Wie oft der geprüfte Kern im Vortest aus der Ruhe geweckt wird, und die Ruhe danach in Sekunden.</summary>
     public const int PretestWakes = 4, WakeRestSeconds = 3;

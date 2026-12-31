@@ -114,25 +114,25 @@ public static partial class Program
         Wie ein Test abläuft
 
         Warum so:    Ein Kern kann unter Dauerlast stabil sein und trotzdem einfrieren, wenn die Last
-                     plötzlich steigt oder fällt: Spannung und Takt müssen dann schnell folgen. Bei wenig
-                     Last taktet er außerdem höher als unter Volllast. Ein Test muss deshalb viele
-                     Zustände und vor allem die Übergänge dazwischen durchlaufen.
+                     plötzlich steigt oder fällt. Bei wenig Last taktet er außerdem höher. Ein Test
+                     muss deshalb viele Zustände und vor allem die Übergänge dazwischen durchlaufen.
 
-        Aufwärmen:   Jeder volle Test beginnt mit 2 bis 3 Minuten Volllast. Danach hat der Prozessor
-                     Betriebstemperatur, und die folgenden Lastwechsel treffen ihn warm.
+        Aufwärmen:   Jeder volle Test beginnt mit 2 bis 3 Minuten Volllast, damit der Prozessor warm ist.
 
-        Wechsel:     Der größte Teil sind Lastwechsel, weil die meisten Abstürze dort auftreten; sie
-                     kommen deshalb früh. Je zwei Kerne, einer aus jedem CCD, laufen 12 Sekunden unter
-                     schwerer Last, danach alle Paare unter leichter Last mit höherem Takt. Daraus stammt
-                     auch die Taktmessung. Es folgen Treppen von 1 bis 16 Kernen und zurück sowie Sprünge
-                     zwischen Leerlauf, Teillast und Volllast.
+        Wechsel:     Der größte Teil sind Lastwechsel, weil die meisten Abstürze dort auftreten. Je zwei
+                     Kerne, einer aus jedem CCD, laufen 12 Sekunden unter schwerer Last, danach unter
+                     leichter Last mit höherem Takt; jeder Test beginnt mit einem anderen Paar. Es folgen
+                     Treppen von 1 bis 16 Kernen und Sprünge zwischen Leerlauf, Teillast und Volllast.
+                     Nach einem Absturz steht die Stelle in der Datei absturzstellen.jsonl im Laufordner.
+
+        Häufung:     Folgen mindestens 3 von 3 oder 4 der letzten 5 Abstürze auf die Last desselben
+                     Kernpaars, läuft dieses Paar künftig zuerst und dreimal. Ein instabiler Wert fällt
+                     so früher auf. Der Rest des Tests bleibt; ohne Häufung ändert sich nichts.
 
         Leerlauf:    Die Endprüfung hat danach eine Leerlaufphase, in der alle 15 Sekunden ein Kern kurz
-                     geweckt wird. Das deckt Einfrieren bei sehr niedriger Spannung auf. Welcher Kern
-                     geweckt wird, steht vorher auf dem Datenträger.
+                     geweckt wird. Welcher Kern geweckt wird, steht vorher auf dem Datenträger.
 
-        Volllast:    Am Ende rechnen alle Kerne gleichzeitig. Das prüft Wärme und hohen Strom bei eher
-                     niedrigem Takt und liefert den Volllast-Takt.
+        Volllast:    Am Ende rechnen alle Kerne gleichzeitig; das liefert auch den Volllast-Takt.
 
         Dauer:       Voller Test der CO-Suche 12 Minuten: 2 Aufwärmen, 8 Lastwechsel, 2 Volllast.
                      Endprüfung 60 Minuten: 3 Aufwärmen, 30 Lastwechsel, 15 Leerlauf, 12 Volllast.

@@ -285,7 +285,14 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
     }
 
     /// <summary>Testteil, der für diesen Test zuletzt begonnen wurde; null, wenn nichts vermerkt ist.</summary>
-    public string? InterruptedPart(int trialId) => ReadMarker(markerPath, trialId);
+    public string? InterruptedPart(int trialId)
+    {
+        var part = ReadMarker(markerPath, trialId);
+        // Nach einem Absturz im Lastwechsel wird die Stelle dauerhaft im Laufordner festgehalten (der Vermerk selbst wird vom nächsten Test überschrieben).
+        if (part == PartChange && markerPath is not null && CrashSites.Record(markerPath, trialId) is { } site)
+            output.WriteLine("  Absturzstelle: " + site.Describe());
+        return part;
+    }
 
     /// <summary>Kern, der im Leerlauf gerade geweckt wurde, als dieser Test zuletzt einen Vermerk schrieb; null = keiner oder unbekannt.</summary>
     public int? InterruptedCore(int trialId) => ReadMarkerCore(markerPath, trialId);
@@ -296,7 +303,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         {
             if (path is null || !File.Exists(path)) return null;
             var parts = File.ReadAllText(path).Trim().Split(';');
-            return parts.Length == 3 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) && parts[1] == PartIdle
+            return parts.Length >= 3 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) && parts[1] == PartIdle
                    && int.TryParse(parts[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var core) ? core : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
@@ -308,18 +315,42 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         {
             if (path is null || !File.Exists(path)) return null;
             var parts = File.ReadAllText(path).Trim().Split(';');
-            return parts.Length is 2 or 3 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) ? parts[1] : null;
+            return parts.Length >= 2 && parts[0] == trialId.ToString(System.Globalization.CultureInfo.InvariantCulture) ? parts[1] : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private void Mark(int trialId, string part, int? core = null)
+    /// <summary>Wechselt die Reihenfolge der Kernpaare je Test; der Schwerpunkt aus bisherigen Abstürzen dieses Laufs läuft zuerst.</summary>
+    private IReadOnlyList<LoadStage> Arrange(IReadOnlyList<LoadStage> stages)
+    {
+        if (markerPath is null || CrashSites.Focus(CrashSites.Read(Path.GetDirectoryName(markerPath)!)) is not { } focus) return stages;
+        var arranged = LoadChangeProfile.WithFocus(stages, focus.Cores);
+        if (!ReferenceEquals(arranged, stages))
+            output.WriteLine($"  Schwerpunkt:  {focus.Count} der letzten {focus.Of} Abstürze im Lastwechsel folgten auf die Last auf Kern {string.Join(" und ", focus.Cores)}. Diese Stufe läuft zuerst und {LoadChangeProfile.FocusRepeats} mal zusätzlich.");
+        return arranged;
+    }
+
+    /// <summary>Hält vor und nach jeder Laststufe fest, wo der Lastwechsel steht: Nummer der Stufe, ihre Kerne, Last oder Pause, Kerne der Stufe davor.</summary>
+    private Action<LoadStage, bool> SiteHook(int trialId)
+    {
+        var index = -1;
+        IReadOnlyList<int> previous = [];
+        return (stage, starting) =>
+        {
+            if (starting) index++;
+            var cores = stage.Layers.SelectMany(l => l.Cores).Distinct().OrderBy(c => c).ToList();
+            Mark(trialId, PartChange, null, string.Create(System.Globalization.CultureInfo.InvariantCulture, $";{index + 1};{string.Join('+', cores)};{(starting ? CrashSites.Loading : CrashSites.Pausing)};{string.Join('+', previous)}"));
+            if (!starting) previous = cores;
+        };
+    }
+
+    private void Mark(int trialId, string part, int? core = null, string? site = null)
     {
         if (markerPath is null) return;
         try
         {
             using var fs = new FileStream(markerPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            fs.Write(System.Text.Encoding.UTF8.GetBytes(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{trialId};{part}{(core is { } c ? ";" + c.ToString(System.Globalization.CultureInfo.InvariantCulture) : "")}")));
+            fs.Write(System.Text.Encoding.UTF8.GetBytes(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{trialId};{part}{(core is { } c ? ";" + c.ToString(System.Globalization.CultureInfo.InvariantCulture) : site is null ? "" : ";")}{site}")));
             fs.Flush(flushToDisk: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* ohne Vermerk bleibt der Testteil nach einem Einfrieren unbekannt */ }
@@ -358,16 +389,16 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
     /// </summary>
     private Observation RunPretest(TrialSpec trial)
     {
-        var stages = LoadChangeProfile.PretestStages(coreCount, coresPerCcd, trial.Core);
+        var stages = Arrange(LoadChangeProfile.PretestStages(coreCount, coresPerCcd, trial.Core, shift: trial.Id % coresPerCcd));
         var planned = LoadChangeProfile.NominalSeconds(stages);
         var pairs = stages.Count(s => !s.Layers[0].Light);
         output.WriteLine();
-        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; {pairs} mal schwere Last auf einem Kernpaar, je {LoadChangeProfile.MeasureSeconds} s" +
+        output.WriteLine($"Test {trial.Id}: {Describe(trial)}; {pairs} mal schwere Last auf einem Kernpaar (zuerst Kern {string.Join(" und ", stages[0].Layers[0].Cores)}), je {LoadChangeProfile.MeasureSeconds} s" +
                          (stages.Count > pairs ? $", dann {stages.Count - pairs} mal Aufwecken von Kern {trial.Core} aus der Ruhe" : "") + $", zusammen rund {planned} s");
         output.WriteLine($"  CO-Werte:     {string.Join(",", trial.Vector)}");
         view.Safe(v => { v.TestStarted(trial, Describe(trial), planned); v.Part(PartChange); });
         Mark(trial.Id, PartChange);
-        var finished = Tag(load.RunStages(trial.Id, stages).Observation, PartChange);
+        var finished = Tag(load.RunStages(trial.Id, stages, stageHook: SiteHook(trial.Id)).Observation, PartChange);
         view.Safe(v => v.TestFinished(trial, finished));
         return finished;
     }
@@ -408,11 +439,11 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         if (!first.IsPass) return first;
         var stages = single is { } core
             ? LoadChangeProfile.StagesForCore(core, change, coreCount, coresPerCcd)
-            : LoadChangeProfile.StagesForAllCores(change, coreCount, coresPerCcd, rotate: trial.Id);
+            : Arrange(LoadChangeProfile.StagesForAllCores(change, coreCount, coresPerCcd, rotate: trial.Id, shift: trial.Id % coresPerCcd));
         output.WriteLine($"  Lastwechsel:  {stages.Count} Stufenfolgen, {(single is { } k ? $"Kern {k} im Mittelpunkt" : "alle Kerne")}; erste Folge: Kerne unter Last {stages[0].Levels()}");
         Mark(trial.Id, PartChange);
         view.Safe(v => v.Part(PartChange));
-        var secondRun = load.RunStages(trial.Id, stages, firstAttempt: 2);
+        var secondRun = load.RunStages(trial.Id, stages, firstAttempt: 2, stageHook: SiteHook(trial.Id));
         var second = Tag(secondRun.Observation, PartChange);
         if (second.IsPass && single is null)
         {

@@ -56,6 +56,8 @@ public sealed class SearchRunTests : IDisposable
         /// <summary>Rechenfehler nur unter Teillast: der Prozess rechnet auf diesem Kern, aber nicht auf allen Kernen.</summary>
         public Dictionary<int, int> PartialErrorAt = new();
         public Func<int[], int[], bool> ErrorWhen = (_, _) => false;
+        /// <summary>Einfrieren beim Start einer Last: Kerne dieser Last, tatsächliche CO-Werte.</summary>
+        public Func<int[], int[], bool> FreezeWhen = (_, _) => false;
         public bool ClockFollowsOffset = true;
         /// <summary>Takt eines belasteten Kerns bei CO 0, bevor die Taktgrenze begrenzt.</summary>
         public int ClockBase = 4800;
@@ -116,7 +118,7 @@ public sealed class SearchRunTests : IDisposable
             Interlocked.Increment(ref _running);
             try
             {
-                if (cores.Any(c => FreezeAt.TryGetValue(c, out var f) && _physical[c] <= f) || PlatformFreeze(this)
+                if (cores.Any(c => FreezeAt.TryGetValue(c, out var f) && _physical[c] <= f) || PlatformFreeze(this) || FreezeWhen(cores, _physical)
                     || (inv.BinaryPath == "leicht" && cpus.Length == 1 && IdleFreeze(this))) throw new Freeze();
                 lock (_sync) Binaries.Add($"{inv.BinaryPath}:{cpus.Length}");
                 var all = Loaded;
@@ -531,7 +533,7 @@ public sealed class SearchRunTests : IDisposable
         Assert.True(ok, output);
         // Der Fehler tritt in der Zweiergruppe aus Kern 0 und 8 auf. Im Vortest ist nur Kern 8 abgesenkt: Er ist der Auslöser,
         // ohne weiteren Test zwischen den beiden.
-        Assert.Contains("Vortest, nur Kern 8 auf -8; 8 mal schwere Last auf einem Kernpaar, je 12 s", output);
+        Assert.Matches(@"Vortest, nur Kern 8 auf -8; 8 mal schwere Last auf einem Kernpaar \(zuerst Kern \d+ und \d+\), je 12 s", output);
         var state = new FileCheckpointStore(Path.Combine(_dir, "lauf", "checkpoint.json")).Load()!;
         Assert.Equal(Phase.Done, state.Phase);
         Assert.Equal(new[] { -9, -9, 0, 0, 0, 0, 0, 0, -7, -9, 0, 0, 0, 0, 0, 0 }, state.FinalOffsets);
@@ -607,6 +609,45 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal(1, state.SystemCrashes);
         Assert.Equal(new[] { -9, -7, 0, 0, 0, 0, 0, 0, -9, -9, 0, 0, 0, 0, 0, 0 }, state.FinalOffsets);
         Assert.DoesNotContain(w.Writes.Skip(writesBefore), x => x.Core == 1 && x.Offset <= -8);
+        Assert.All(w.Offsets, v => Assert.Equal(0, v));
+    }
+
+    [Fact]
+    public void Abstuerze_immer_nach_demselben_Kernpaar_werden_als_Haeufung_erkannt_und_das_Paar_laeuft_danach_zuerst_und_mehrfach()
+    {
+        // Der Rechner friert viermal ein, sobald die Last auf Kern 1 und 9 beginnt und irgendein Kern auf einem neuen, tieferen Wert steht:
+        // unabhängig davon, welcher Kern gerade geprüft wird. Die Reihenfolge der Paare wechselt je Test.
+        var crashes = 0;
+        var w = new World { LoadMs = 150, MsPerSecond = 10 };
+        w.FreezeWhen = (cores, co) => cores.SequenceEqual(new[] { 1, 9 }) && crashes < 4 && co.Min() <= -4 && ++crashes > 0;
+        var (ok, output) = Execute(w, DescentPlan);
+        var all = output;
+        for (var reboots = 0; !ok && reboots < 8; reboots++)
+        {
+            w.Reboot();
+            (ok, output) = Execute(w, null);
+            all += output;
+        }
+        Assert.True(ok, output);
+        Assert.Equal(4, crashes);
+        var sites = CrashSites.Read(Path.Combine(_dir, "lauf"));
+        Assert.Equal(4, sites.Count);
+        // Die Stelle steht im Laufordner: je Absturz Test, Stufe und Kerne. Die Stufe davor oder die Stufe selbst, je nach letztem Messpunkt.
+        Assert.All(sites, s => Assert.True(s.Index >= 1 && s.Cores.Length == 2));
+        Assert.Equal(4, sites.Select(s => s.Trial).Distinct().Count());
+        Assert.Contains("Absturzstelle: Test", all);
+        if (CrashSites.Focus(sites) is { } focus)
+        {
+            // Mit erkannter Häufung beginnt jeder weitere Lastwechsel mit diesem Paar, dreimal hintereinander; es entfällt nichts.
+            Assert.Contains("Schwerpunkt:", all);
+            var key = $"[{string.Join(" ", focus.Cores)}] bei";
+            var loads = w.Loads.ToList();
+            var triple = Enumerable.Range(0, loads.Count - 2).Any(i => loads[i].StartsWith(key) && loads[i + 1].StartsWith(key) && loads[i + 2].StartsWith(key));
+            Assert.True(triple, "Das Paar des Schwerpunkts lief nie dreimal hintereinander.");
+        }
+        // In diesem nachgebildeten Lauf ist die Häufung eindeutig: Alle vier Abstürze passen zum selben Kernpaar.
+        Assert.NotNull(CrashSites.Focus(sites));
+        Assert.Contains("Häufung nach Kernen", all);
         Assert.All(w.Offsets, v => Assert.Equal(0, v));
     }
 

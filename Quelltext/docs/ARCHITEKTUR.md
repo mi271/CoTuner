@@ -391,3 +391,20 @@ Im Ordner `Quelltext`: `dotnet test tests/CoTuner.Tests -c Release`, dann `sh pa
 Skript baut `app\` (portabel) und `CoTuner.exe` (Startprogramm für Windows x64, eingetragener Pfad auf
 `app\cotuner.dll` angepasst) in den Hauptordner und packt den ganzen Hauptordner als ZIP. Die Testdaten unter
 `tests/CoTuner.Tests/fixtures` sind nachgebildet und so gekennzeichnet.
+
+## Ab 0.31.0: Reihenfolge der Kernpaare, Absturzstellen, Häufung
+
+- `LoadChangeProfile.MeasurementStages(…, shift)`: Die Paarstufen (schwer und leicht) beginnen je Test mit einem anderen Paar
+  (`shift` = Testnummer modulo Kerne je CCD). Kerne und Rechenverfahren eines Paars bleiben gleich. Gilt für Vortest und
+  vollen Lastwechsel des Suchlaufs; Messstreuung, Vorprüfung und Stabilitätstest bleiben bei der festen Folge.
+- `testteil.txt` im Lastwechsel: `Test;Lastwechsel;;Stufe;Kerne;L|P;Kerne der Stufe davor`, geschrieben vor dem Start jeder
+  Stufe (L) und nach dem Ende ihrer Last (P). Die Formen `Test;Teil` und `Test;Leerlauf;Kern` gelten weiter.
+- `CrashSites` (`absturzstellen.jsonl` im Laufordner): Beim Fortsetzen nach einem Absturz im Lastwechsel wird die Stelle angehängt
+  (`HardwareStressPort.InterruptedPart`). Stand der Vermerk auf L, zeigt der letzte Messpunkt aber keine Last auf den Kernen der
+  Stufe, ist die Stelle nicht eindeutig: Sie zählt zur Pause nach der Stufe davor und führt die beginnende Stufe als `Other`.
+- Häufung (`CrashSites.Focus`): letzte 5 Stellen, 3 von 3, 4 von 4 oder 4 von 5 bei denselben Kernen; mit nicht eindeutigen
+  Stellen 4 von 4 oder 5 von 5. Dann stellt `LoadChangeProfile.WithFocus` diese Stufe an den Anfang und wiederholt sie zweimal.
+  Es entfällt keine Stufe, ein bestandener Test bedeutet dasselbe wie vorher. `CrashSites.PositionCluster` zählt die Stelle im
+  Ablauf getrennt und wird nur berichtet.
+- Suchlogik, Konfiguration, Zustandsdateien und Schreibgrenzen sind unverändert; Läufe aus 0.30.x lassen sich fortsetzen
+  (ältere Vermerke ohne Stufe ergeben keine Absturzstelle).
