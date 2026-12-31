@@ -1,6 +1,6 @@
-# CoTuner 0.33.0
+# CoTuner 0.34.0
 
-CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
+CoTuner sucht für einen AMD Ryzen 9000 (Sockel AM5, Zen 5) selbstständig je Kern den tiefsten Curve-Optimizer-Wert (CO), der
 seine Tests besteht, prüft das Ergebnis 60 Minuten und stabilisiert es bei Bedarf über den Curve Shaper. Ziel:
 mehr Leistung bei stabilem System. Im UEFI ändert das Programm nichts; am Ende steht ein Blatt mit den Werten zum
 Eintragen.
@@ -15,10 +15,17 @@ dauerhafte Stabilität. Es gibt keine Gewährleistung (siehe `LICENSE`).
 ## Voraussetzungen
 
 **Hardware**
-- AMD Ryzen 9 9950X3D: 16 Kerne mit SMT in zwei CCDs. Auf anderen Prozessoren startet kein Lauf; das Programm
-  meldet, was nicht passt. Geplant ist später die Unterstützung aller Desktop-Prozessoren der Reihe Ryzen 9000.
-- Curve Shaper und Taktgrenze nur auf Ryzen 9000 (Granite Ridge).
-- Die Volllast belegt 16 GB Arbeitsspeicher.
+- AMD Ryzen 9000 für den Sockel AM5 (Zen 5, Granite Ridge) mit 6, 8, 12 oder 16 Kernen, mit und ohne 3D-V-Cache,
+  SMT ein- oder ausgeschaltet. Das Programm liest Modell und Aufbau (CCDs, Kerne je CCD, Threads je Kern) beim
+  Start selbst aus dem Prozessor und richtet Lastprofil, Kernzahl und Speicherbedarf danach.
+- Auf allen anderen Prozessoren startet kein Lauf; das Programm meldet, was nicht passt. Das gilt auch für andere
+  Zen-5-Reihen: Notebook-Prozessoren (auch Ryzen 9000HX), Ryzen AI 300, Threadripper 9000 und EPYC. Gründe stehen in
+  `Quelltext\docs\ARCHITEKTUR.md`, Abschnitt "Ab 0.34.0".
+- **Erprobt ist das Programm nur an einem Ryzen 9 9950X3D.** Auf den anderen Modellen ist es bisher nicht gelaufen;
+  dort ist jede Funktion ungeprüft. Der Suchlauf beginnt auf jedem Modell erst, wenn die Zuordnung der Kerne durch
+  Messung bestätigt ist.
+- Die Volllast belegt 512 MB Arbeitsspeicher je Thread (16 Kerne mit SMT: 16 GB, 6 Kerne mit SMT: 6 GB); dazu
+  müssen 2 GB frei bleiben.
 - Kühlung mit Reserve: Ab 95 °C unterbricht das Programm den Test.
 
 **Installiert sein muss**
@@ -33,8 +40,9 @@ dauerhafte Stabilität. Es gibt keine Gewährleistung (siehe `LICENSE`).
 - Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; der Lauf geht dann von
   diesen Werten aus.
 - Taktgrenze (Boost Override): Standard. Für Endprüfung und Stabilisieren muss der gelesene Wert
-  zwischen 5750 und 5950 MHz liegen, sonst bleibt nur der Suchlauf mit CO.
-- SMT eingeschaltet, alle 16 Kerne aktiv.
+  zwischen 4500 und 5950 MHz im 25-MHz-Raster liegen, sonst bleibt nur der Suchlauf mit CO. Geschrieben wird
+  die Taktgrenze nur im Folgeschritt "Taktgrenze", vom gelesenen Wert bis 200 MHz darüber, nie über 5950 MHz.
+- Alle Kerne des Prozessors aktiv (keine Kernabschaltung im UEFI). SMT darf ein- oder ausgeschaltet sein.
 - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis gilt nur dafür.
 
 Fehlt .NET, schließt sich das Fenster von `CoTuner.exe` unter Umständen sofort. `CoTuner starten.cmd` meldet
@@ -219,7 +227,8 @@ Das Skript schreibt `app\` und `CoTuner.exe` im Hauptordner neu. Ein Bau direkt 
 ## Stand der Erprobung
 
 Die Testsuite prüft die Logik gegen eine nachgebildete CPU. Auf Hardware ist das Programm nur an einem einzelnen
-Ryzen 9 9950X3D erprobt. Dort ist die CO-Suche über alle 16 Kerne gelaufen, auch über viele Abstürze hinweg
+Ryzen 9 9950X3D erprobt; die übrigen unterstützten Modelle (6, 8 und 12 Kerne, ein CCD, SMT aus) kennt bisher nur
+die Testsuite. Auf dem 9950X3D ist die CO-Suche über alle 16 Kerne gelaufen (mit Versionen bis 0.33.0), auch über viele Abstürze hinweg
 fortgesetzt, und die Endprüfung hat mit angehobenem Taktbereich Maximum bestanden. Die CO-Suche stammte dabei aus
 einer früheren Version und wurde übernommen; ein Suchlauf, der von Anfang bis Ende mit dem jetzigen Verfahren läuft,
 steht noch aus. Was im Einzelnen offen ist, steht in `Quelltext\docs\ARCHITEKTUR.md`, Abschnitt 9.

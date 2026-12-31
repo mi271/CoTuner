@@ -71,18 +71,20 @@ public static partial class YCruncherStressConfig
     }
 
     /// <summary>
-    /// Logische Prozessoren eines physischen Kerns bei aktivem SMT. Das y-cruncher-Protokoll eines 16-Kern-Ryzen mit SMT meldet
-    /// "Physical Cores: even{0-30}", also Kern k = logische Prozessoren 2k und 2k+1.
+    /// Logische Prozessoren eines physischen Kerns. Mit SMT (zwei Threads je Kern): Das y-cruncher-Protokoll eines 16-Kern-Ryzen
+    /// meldet "Physical Cores: even{0-30}", also Kern k = logische Prozessoren 2k und 2k+1. Ohne SMT: Kern k = Prozessor k.
+    /// Dass die Threads eines Kerns in der Zählung von Windows nebeneinander liegen, prüft die Erkennung des Aufbaus beim Start.
     /// ANNAHME: Diese Windows-Zählung entspricht der Kernnummer der SMU-CLI. Das ist vor dem ersten
     /// CO-Schreibvorgang gesondert nachzuweisen.
     /// </summary>
-    public static int[] LogicalCpusOfCore(int core, int coreCount)
+    public static int[] LogicalCpusOfCore(int core, int coreCount, int threadsPerCore = 2)
     {
         if (core < 0 || core >= coreCount) throw new GuardViolationException($"Kern {core} existiert nicht.");
-        return [2 * core, 2 * core + 1];
+        if (threadsPerCore is not (1 or 2)) throw new GuardViolationException("Threads je Kern: 1 oder 2.");
+        return [.. Enumerable.Range(threadsPerCore * core, threadsPerCore)];
     }
 
-    public static int[] AllLogicalCpus(int coreCount) => Enumerable.Range(0, 2 * coreCount).ToArray();
+    public static int[] AllLogicalCpus(int coreCount, int threadsPerCore = 2) => Enumerable.Range(0, threadsPerCore * coreCount).ToArray();
 
     /// <summary>
     /// Logische Prozessoren, für die y-cruncher laut Protokoll Speicher angelegt hat (Zeilen "Core N: ...").

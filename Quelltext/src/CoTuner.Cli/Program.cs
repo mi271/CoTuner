@@ -34,6 +34,12 @@ public static partial class Program
             if (args.Length == 0 || args[0] is "help" or "--help" or "-h") return Help();
             if (args[0] == "menu") return MenuCommand(args.Skip(1).ToArray());
             var opt = ParseOptions(args.Skip(1).ToArray());
+            // Aufbau von Hand nur für Vorschau, Plan und Simulation; ein Lauf auf der echten CPU verwendet immer den erkannten.
+            if (opt.TryGetValue("aufbau", out var layoutCode))
+            {
+                if (opt.GetValueOrDefault("start") == "ja") throw new ArgumentException("\"--aufbau\" gilt nicht zusammen mit \"--start ja\": Ein Lauf verwendet den Aufbau, den die CPU meldet.");
+                CpuOverride.Value = CpuLayout.Parse(layoutCode);
+            }
             // Vor jedem Lauf, der etwas startet oder schreibt: passt der Rechner? Sonst hier enden, bevor irgendetwas geschieht.
             if (args[0] is "tune" or "burst-check" or "stability-test" or "stress-check" or "write-test" or "zen-write-test"
                 && opt.GetValueOrDefault("start") == "ja" && OperatingSystem.IsWindows() && SystemProblems() is { Count: > 0 } problems)
@@ -88,8 +94,41 @@ public static partial class Program
             admin = new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException) { /* unbekannt: keine Aussage */ }
-        return SystemRequirements.Check(Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER"), Environment.ProcessorCount,
-            GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, admin);
+        var (cpu, layout, problem) = Detected.Value;
+        return SystemRequirements.Check(cpu, layout, problem, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, admin);
+    }
+
+    private static readonly AsyncLocal<CpuLayout?> CpuOverride = new();
+    private static readonly Lazy<(CpuIdentity? Identity, CpuLayout? Layout, string? Problem)> Detected = new(DetectCpu);
+
+    /// <summary>
+    /// Aufbau des Prozessors, mit dem das Programm arbeitet: unter Windows der aus der CPU gelesene. Ließ er sich nicht lesen,
+    /// lehnt die Systemprüfung jeden Lauf ab; für Anzeigen gilt dann die Vorgabe. Außerhalb von Windows (Entwicklung, Tests,
+    /// Vorschau) gilt die Vorgabe oder der mit "--aufbau" genannte.
+    /// </summary>
+    internal static CpuLayout Cpu => CpuOverride.Value ?? Detected.Value.Layout ?? CpuLayout.Default;
+    internal static CpuIdentity? CpuIdentity => Detected.Value.Identity;
+    /// <summary>Name und Aufbau des Prozessors in einer Zeile, für Plan und Menü.</summary>
+    internal static string CpuLine() => (CpuIdentity?.Name is { Length: > 0 } name ? name + ", " : "") + Cpu.Describe();
+
+    /// <summary>Für Tests: Aufbau für den laufenden Aufruf festlegen (null = wieder der erkannte).</summary>
+    internal static void UseCpu(CpuLayout? layout) => CpuOverride.Value = layout;
+
+    /// <summary>
+    /// Liest Modell und Aufbau über CPUID; verändert nichts außer kurz der eigenen Prozessbindung. Meldet die CPU Granite Ridge
+    /// mit 32 logischen Prozessoren und ließ sich nur der Aufbau nicht lesen, gilt der bis 0.33.0 fest eingebaute (2 CCDs mit
+    /// je 8 Kernen, SMT): Für diese Prozessoren soll sich nichts verschlechtern.
+    /// </summary>
+    private static (CpuIdentity?, CpuLayout?, string?) DetectCpu()
+    {
+        if (!OperatingSystem.IsWindows()) return (null, CpuLayout.Default, null);
+        CpuIdentity? identity = null;
+        try { identity = CpuTopology.ReadIdentity(); }
+        catch (PlatformNotSupportedException) { identity = Core.CpuIdentity.FromProcessorIdentifier(Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")); }
+        var layout = CpuTopology.ReadLayout(out var problem);
+        if (layout is null && identity is { Family: CpuSupport.FamilyZen5, Model: CpuSupport.ModelGraniteRidge } && Environment.ProcessorCount == CpuLayout.Default.LogicalProcessors)
+            layout = CpuLayout.Default;
+        return (identity, layout, problem);
     }
 
     private static int Help()
@@ -102,7 +141,7 @@ public static partial class Program
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
             Taktgrenze liest "zen-read --start ja". Geschrieben werden sie von "zen-write-test --start ja" (nur die Werte des
             Schreibtests) und von "tune --start ja" ab der Endprüfung (Curve Shaper nur angehoben: Taktbereiche Minimum
-            und Niedrig bis +15, Taktbereich Maximum bis +6; Taktgrenze nur im gewählten Folgeschritt, 5750 bis 5950 MHz). "stability-test" und "show" schreiben nichts.
+            und Niedrig bis +15, Taktbereich Maximum bis +6; Taktgrenze nur im gewählten Folgeschritt, vom gelesenen Ausgangswert bis 200 MHz darüber, nie über 5950 MHz). "stability-test" und "show" schreiben nichts.
             Ohne Parameter bedienen: Doppelklick auf "CoTuner.exe" im Hauptordner (fragt nach Administratorrechten, zeigt das
             Auswahlmenü; entspricht "cotuner menu"). Ersatzweg: "CoTuner starten.cmd" (öffnet PowerShell 7, sonst 5.1). Farben im Fenster sind Zusatz und lassen sich mit der Umgebungsvariable NO_COLOR abschalten.
             Scalar und Leistungsgrenzen fasst das Programm nicht an. "dry-run", "compare" und "phase-sim" sind Simulation.
@@ -160,8 +199,8 @@ public static partial class Program
               zen-write-test [--schritt shaper|takt|beide] [--start ja]
                        Schreibtest OHNE Last für Curve Shaper und Taktgrenze:
                        Schritt "shaper": ein Curve-Shaper-Wert (Taktbereich Mittel, niedrige Temperatur) 0 -> -1 -> 0.
-                       Schritt "takt": Taktgrenze 5750 -> 5775 -> 5750 MHz. Standard ist "beide", erst shaper, dann takt.
-                       Jeder Schritt liest vorher, schreibt nur aus dem erwarteten Ausgangszustand (Taktgrenze 5750 MHz,
+                       Schritt "takt": Taktgrenze 25 MHz hinauf und zurück (Ryzen 9 9950X3D: 5750 -> 5775 -> 5750 MHz). Standard ist "beide", erst shaper, dann takt.
+                       Jeder Schritt liest vorher, schreibt nur aus dem erwarteten Ausgangszustand (plausible Taktgrenze,
                        Curve Shaper überall 0), liest zurück und stellt immer zurück. Der Schritt "takt" läuft nur, wenn
                        der Curve Shaper nachweislich auf 0 steht. Andere Werte kann der Befehl nicht schreiben.
                        Ohne "--start ja" nur der Plan. Administrator-Sitzung.
@@ -197,7 +236,7 @@ public static partial class Program
               tune --resume <ordner des laufs|letzter> --folge tiefer|takt --start ja
               tune --uebernehmen <ordner des laufs|letzter> --start ja
               tune --resume <ordner des laufs|letzter> --abschliessen ja --start ja
-                       Abstiegssuche auf der echten CPU über alle 16 Kerne. Startwert je CCD (Option oder
+                       Abstiegssuche auf der echten CPU über alle Kerne. Startwert je CCD (Option oder
                        Abfrage), danach sinken alle noch offenen Kerne nach jeder bestandenen Runde um 2
                        Punkte (--step, 1 bis 5). Nach einem Fehler wird der Wert 1 Punkt über dem Fehlerwert geprüft;
                        er gilt nur, wenn er selbst besteht. Es gibt keine gewählte Untergrenze: Ein Kern sinkt, bis er nicht mehr stabil
@@ -242,7 +281,7 @@ public static partial class Program
               topology Zeigt je logischem Prozessor die APIC-ID (CPUID). Bindet dazu den eigenen Prozess
                        kurz nacheinander an jeden Prozessor; verändert nichts am System.
 
-            Startwerte: dry-run und preflight fragen beim Start den CO-Startwert je CCD ab (CCD0 = Kerne 0 bis 7,
+            Startwerte: dry-run und preflight fragen beim Start den CO-Startwert je CCD ab (bei 16 Kernen: CCD0 = Kerne 0 bis 7,
             CCD1 = Kerne 8 bis 15), wenn weder --start-ccd0/--start-ccd1 noch ein Startwert in der
             Konfiguration angegeben ist. Leere Eingabe = Rückfallwert. Die Werte werden nie geschrieben.
 
@@ -321,6 +360,7 @@ public static partial class Program
             Console.Error.WriteLine("Fehler: Ordner ryzen-smu-cli entspricht nicht dem Manifest; die CLI wird nicht gestartet. Details: cotuner tools");
             return 3;
         }
+        if (cfg.CoreCount != Cpu.CoreCount) Console.WriteLine($"Hinweis: Die Konfiguration nennt {cfg.CoreCount} Kerne, der Prozessor hat {Cpu.CoreCount}.");
         var report = new SmuPreflight(new ProcessCommandRunner(), layout.RyzenSmuCliExe).Run(cfg, scalar);
         Console.WriteLine(report.Text());
         return report.Ok ? 0 : 3;
@@ -489,10 +529,10 @@ public static partial class Program
         }
         if (which != "shaper")
         {
-            Console.WriteLine("  Schritt takt:   lesen; Taktgrenze von 5750 auf 5775 MHz setzen (Befehl 0x70); erneut lesen;");
-            Console.WriteLine("                  wieder auf 5750 MHz setzen; erneut lesen. Läuft nur, wenn der Curve Shaper überall auf 0 steht.");
+            Console.WriteLine("  Schritt takt:   lesen; Taktgrenze um 25 MHz anheben (Befehl 0x70); erneut lesen;");
+            Console.WriteLine("                  wieder auf den gelesenen Wert setzen; erneut lesen. Läuft nur, wenn der Curve Shaper überall auf 0 steht.");
         }
-        Console.WriteLine("Geschrieben wird nur, wenn vorher die Taktgrenze auf 5750 MHz und der Curve Shaper überall auf 0 steht.");
+        Console.WriteLine("Geschrieben wird nur, wenn vorher die Taktgrenze plausibel ist (4500 bis 5950 MHz im 25-MHz-Raster) und der Curve Shaper überall auf 0 steht.");
         Console.WriteLine("Andere Werte als die genannten lehnt das Programm ab. Kein Lasttest, keine Sensorabfrage.");
         Console.WriteLine("Vorher: offene Arbeit speichern.");
         Console.WriteLine("Nicht belegt auf dieser CPU: ob die Schreibbefehle angenommen werden und wie sie wirken. Die Befehle und ihr");
@@ -609,11 +649,11 @@ public static partial class Program
     {
         var layout = Layout(opt);
         var core = int.Parse(opt.GetValueOrDefault("core", "0"), CultureInfo.InvariantCulture);
-        if (core is < 0 or > SmuSingleCoreWriter.MaxCore) throw new ArgumentException("--core außerhalb 0..15.");
+        if (core < 0 || core >= Cpu.CoreCount) throw new ArgumentException($"--core außerhalb 0..{Cpu.CoreCount - 1}.");
         Console.WriteLine("Schreibtest an einem Kern. Dies ist der einzige Befehl, der einen CO-Wert schreibt.");
         Console.WriteLine($"Hauptordner: {layout.Root}");
         Console.WriteLine("Plan:");
-        Console.WriteLine("  1. Version und CO-Werte lesen. Nur wenn alle 16 Kerne auf 0 stehen, geht es weiter.");
+        Console.WriteLine($"  1. Version und CO-Werte lesen. Nur wenn alle {Cpu.CoreCount} Kerne auf 0 stehen, geht es weiter.");
         Console.WriteLine($"  2. Kern {core} auf -1 setzen (ryzen-smu-cli --offset {core}:-1).");
         Console.WriteLine($"  3. Erneut lesen: genau Kern {core} muss auf -1 stehen, alle anderen auf 0.");
         Console.WriteLine($"  4. Kern {core} auf 0 zurückstellen (ryzen-smu-cli --offset {core}:0).");
@@ -636,7 +676,7 @@ public static partial class Program
         Console.WriteLine();
         using var report = new StringWriter();
         var tee = new TeeWriter(Console.Out, report);
-        var ok = new SmuWriteTest(new ProcessCommandRunner(), new SmuSingleCoreWriter(), layout.RyzenSmuCliExe).Run(core, tee);
+        var ok = new SmuWriteTest(new ProcessCommandRunner(), new SmuSingleCoreWriter(), layout.RyzenSmuCliExe, Cpu.CoreCount).Run(core, tee);
         tee.WriteLine();
         tee.WriteLine(ok ? "Gesamtergebnis: Schreibtest bestanden." : "Gesamtergebnis: Schreibtest NICHT bestanden. Bitte die vollständige Ausgabe weitergeben.");
         try
@@ -662,6 +702,7 @@ public static partial class Program
         Console.WriteLine((shortRun ? "Kurzer Suchlauf" : "Abstiegssuche über alle Kerne") + " auf der ECHTEN CPU. Dieser Befehl schreibt CO-Werte" +
                           (shortRun || opt.GetValueOrDefault("phasen", "alle") == "co" ? "." : ", ab der Endprüfung bei Bedarf auch den Curve Shaper.") );
         Console.WriteLine($"Hauptordner: {layout.Root}");
+        Console.WriteLine($"Prozessor:   {CpuLine()}");
         if (resumeDir == "letzter")
         {
             var runs = Path.Combine(layout.Root, "runs");
@@ -723,6 +764,12 @@ public static partial class Program
             return 0;
         }
 
+        // Ein vorhandener Lauf gilt für den Prozessor, auf dem er begonnen wurde. Passt der Aufbau nicht, wird er hier nicht fortgesetzt.
+        if ((resumeDir ?? takeoverDir) is { } existing && ReadPlan(existing) is var old && (old.CcdCount != Cpu.CcdCount || old.CoresPerCcd != Cpu.CoresPerCcd))
+        {
+            Console.Error.WriteLine($"Fehler: Dieser Lauf wurde für {old.CcdCount} CCD mit je {old.CoresPerCcd} Kernen begonnen; dieser Prozessor hat {Cpu.Describe()}. Es wird nichts gestartet.");
+            return 3;
+        }
         var manifest = ToolManifest.Load(layout.ManifestPath);
         foreach (var name in new[] { "ryzen-smu-cli", "y-cruncher" })
         {
@@ -776,10 +823,10 @@ public static partial class Program
         bool ok;
         try
         {
-            var smu = new CliSmuPort(reader, new SmuSingleCoreWriter(), layout.RyzenSmuCliExe);
+            var smu = new CliSmuPort(reader, new SmuSingleCoreWriter(), layout.RyzenSmuCliExe, Cpu.CoreCount);
             var run = new SearchRun(runDir, smu, () => new MonitoredLoad(
                     new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "tune-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
-                    whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view),
+                    whea, sensors, limit, runDir, tee, Cpu.CoreCount, externalAbort: () => cancel, coresPerCcd: Cpu.CoresPerCcd, view: view, threadsPerCore: Cpu.ThreadsPerCore),
                 whea, sensors, tee, Version, platform: OperatingSystem.IsWindows() ? new ZenPlatformPort() : null, view: view);
             try { ok = run.Execute(plan, finishEarly, stopAtNoGain, precheck && plan is { Descent: true }, request); }
             finally { LastTune = (runDir, run.CoRestored, run.PlatformRestored); }
@@ -820,6 +867,7 @@ public static partial class Program
             {
                 plan = new SearchPlan
                 {
+                    CcdCount = Cpu.CcdCount, CoresPerCcd = Cpu.CoresPerCcd, Cores = Cpu.ProbeCores,
                     Minutes = double.Parse(opt.GetValueOrDefault("minutes", "5"), inv),
                     Floor = int.Parse(opt.GetValueOrDefault("floor", "-20"), inv),
                     TemperatureLimitC = limit0, LoadStyle = Style("dauer"),
@@ -832,7 +880,9 @@ public static partial class Program
                 if (floor is < SmuSingleCoreWriter.HardFloor or > -5)
                     throw new ArgumentException($"--floor muss zwischen {SmuSingleCoreWriter.HardFloor} und -5 liegen.");
                 var input = Console.IsInputRedirected ? null : Console.In;
-                plan = SearchPlan.ForDescent(StartFor(0, floor, opt, input), StartFor(1, floor, opt, input), floor) with
+                var starts = new int[Cpu.CcdCount];
+                for (var ccd = 0; ccd < starts.Length; ccd++) starts[ccd] = StartFor(ccd, floor, opt, input);
+                plan = SearchPlan.ForDescent(starts, floor, Cpu) with
                 {
                     Minutes = double.Parse(opt.GetValueOrDefault("minutes", "12"), inv),
                     FinalMinutes = double.Parse(opt.GetValueOrDefault("final-minutes", "60"), inv),
@@ -864,10 +914,10 @@ public static partial class Program
             int.TryParse(text.Trim().Replace('\u2212', '-'), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var v) && v >= floor && v <= 0 ? v : null;
         if (opt.TryGetValue($"start-ccd{ccd}", out var given))
             return Parse(given, floor) ?? throw new ArgumentException($"--start-ccd{ccd}: ganze Zahl zwischen {floor} und 0 erwartet.");
-        if (input is null) throw new ArgumentException("Bitte --start-ccd0 und --start-ccd1 angeben (Startwert je CCD).");
+        if (input is null) throw new ArgumentException(Cpu.CcdCount == 1 ? "Bitte --start-ccd0 angeben (Startwert der Suche)." : "Bitte --start-ccd0 und --start-ccd1 angeben (Startwert je CCD).");
         for (var attempt = 1; attempt <= StartValues.MaxAttempts; attempt++)
         {
-            Console.Write(string.Create(inv, $"Startwert für CCD{ccd} (Kerne {ccd * 8} bis {ccd * 8 + 7}), ganze Zahl zwischen {floor} und 0: "));
+            Console.Write(string.Create(inv, $"Startwert für CCD{ccd} (Kerne {Cpu.FirstCoreOf(ccd)} bis {Cpu.LastCoreOf(ccd)}), ganze Zahl zwischen {floor} und 0: "));
             var line = input.ReadLine() ?? throw new ArgumentException("Eingabe beendet, bevor alle Startwerte angegeben waren.");
             if (Parse(line, floor) is { } v) return v;
             Console.WriteLine("  Ungültig.");
@@ -883,10 +933,10 @@ public static partial class Program
         var core = int.Parse(opt.GetValueOrDefault("core", "0"), inv);
         var limit = double.Parse(opt.GetValueOrDefault("temp-limit", "95"), inv);
         if (seconds is < 30 or > 1800) throw new ArgumentException("--seconds außerhalb 30..1800.");
-        if (core is < 0 or > 15) throw new ArgumentException("--core außerhalb 0..15.");
+        if (core < 0 || core >= Cpu.CoreCount) throw new ArgumentException($"--core außerhalb 0..{Cpu.CoreCount - 1}.");
         if (limit is < 70 or > 100) throw new ArgumentException("--temp-limit außerhalb 70..100.");
-        var all = LoadChangeProfile.StagesForAllCores(seconds);
-        var single = LoadChangeProfile.StagesForCore(core, Math.Max(30, seconds / 2));
+        var all = LoadChangeProfile.StagesForAllCores(seconds, Cpu.CoreCount, Cpu.CoresPerCcd);
+        var single = LoadChangeProfile.StagesForCore(core, Math.Max(30, seconds / 2), Cpu.CoreCount, Cpu.CoresPerCcd);
         LastBurst = null;
         if (opt.GetValueOrDefault("start") != "ja")
         {
@@ -942,7 +992,7 @@ public static partial class Program
         var ok = false;
         var passed = new bool?[3];
         double? hottest = null;
-        double?[] heavy = new double?[16], light = new double?[16];
+        double?[] heavy = new double?[Cpu.CoreCount], light = new double?[Cpu.CoreCount];
         bool? unchanged = null;
         void Note(int step, LoadResult done)
         {
@@ -955,7 +1005,7 @@ public static partial class Program
             string Offsets()
             {
                 var r = reader.Run(layout.RyzenSmuCliExe, ["--get-offsets-terse"], TimeSpan.FromSeconds(30));
-                return r.ExitCode == 0 ? string.Join(",", RyzenSmuCliContract.ParseOffsetsTerse(r.StdOut, 16)) : "nicht lesbar";
+                return r.ExitCode == 0 ? string.Join(",", RyzenSmuCliContract.ParseOffsetsTerse(r.StdOut, Cpu.CoreCount)) : "nicht lesbar";
             }
             var before = Offsets();
             tee.WriteLine("CO-Werte vor dem Test (nur gelesen):  " + before);
@@ -965,7 +1015,7 @@ public static partial class Program
             else
             {
                 var load = new MonitoredLoad(new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "burst-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
-                    whea, sensors, limit, runDir, tee, liveEverySamples: 5, externalAbort: () => cancel, view: view);
+                    whea, sensors, limit, runDir, tee, Cpu.CoreCount, liveEverySamples: 5, externalAbort: () => cancel, coresPerCcd: Cpu.CoresPerCcd, view: view, threadsPerCore: Cpu.ThreadsPerCore);
                 tee.WriteLine();
                 tee.WriteLine($"Schritt 1 von 3: Lastwechsel über alle Kerne, {all.Count} Stufenfolgen ...");
                 var spec1 = new TrialSpec { Id = 1 };
@@ -977,9 +1027,9 @@ public static partial class Program
                 if (first.Observation.IsPass)
                 {
                     string Row(double?[] v) => string.Join(" ", v.Select(x => x is { } m ? m.ToString("F0", inv).PadLeft(5) : "    -"));
-                    heavy = LightLoadClock.PerCore(first.Samples, 16, windows: first.Windows);
-                    light = LightLoadClock.PerCore(first.Samples, 16, windows: first.Windows, light: true);
-                    tee.WriteLine("  Takt je Kern 0 bis 15 in MHz in den Fenstern der Kernpaare. Gewertet sind nur Messpunkte im eingeschwungenen");
+                    heavy = LightLoadClock.PerCore(first.Samples, Cpu.CoreCount, windows: first.Windows);
+                    light = LightLoadClock.PerCore(first.Samples, Cpu.CoreCount, windows: first.Windows, light: true);
+                    tee.WriteLine($"  Takt je Kern 0 bis {Cpu.CoreCount - 1} in MHz in den Fenstern der Kernpaare. Gewertet sind nur Messpunkte im eingeschwungenen");
                     tee.WriteLine("  Zustand, umgerechnet auf die arbeitenden Threads (die Tabelle oben mittelt über beide Threads und die ganze Zeit):");
                     tee.WriteLine("    schwere Last: " + Row(heavy));
                     tee.WriteLine("    leichte Last: " + Row(light));
@@ -999,7 +1049,7 @@ public static partial class Program
                     tee.WriteLine("Schritt 3 von 3: Leerlauf mit kurzem Aufwecken, 60 s ...");
                     var spec3 = new TrialSpec { Id = 3 };
                     view.Safe(v => { v.Stage("Probelauf, Schritt 3 von 3"); v.TestStarted(spec3, "Leerlauf mit kurzem Aufwecken", LoadChangeProfile.NominalSeconds(LoadChangeProfile.IdleStages(60))); v.Part("Leerlauf"); });
-                    second = load.RunStages(3, LoadChangeProfile.IdleStages(60), suffix: "-leerlauf");
+                    second = load.RunStages(3, LoadChangeProfile.IdleStages(60, Cpu.CoreCount), suffix: "-leerlauf");
                     Note(2, second);
                     view.Safe(v => v.TestFinished(spec3, second.Observation));
                 }
@@ -1030,7 +1080,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.33.0";
+    public const string Version = "0.34.0";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1053,7 +1103,7 @@ public static partial class Program
         }
         Console.WriteLine("Stabilitätstest für die im UEFI eingetragenen Werte. Dieser Befehl schreibt NICHTS auf die CPU.");
         Console.WriteLine($"Hauptordner: {layout.Root}");
-        Console.Write(StabilityTest.Plan(minutes));
+        Console.Write(StabilityTest.Plan(minutes, coreCount: Cpu.CoreCount, coresPerCcd: Cpu.CoresPerCcd));
         if (StabilityTest.UnfinishedNote(runs) is { } note)
         {
             Console.WriteLine("ACHTUNG: " + note);
@@ -1102,9 +1152,9 @@ public static partial class Program
             else
             {
                 var load = new MonitoredLoad(new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "stab-" + stamp, lightBinaryPath: layout.YCruncherLightBinary),
-                    whea, sensors, limit, runDir, tee, externalAbort: () => cancel, view: view);
+                    whea, sensors, limit, runDir, tee, Cpu.CoreCount, externalAbort: () => cancel, coresPerCcd: Cpu.CoresPerCcd, view: view, threadsPerCore: Cpu.ThreadsPerCore);
                 var (result, source) = StabilityTest.LatestResult(runs);
-                ok = new StabilityTest(runDir, () => ReadActive(layout), load, tee, view: view).Execute(minutes, result, source);
+                ok = new StabilityTest(runDir, () => ReadActive(layout), load, tee, Cpu.CoreCount, Cpu.CoresPerCcd, view: view).Execute(minutes, result, source);
             }
         }
         finally
@@ -1128,7 +1178,7 @@ public static partial class Program
     {
         var r = new ProcessCommandRunner().Run(layout.RyzenSmuCliExe, ["--get-offsets-terse"], TimeSpan.FromSeconds(30));
         if (r.ExitCode != 0) throw new InvalidOperationException("CO-Werte nicht lesbar (ryzen-smu-cli, Exit-Code " + r.ExitCode + "). Läuft das Fenster mit Administratorrechten?");
-        var co = RyzenSmuCliContract.ParseOffsetsTerse(r.StdOut, 16).ToArray();
+        var co = RyzenSmuCliContract.ParseOffsetsTerse(r.StdOut, Cpu.CoreCount).ToArray();
         try
         {
             var settings = ZenPlatformPort.ToSettings(new ZenStatesReader().Read());
@@ -1302,16 +1352,17 @@ public static partial class Program
     {
         var layout = Layout(opt);
         var inv = CultureInfo.InvariantCulture;
-        var coresText = opt.GetValueOrDefault("cores", "0,8");
+        var coresText = opt.GetValueOrDefault("cores", string.Join(",", Cpu.ProbeCores));
         var options = new StressCheckOptions
         {
             SecondsAllCore = int.Parse(opt.GetValueOrDefault("seconds", "60"), inv),
             SecondsPerCore = int.Parse(opt.GetValueOrDefault("core-seconds", "60"), inv),
+            CoreCount = Cpu.CoreCount, ThreadsPerCore = Cpu.ThreadsPerCore,
             MemoryMiBPerThread = int.Parse(opt.GetValueOrDefault("memory-mb", "512"), inv),
             Cores = coresText switch
             {
                 "none" => [],
-                "all" => Enumerable.Range(0, 16).ToArray(),
+                "all" => Enumerable.Range(0, Cpu.CoreCount).ToArray(),
                 _ => coresText.Split(',').Select(c => int.Parse(c, inv)).ToArray(),
             },
         };
@@ -1380,7 +1431,7 @@ public static partial class Program
         var adapter = new YCruncherStressAdapter(new YCruncherLauncher(layout.YCruncherDir), layout.YCruncherZen5Binary, runDir, "stress-" + stamp);
         using var report = new StringWriter();
         var tee = new TeeWriter(Console.Out, report);
-        var ok = new StressCheck(adapter, new ProcessCommandRunner(), layout.RyzenSmuCliExe, whea: new WheaMonitor(new EventLogQueryRunner()),
+        var ok = new StressCheck(adapter, new ProcessCommandRunner(), layout.RyzenSmuCliExe, Cpu.CoreCount, whea: new WheaMonitor(new EventLogQueryRunner()),
             sensors: sensors, temperatureLimitC: limit, sensorDirectory: runDir).Run(steps, tee);
         tee.WriteLine();
         tee.WriteLine(ok ? "Gesamtergebnis: Adapter funktioniert, alle Schritte bestanden." : "Gesamtergebnis: NICHT in Ordnung. Bitte Ausgabe und Ordner der Ablage weitergeben.");
@@ -1473,7 +1524,7 @@ public static partial class Program
 
     private static Dictionary<string, string> ParseOptions(string[] args)
     {
-        var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen", "vorpruefung", "folge", "uebernehmen" };
+        var known = new HashSet<string> { "scenario", "config", "seed", "seeds", "strategy", "out", "root", "scalar", "seconds", "core-seconds", "cores", "memory-mb", "start", "start-ccd0", "start-ccd1", "aufbau", "days", "samples", "temp-limit", "sensors", "raw", "core", "minutes", "floor", "resume", "load", "final-minutes", "step", "kurz", "min-gain", "schritt", "phasen", "vorpruefung", "folge", "uebernehmen" };
         known.Add("elevated");
         known.UnionWith(["anzeige", "ansicht", "seite", "dir", "abschliessen", "taktregel"]);
         var d = new Dictionary<string, string>();

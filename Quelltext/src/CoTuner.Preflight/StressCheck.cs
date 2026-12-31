@@ -9,6 +9,7 @@ public sealed record StressCheckStep(string Label, StressRequest Request);
 public sealed record StressCheckOptions
 {
     public int CoreCount { get; init; } = 16;
+    public int ThreadsPerCore { get; init; } = 2;
     public int SecondsAllCore { get; init; } = 60;
     public int SecondsPerCore { get; init; } = 60;
     /// <summary>Physische Kerne für die Einzeltests; leer = kein Einzeltest.</summary>
@@ -33,14 +34,14 @@ public sealed class StressCheck(YCruncherStressAdapter adapter, ICommandRunner s
         var seconds = o.SecondsAllCore;
         if (seconds > 0)
         {
-            var cpus = YCruncherStressConfig.AllLogicalCpus(o.CoreCount);
+            var cpus = YCruncherStressConfig.AllLogicalCpus(o.CoreCount, o.ThreadsPerCore);
             steps.Add(new StressCheckStep("Volllast, alle logischen Prozessoren", Request(cpus, seconds)));
         }
         seconds = o.SecondsPerCore;
         foreach (var core in o.Cores)
         {
-            var cpus = YCruncherStressConfig.LogicalCpusOfCore(core, o.CoreCount);
-            steps.Add(new StressCheckStep($"Kern {core} (logische Prozessoren {cpus[0]} und {cpus[1]})", Request(cpus, seconds)));
+            var cpus = YCruncherStressConfig.LogicalCpusOfCore(core, o.CoreCount, o.ThreadsPerCore);
+            steps.Add(new StressCheckStep($"Kern {core} ({(cpus.Length == 1 ? "logischer Prozessor" : "logische Prozessoren")} {string.Join(" und ", cpus)})", Request(cpus, seconds)));
         }
         foreach (var s in steps)
         {

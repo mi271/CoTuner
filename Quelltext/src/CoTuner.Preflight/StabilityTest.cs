@@ -28,9 +28,10 @@ public sealed class StabilityTest(string directory, Func<ActiveValues> readActiv
     public static (int Steady, int Change, int Idle) CycleParts(int cycleSeconds) =>
         (cycleSeconds * 3 / 10, cycleSeconds * 4 / 10, cycleSeconds - cycleSeconds * 3 / 10 - cycleSeconds * 4 / 10);
 
-    public static string Plan(double minutes, int cycleSeconds = 1200)
+    public static string Plan(double minutes, int cycleSeconds = 1200, int coreCount = 16, int coresPerCcd = 8)
     {
         var (steady, change, idle) = CycleParts(cycleSeconds);
+        var stair = LoadChangeProfile.StairText(coreCount, coresPerCcd);
         return string.Create(CultureInfo.InvariantCulture, $"""
               Reiner Stabilitätstest: liest die aktiven Werte und belastet den Rechner. Es wird NICHTS auf die CPU geschrieben,
               weder vor dem Test noch am Ende noch bei einem Abbruch.
@@ -39,7 +40,7 @@ public sealed class StabilityTest(string directory, Func<ActiveValues> readActiv
               2. Zyklen von {cycleSeconds / 60} min, bis {minutes:0.#} min erreicht sind. Je Zyklus:
                    {steady,4} s Volllast auf allen Kernen (schwere Last)
                    {change,4} s Lastwechsel: Kernpaare unter schwerer Last, Kernpaare unter leichter Last (hoher Takt),
-                          Treppe 1-2-4-8-16 Kerne und zurück, Sprünge zwischen Leerlauf, Teillast und Volllast
+                          Treppe {stair} Kerne und zurück, Sprünge zwischen Leerlauf, Teillast und Volllast
                    {idle,4} s Leerlauf mit kurzem Aufwecken eines Kerns alle 15 s
               3. Beim ersten Fehler endet der Test mit Zyklus, Testteil, Lastart, Fehlerart und, wenn zuordenbar, Kern.
               Temperaturgrenze und WHEA-Überwachung wie im Suchlauf. Ein Temperaturabbruch ist kein Stabilitätsfehler.

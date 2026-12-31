@@ -67,9 +67,10 @@ public sealed class SmuPreflight(ICommandRunner runner, string cliPath, TimeSpan
         bool[]? enabled = null;
         if (Call(report, "--get-enabled-cores") is { } enabledOut)
             enabled = Parse(findings, "Kerne", () => RyzenSmuCliContract.ParseEnabledCores(enabledOut));
-        if (enabled is not null && (enabled.Length != cfg.CoreCount || enabled.Any(e => !e)))
+        // Prozessoren mit 6 Kernen je CCD haben 8 Kernplätze je CCD, von denen 2 ab Werk abgeschaltet sind: Es zählt die Zahl der aktiven.
+        if (enabled is not null && enabled.Count(e => e) != cfg.CoreCount)
             findings.Add(new(Severity.Blocker, "Kerne",
-                $"{enabled.Count(e => e)} von {enabled.Length} Kernen aktiv, erwartet {cfg.CoreCount} aktive Kerne."));
+                $"{enabled.Count(e => e)} von {enabled.Length} Kernplätzen aktiv, erwartet {cfg.CoreCount} aktive Kerne."));
 
         int? scalar = null;
         if (Call(report, "--get-pbo-scalar") is { } scalarOut)

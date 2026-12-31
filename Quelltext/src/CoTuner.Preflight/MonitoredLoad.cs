@@ -18,7 +18,7 @@ public sealed record LoadResult(Observation Observation, StressRunResult Run, Se
 /// </summary>
 public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor whea, ISensorSource sensors, double temperatureLimitC,
     string directory, TextWriter output, int coreCount = 16, int memoryMiBPerThread = 512, Func<DateTime>? utcNow = null,
-    TimeSpan? sensorInterval = null, int liveEverySamples = 15, Func<string?>? externalAbort = null, int coresPerCcd = 8, Action<TimeSpan>? pause = null, int millisecondsPerProfileSecond = 1000, IRunView? view = null)
+    TimeSpan? sensorInterval = null, int liveEverySamples = 15, Func<string?>? externalAbort = null, int coresPerCcd = 8, Action<TimeSpan>? pause = null, int millisecondsPerProfileSecond = 1000, IRunView? view = null, int threadsPerCore = 2)
 {
     private readonly Func<DateTime> _now = utcNow ?? (() => DateTime.UtcNow);
     private readonly TimeSpan _interval = sensorInterval ?? TimeSpan.FromSeconds(2);
@@ -67,9 +67,9 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
         finally { recorder?.EndFast(window, Profile(FastLingerSeconds)); }
     }
 
-    public static StressRequest Request(int? singleCore, int seconds, int coreCount, int memoryMiBPerThread)
+    public static StressRequest Request(int? singleCore, int seconds, int coreCount, int memoryMiBPerThread, int threadsPerCore = 2)
     {
-        var cpus = singleCore is { } core ? YCruncherStressConfig.LogicalCpusOfCore(core, coreCount) : YCruncherStressConfig.AllLogicalCpus(coreCount);
+        var cpus = singleCore is { } core ? YCruncherStressConfig.LogicalCpusOfCore(core, coreCount, threadsPerCore) : YCruncherStressConfig.AllLogicalCpus(coreCount, threadsPerCore);
         return new StressRequest
         {
             LogicalCpus = cpus,
@@ -85,7 +85,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
     /// <param name="suffix">Zusatz im Namen der Sensor-CSV, wenn derselbe Test mehrere Dauerlast-Teile hat.</param>
     public LoadResult Run(int id, int? singleCore, int seconds, int attempt = 1, string suffix = "")
     {
-        var request = Request(singleCore, seconds, coreCount, memoryMiBPerThread);
+        var request = Request(singleCore, seconds, coreCount, memoryMiBPerThread, threadsPerCore);
         return Measure(id, suffix, singleCore, abort => OnCores(singleCore is { } one ? [one] : Enumerable.Range(0, coreCount), () => AroundEnd(seconds, () => adapter.Run(id, attempt, request, abort))));
     }
 
@@ -135,7 +135,7 @@ public sealed class MonitoredLoad(YCruncherStressAdapter adapter, WheaMonitor wh
                                 sleep(TimeSpan.FromMilliseconds(100));
                             }
                             // Leichte Last: nur der erste Thread je Kern, damit der Kern möglichst hoch taktet.
-                            var cpus = layer.Cores.SelectMany(c => layer.Light ? [YCruncherStressConfig.LogicalCpusOfCore(c, coreCount)[0]] : YCruncherStressConfig.LogicalCpusOfCore(c, coreCount)).ToArray();
+                            var cpus = layer.Cores.SelectMany(c => layer.Light ? [YCruncherStressConfig.LogicalCpusOfCore(c, coreCount, threadsPerCore)[0]] : YCruncherStressConfig.LogicalCpusOfCore(c, coreCount, threadsPerCore)).ToArray();
                             var request = new StressRequest
                             {
                                 LogicalCpus = cpus, Tests = [layer.Test], SecondsTotal = layer.Seconds, SecondsPerTest = layer.Seconds,
@@ -394,7 +394,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
     /// </summary>
     private Observation RunPretest(TrialSpec trial)
     {
-        var stages = Arrange(LoadChangeProfile.PretestStages(coreCount, coresPerCcd, trial.Core, shift: trial.Id % coresPerCcd));
+        var stages = Arrange(LoadChangeProfile.PretestStages(coreCount, coresPerCcd, trial.Core, shift: trial.Id % (coreCount / 2)));
         var planned = LoadChangeProfile.NominalSeconds(stages);
         var pairs = stages.Count(s => !s.Layers[0].Light);
         output.WriteLine();
@@ -444,7 +444,7 @@ public sealed class HardwareStressPort(MonitoredLoad load, TextWriter output, Lo
         if (!first.IsPass) return first;
         var stages = single is { } core
             ? LoadChangeProfile.StagesForCore(core, change, coreCount, coresPerCcd)
-            : Arrange(LoadChangeProfile.StagesForAllCores(change, coreCount, coresPerCcd, rotate: trial.Id, shift: trial.Id % coresPerCcd));
+            : Arrange(LoadChangeProfile.StagesForAllCores(change, coreCount, coresPerCcd, rotate: trial.Id, shift: trial.Id % (coreCount / 2)));
         output.WriteLine($"  Lastwechsel:  {stages.Count} Stufenfolgen, {(single is { } k ? $"Kern {k} im Mittelpunkt" : "alle Kerne")}; erste Folge: Kerne unter Last {stages[0].Levels()}");
         Mark(trial.Id, PartChange);
         view.Safe(v => v.Part(PartChange));

@@ -5,8 +5,8 @@ namespace CoTuner.Zen;
 
 /// <summary>
 /// Curve Shaper und Taktgrenze der echten CPU für den Suchlauf "tune" (Phasen 2 und 3). Die Schranke steht hier,
-/// unabhängig von der Suchlogik: Curve Shaper nur von -50 bis 0, in den beiden unteren Taktbereichen bis +15, im Taktbereich Maximum bis +6, Taktgrenze nur von 5750 bis 5950 MHz
-/// in 25-MHz-Schritten. Je Taktbereich wird EIN Wert geführt und für alle drei Temperaturstufen gesetzt.
+/// unabhängig von der Suchlogik: Curve Shaper nur von -50 bis 0, in den beiden unteren Taktbereichen bis +15, im Taktbereich Maximum bis +6, Taktgrenze nur vom Ausgangswert
+/// des Laufs bis 200 MHz darüber, nie über 5950 MHz, in 25-MHz-Schritten (<see cref="PlatformConfig.IsBoostAllowed"/>). Je Taktbereich wird EIN Wert geführt und für alle drei Temperaturstufen gesetzt.
 /// Jeder Zugriff öffnet das PawnIO-Modul und schließt es wieder; zwischen den Tests hält dieses Objekt nichts offen.
 /// Ob ein Schreibvorgang gewirkt hat, entscheidet das Zurücklesen im Ablauf, nicht der Status.
 /// </summary>
@@ -17,7 +17,12 @@ public sealed class ZenPlatformPort : IPlatformPort
 
     public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : tier == 4 ? MaxTopLift : 0);
 
-    public static bool IsBoostAllowed(int mhz) => mhz is >= 5750 and <= 5950 && mhz % 25 == 0;
+    /// <summary>Taktgrenze beim Start des Laufs; ohne sie wird nichts geschrieben.</summary>
+    private int? _boostStartMHz;
+
+    public void Anchor(PlatformSettings start) => _boostStartMHz = start.BoostLimitMHz;
+
+    public static bool IsBoostAllowed(int mhz, int startMHz) => PlatformConfig.IsBoostAllowed(mhz, startMHz);
 
     /// <summary>Derselbe Wert für hohe, mittlere und niedrige Temperatur, Bit 7 gesetzt, Taktbereich in den unteren Bits.</summary>
     public static uint ShaperArgument(int tier, int value)
@@ -46,7 +51,8 @@ public sealed class ZenPlatformPort : IPlatformPort
     public void Write(PlatformSettings settings)
     {
         if (settings.Shaper.Length != 5) throw new GuardViolationException("Curve Shaper: erwartet werden fünf Taktbereiche.");
-        if (!IsBoostAllowed(settings.BoostLimitMHz)) throw new GuardViolationException($"Taktgrenze {settings.BoostLimitMHz} MHz ist nicht zulässig; es wurde nichts geschrieben.");
+        if (_boostStartMHz is not { } boostStart) throw new GuardViolationException("Der Ausgangswert der Taktgrenze ist nicht festgelegt; es wurde nichts geschrieben.");
+        if (!IsBoostAllowed(settings.BoostLimitMHz, boostStart)) throw new GuardViolationException($"Taktgrenze {settings.BoostLimitMHz} MHz ist nicht zulässig (Ausgangswert {boostStart} MHz); es wurde nichts geschrieben.");
         for (var tier = 0; tier < 5; tier++)
             if (!IsShaperAllowed(tier, settings.Shaper[tier]))
                 throw new GuardViolationException($"Curve Shaper Taktbereich {tier}: Wert {settings.Shaper[tier]} ist nicht zulässig; es wurde nichts geschrieben.");

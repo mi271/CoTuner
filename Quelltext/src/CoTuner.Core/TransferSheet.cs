@@ -201,7 +201,7 @@ public static class TransferSheet
         }
 
         Heading(sb, "HINWEISE");
-        foreach (var note in Notes)
+        foreach (var note in Notes.Select(n => n.Replace(CcdNote, CcdText(r.Co.Length, coresPerCcd))))
         {
             var first = true;
             foreach (var part in Wrap(note, SheetWidth - 4)) { sb.AppendLine((first ? "  - " : "    ") + part); first = false; }
@@ -212,13 +212,22 @@ public static class TransferSheet
     [
         "Im UEFI sind Vorzeichen und Betrag meist getrennt: -24 bedeutet Vorzeichen \"Negative\" und Betrag 24, +2 bedeutet \"Positive\" und Betrag 2.",
         "Übliche Bezeichnungen bei AMD: \"Curve Optimizer\" (je Kern), \"Curve Shaper\" und \"Max CPU Boost Clock Override\". Namen und Menüpfade deines Mainboards kennt das Programm nicht.",
-        "Kern 0 bis 7 = CCD0, Kern 8 bis 15 = CCD1, gezählt wie in Windows. Nicht geprüft ist, ob das UEFI die Kerne ebenso zählt.",
+        CcdNote + " Nicht geprüft ist, ob das UEFI die Kerne ebenso zählt.",
         "Curve Shaper und Taktgrenze nur zusammen mit den CO-Werten eintragen.",
         "Positive Werte im Curve Shaper geben einem Taktbereich Spannung zurück: Minimum und Niedrig nach einem Einfrieren im Leerlauf, Maximum nach einem Absturz unter wechselnder Last. Dass die fünf Taktbereiche den UEFI-Feldern Min, Low, Med, High und Max entsprechen, ist nur aus einer Quelle belegt.",
         "Nicht belegt ist, dass im UEFI eingetragene Werte genau so wirken wie die im laufenden Windows gesetzten. Deshalb nach dem Eintragen den Stabilitätstest starten (Menüpunkt 5). Menüpunkt 6 vergleicht die aktiven Werte mit diesem Blatt.",
         "Bestanden heißt: in diesem Lauf kein Fehler. Das beweist keine dauerhafte Stabilität. Treten später Fehler auf oder friert der Rechner ein, auf Satz B wechseln.",
         "Die Werte gelten für dieses System in diesem Zustand (Kühlung, UEFI-Version, Leistungsgrenzen, RAM).",
     ];
+
+    private const string CcdNote = "{CCD}";
+
+    /// <summary>"Kern 0 bis 7 = CCD0, Kern 8 bis 15 = CCD1, gezählt wie in Windows." Bei einem CCD nur der Bereich der Kerne.</summary>
+    internal static string CcdText(int coreCount, int coresPerCcd)
+    {
+        if (coresPerCcd < 1 || coreCount <= coresPerCcd) return $"Kern 0 bis {Math.Max(0, coreCount - 1)} liegen in einem CCD, gezählt wie in Windows.";
+        return string.Join(", ", Enumerable.Range(0, (coreCount + coresPerCcd - 1) / coresPerCcd).Select(ccd => $"Kern {ccd * coresPerCcd} bis {Math.Min(coreCount, (ccd + 1) * coresPerCcd) - 1} = CCD{ccd}")) + ", gezählt wie in Windows.";
+    }
 
     private static IEnumerable<string> Wrap(string text, int width)
     {

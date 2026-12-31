@@ -9,6 +9,8 @@ public class ZenWriteTestTests
     private sealed class FakeCpu : IZenTestPort
     {
         public int Boost = 5750;
+        /// <summary>Taktgrenze beim ersten Lesen, wie sie sich der echte Schreibweg merkt.</summary>
+        public int BoostStart = 5750;
         public readonly int[] Low = new int[5];
         public int[] High = new int[5];
         public bool IgnoreWrites, BitSevenInReadback, WrongField;
@@ -32,7 +34,7 @@ public class ZenWriteTestTests
 
         public int WriteBoostLimit(int mhz)
         {
-            Assert.True(ZenStatesTestPort.IsBoostAllowed(mhz));
+            Assert.True(ZenStatesTestPort.IsBoostAllowed(mhz, BoostStart));
             Writes.Add($"takt {mhz}");
             if (Effective()) Boost = mhz;
             return WriteStatus;
@@ -69,8 +71,9 @@ public class ZenWriteTestTests
     }
 
     [Theory]
-    [InlineData(5700, 0)]
-    [InlineData(5775, 0)]
+    [InlineData(5760, 0)]   // nicht im 25-MHz-Raster
+    [InlineData(4400, 0)]   // kein plausibler Ausgangswert
+    [InlineData(5975, 0)]   // über der Obergrenze des Programms
     [InlineData(5750, -3)]
     public void Unerwarteter_Ausgangszustand_es_wird_nichts_geschrieben(int boost, int low)
     {
@@ -148,10 +151,17 @@ public class ZenWriteTestTests
         Assert.False(ZenStatesTestPort.IsShaperAllowed(2, 1));
         Assert.False(ZenStatesTestPort.IsShaperAllowed(1, -1));
         Assert.False(ZenStatesTestPort.IsShaperAllowed(1, 0));
-        Assert.True(ZenStatesTestPort.IsBoostAllowed(5750));
-        Assert.True(ZenStatesTestPort.IsBoostAllowed(5775));
-        Assert.False(ZenStatesTestPort.IsBoostAllowed(5800));
-        Assert.False(ZenStatesTestPort.IsBoostAllowed(5725));
+        Assert.True(ZenStatesTestPort.IsBoostAllowed(5750, 5750));
+        Assert.True(ZenStatesTestPort.IsBoostAllowed(5775, 5750));
+        Assert.False(ZenStatesTestPort.IsBoostAllowed(5800, 5750));
+        Assert.False(ZenStatesTestPort.IsBoostAllowed(5725, 5750));
+        // Andere Modelle haben einen anderen Ausgangswert; erlaubt ist immer nur er selbst und 25 MHz darüber.
+        Assert.True(ZenStatesTestPort.IsBoostAllowed(5450, 5450));
+        Assert.True(ZenStatesTestPort.IsBoostAllowed(5475, 5450));
+        Assert.False(ZenStatesTestPort.IsBoostAllowed(5750, 5450));
+        Assert.False(ZenStatesTestPort.IsBoostAllowed(5975, 5950));   // nie über die Obergrenze des Programms
+        Assert.False(ZenStatesTestPort.IsBoostAllowed(5460, 5460));   // nicht im 25-MHz-Raster
+        Assert.False(ZenStatesTestPort.IsBoostAllowed(3000, 3000));   // kein plausibler Ausgangswert
         // Wie SetCurveShaperMargin.cs der Bibliothek: hoch << 24 | mittel << 16 | niedrig << 8 | Bit 7 | Bereich.
         Assert.Equal(0x0000FF82u, ZenStatesTestPort.ShaperArgument(2, -1));
         Assert.Equal(0x00000082u, ZenStatesTestPort.ShaperArgument(2, 0));

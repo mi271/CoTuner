@@ -21,9 +21,9 @@ public static partial class Program
           - Curve Optimizer: 0 auf allen Kernen. Das Programm prüft das und beginnt sonst nicht.
           - Curve Shaper: Standard (überall 0). Angenommen werden Ausgangswerte von -50 bis 0; der
             Lauf geht dann von diesen Werten aus, und das Ergebnis gilt nur zusammen mit ihnen.
-          - Taktgrenze (Boost Override): Standard. Für Endprüfung und Stabilisieren muss der gelesene
-            Wert zwischen 5750 und 5950 MHz liegen, sonst bleibt nur der Suchlauf mit CO.
-          - SMT eingeschaltet, alle 16 Kerne aktiv (Windows zeigt 32 logische Prozessoren).
+          - Taktgrenze (Boost Override): Standard. Der beim Start gelesene Wert gilt als Ausgangswert;
+            liegt er nicht zwischen 4500 und 5950 MHz im 25-MHz-Raster, bleibt nur der Suchlauf mit CO.
+          - Alle Kerne aktiv (im UEFI keine abgeschaltet). SMT ein oder aus; das Programm erkennt es.
           - Alles Übrige (PBO-Grenzen, RAM, Kühlung) so, wie es später bleiben soll. Das Ergebnis
             gilt nur für diese Einstellungen.
           Für den Stabilitätstest (Menüpunkt 5) gilt das nicht: Er prüft die Werte, die du ins UEFI
@@ -37,9 +37,11 @@ public static partial class Program
           Das Programm braucht Administratorrechte; CoTuner.exe fragt beim Start danach.
 
         HARDWARE
-          Gebaut für den AMD Ryzen 9 9950X3D: 16 Kerne mit SMT in zwei CCDs. Curve Shaper und
-          Taktgrenze nur auf Ryzen 9000 (Granite Ridge). Die Volllast belegt 16 GB Arbeitsspeicher.
-          Auf anderen Prozessoren startet kein Lauf; das Programm meldet dann, was nicht passt.
+          AMD Ryzen 9000 für den Sockel AM5 (Zen 5, Granite Ridge) mit 6, 8, 12 oder 16 Kernen, mit und
+          ohne 3D-V-Cache. Kernzahl, CCDs und SMT liest das Programm beim Start aus der CPU. Erprobt ist
+          es bisher nur an einem Ryzen 9 9950X3D. Die Volllast belegt 512 MB je Thread (16 Kerne mit
+          SMT: 16 GB). Notebook-, Threadripper- und EPYC-Prozessoren und ältere Generationen werden
+          nicht unterstützt: Dort startet kein Lauf; das Programm meldet dann, was nicht passt.
 
         """;
 
@@ -141,24 +143,24 @@ public static partial class Program
     internal const string ExplanationLoads = """
         Volllast, Teillast, wechselnde Last, Leerlauf
 
-        VOLLLAST (alle 16 Kerne, beide Threads)
+        VOLLLAST (alle Kerne, alle Threads)
             Höchster Strom, höchste Temperatur, niedrigster Takt. Zeigt, ob die Spannung bei voller
             Belastung reicht. Die drei schweren Rechenverfahren laufen nacheinander, je 40 bis 120
             Sekunden. Aus der Volllast stammt auch der Volllast-Takt im Ergebnis.
 
         TEILLAST (wenige Kerne)
             Mit weniger belasteten Kernen steigt der Takt. Ein Kern arbeitet dann an einer anderen
-            Stelle seiner Spannungskurve als unter Volllast. Zuerst laufen alle Kernpaare, je ein Kern
-            aus jedem CCD: 12 Sekunden schwere Last, 1 Sekunde Pause, nächstes Paar. Dann alle Paare
-            noch einmal unter leichter Last mit noch höherem Takt. Ein Rechenfehler ist damit auf zwei
-            Kerne eingegrenzt, und der Takt jedes Kerns wird hier gemessen.
+            Stelle seiner Spannungskurve als unter Volllast. Zuerst laufen alle Kernpaare (bei zwei CCDs
+            je ein Kern aus jedem CCD): 12 Sekunden schwere Last, 1 Sekunde Pause, nächstes Paar. Dann
+            alle Paare noch einmal unter leichter Last mit noch höherem Takt. Ein Rechenfehler ist damit
+            auf zwei Kerne eingegrenzt, und der Takt jedes Kerns wird hier gemessen.
 
         WECHSELNDE LAST (der Sprung zählt)
             Bei jedem Sprung muss die Spannung sofort nachkommen. Auf die Kernpaare folgen:
-          - Treppe: 1, 2, 4, 8, 16 Kerne und zurück, alle 10 Sekunden eine Stufe, ohne Pause.
-          - Sprung: aus dem Leerlauf auf alle 16 Kerne und wieder in den Leerlauf.
-          - Teillast und Volllast: 4 Kerne, 16 Kerne, 4 Kerne, Leerlauf.
-          - Volllast und Teillast: 16 Kerne, ein CCD mit 8 Kernen, Leerlauf.
+          - Treppe: 1, 2, 4, 8 Kerne bis zu allen Kernen und zurück, alle 10 Sekunden eine Stufe.
+          - Sprung: aus dem Leerlauf auf alle Kerne und wieder in den Leerlauf.
+          - Teillast und Volllast: 4 Kerne, alle Kerne, 4 Kerne, Leerlauf.
+          - Volllast und Teillast: alle Kerne, die Hälfte der Kerne (bei zwei CCDs ein CCD), Leerlauf.
             Reihenfolge und erstes Kernpaar ändern sich im Suchlauf von Test zu Test.
 
         LEERLAUF (fast keine Last)
@@ -340,7 +342,7 @@ public static partial class Program
         var lines = new List<string>
         {
             line, $"CoTuner {Version}", line, "",
-            "CoTuner sucht für einen AMD Ryzen 9 9950X3D je Kern den tiefsten Curve-Optimizer-Wert, der die Tests besteht,",
+            "CoTuner sucht für AMD Ryzen 9000 (Sockel AM5, Zen 5) je Kern den tiefsten Curve-Optimizer-Wert, der die Tests besteht,",
             "und stabilisiert das Ergebnis bei Bedarf mit dem Curve Shaper. Im UEFI ändert das Programm nichts; am Ende",
             "steht ein Blatt mit den Werten zum Eintragen.",
             "",

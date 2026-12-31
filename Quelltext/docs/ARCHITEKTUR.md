@@ -1,11 +1,11 @@
 # CoTuner: Architektur
 
-Stand: Version 0.33.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.34.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
 
-CoTuner sucht für einen AMD Ryzen 9 9950X3D selbstständig die tiefsten Curve-Optimizer-Werte (CO) je Kern, die
+CoTuner sucht für einen AMD Ryzen 9000 für den Sockel AM5 (Zen 5, Granite Ridge) selbstständig die tiefsten Curve-Optimizer-Werte (CO) je Kern, die
 seine Tests bestehen, prüft das Ergebnis 60 Minuten und hebt bei Bedarf einzelne Taktbereiche des Curve Shapers an, bis
 es stabil ist. Auf Wunsch versucht es danach tiefere CO-Werte oder eine höhere Taktgrenze (Boost Override). Ziel ist
 mehr Leistung bei stabilem System.
@@ -19,9 +19,11 @@ mehr Leistung bei stabilem System.
 - Nicht verändert werden: PBO-Scalar, PPT/TDC/EDC, Kernabschaltung, Energieschema, Treiber, Schutzfunktionen von
   Windows.
 
-**Späteres Ziel, noch nicht umgesetzt:** alle Desktop-Prozessoren der Zen-5-Generation (Ryzen 9000, Granite
-Ridge). Bis dahin lehnt das Programm andere Prozessoren vor dem Start ab (Abschnitt 6). Neue feste Annahmen über
-Kernzahl, CCDs oder Modell sollen nicht hinzukommen; die vorhandenen stehen in Abschnitt 9.
+**Unterstützte Prozessoren (ab 0.34.0):** Ryzen 9000 für den Sockel AM5 mit 6, 8, 12 oder 16 Kernen, ein oder zwei
+CCDs, mit und ohne 3D-V-Cache, SMT an oder aus. Alle anderen Prozessoren lehnt das Programm vor dem Start ab
+(Abschnitt 6), auch die übrigen Zen-5-Reihen. Erprobt ist es nur an einem Ryzen 9 9950X3D. Einzelheiten, Gründe und
+offene Punkte stehen im Abschnitt "Ab 0.34.0". Neue feste Annahmen über Kernzahl, CCDs oder Modell sollen nicht
+hinzukommen.
 
 ## 2. Technik
 
@@ -231,7 +233,7 @@ Ein Test dauert in der Voreinstellung 12 Minuten und besteht aus:
 
 - **Volllast** auf allen Kernen (y-cruncher-Stresstest, 512 MiB je Thread).
 - **Lastwechsel**: Kernpaare nacheinander unter schwerer Last, dann unter leichter, höher taktender Last (je
-  12 s; daraus stammt die Taktmessung), danach Stufenfolgen (1, 2, 4, 8, 16 Kerne und zurück), Sprünge
+  12 s; daraus stammt die Taktmessung), danach Stufenfolgen (bei 16 Kernen 1, 2, 4, 8, 16 Kerne und zurück; bei 12 Kernen bis 12, bei 8 bis 8, bei 6 Kernen 1, 2, 4, 6), Sprünge
   zwischen Leerlauf, Teillast und Volllast.
 - **Leerlauf** (ab Phase 2 und in der Schlussprüfung): kurze leichte Last auf einem Kern, dann Pause.
 
@@ -299,11 +301,11 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 
 | Regel | Umsetzung | Nachweis |
 |---|---|---|
-| Ein einziger Schreibweg für CO | `SmuSingleCoreWriter`: je Aufruf ein Kern, Kern 0 bis 15, Wert -50 bis 0 | Quelltext-Test prüft den Wortlaut der Schranke und dass kein anderer Code Prozesse startet |
-| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15, Bereich Maximum bis +6; `PlatformGuard` begrenzt zusätzlich Curve Shaper plus höchsten CO-Wert auf 0), Taktgrenze 5750 bis 5950 MHz in 25er-Schritten | Quelltext-Test |
+| Ein einziger Schreibweg für CO | `SmuSingleCoreWriter`: je Aufruf ein Kern, Kern 0 bis 15 (zusätzlich nie über die Kernzahl des erkannten Prozessors hinaus), Wert -50 bis 0 | Quelltext-Test prüft den Wortlaut der Schranke und dass kein anderer Code Prozesse startet |
+| Ein einziger Schreibweg für Curve Shaper und Taktgrenze | `ZenPlatformPort`: Curve Shaper -50 bis 0 (zwei unterste Bereiche bis +15, Bereich Maximum bis +6; `PlatformGuard` begrenzt zusätzlich Curve Shaper plus höchsten CO-Wert auf 0), Taktgrenze vom beim Start gelesenen Wert bis 200 MHz darüber in 25er-Schritten, nie über 5950 MHz; ohne gelesenen Ausgangswert wird nichts geschrieben | Quelltext-Test |
 | Jeder gesetzte Wert wird danach gelesen und verglichen | Runner und Ports | Tests mit nachgebildeter SMU, die falsch antwortet |
 | Start nur nach ausdrücklicher Eingabe | Befehle zeigen ohne `--start ja` nur den Plan; das Menü fragt nach "ja" | Tests je Befehl |
-| Kein Start auf unpassendem Rechner | `SystemRequirements`: AMD, Familie 26, 32 logische Prozessoren, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
+| Kein Start auf unpassendem Rechner | `SystemRequirements` mit `CpuSupport`: AMD, Familie 26, Modell Granite Ridge, kein Notebook-Modell, 1 oder 2 CCDs mit je 6 oder 8 Kernen, Aufbau lesbar und gleichmäßig, Arbeitsspeicher, Administratorrechte; geprüft, bevor irgendetwas startet | Tests |
 | Kein Start ohne Überwachung | Sensoren und Ereignisprotokoll müssen lesbar sein | Tests |
 | Hilfsprogramme unverändert | SHA-256 jeder Datei gegen das Manifest, vor dem Suchlauf und mit Menüpunkt 9 | Test gegen das Paket |
 | Keine Systemänderungen | Kein Dienst, kein Autostart, keine Registry, keine Schutzeinstellung, keine Skriptdatei | Quelltext-Test über verbotene Aufrufe |
@@ -311,7 +313,7 @@ y-cruncher-Protokoll als bestanden oder fehlerhaft ausweisen, steht in `YCrunche
 
 Ohne PawnIO endet jeder Lauf mit der Meldung, dass die Sensoren nicht verfügbar sind. Auf einer anderen
 Prozessorgeneration als Granite Ridge werden für Curve Shaper und Taktgrenze keine Befehle gesendet. Steht die
-Taktgrenze beim Start außerhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 und 3 nicht.
+Taktgrenze beim Start außerhalb von 4500 bis 5950 MHz oder nicht im 25-MHz-Raster, beginnen die Phasen 2 und 3 nicht.
 
 ## 7. Bedienung
 
@@ -360,10 +362,12 @@ Taktgrenze beim Start außerhalb von 5750 bis 5950 MHz, beginnen die Phasen 2 un
 
 ## 9. Annahmen und offene Punkte
 
-Feste Annahmen im Quelltext (für das spätere Ziel "alle Zen-5-Desktopmodelle" zu verallgemeinern):
+Feste Annahmen im Quelltext:
 
-- 16 Kerne, SMT an, zwei CCDs mit je 8 Kernen; Kern k hat die logischen Prozessoren 2k und 2k+1.
-- Taktgrenze im Ausgangszustand 5750 MHz, Schreibbereich 5750 bis 5950 MHz.
+- Ein oder zwei CCDs mit je 6 oder 8 Kernen; mit SMT hat Kern k die logischen Prozessoren 2k und 2k+1, ohne SMT den
+  logischen Prozessor k. Kernnummer der SMU = Kernnummer in Windows (wird vor jeder Suche durch Messung geprüft).
+- Taktgrenze im Ausgangszustand zwischen 4500 und 5950 MHz im 25-MHz-Raster; geschrieben wird höchstens 200 MHz über
+  dem gelesenen Wert und nie über 5950 MHz.
 - Wertebereich des Curve Optimizer -50 bis 0, des Curve Shaper -50 bis 0 (unten bis +15, Maximum bis +6; ab 0.30.0 wird nur angehoben).
 - y-cruncher-Binary für Zen 5; 512 MiB je Thread.
 
@@ -429,3 +433,67 @@ Skript baut `app\` (portabel), `Readme.txt` (aus der Erklärung) und `CoTuner.ex
   von, nach), dann die übrigen Stufen. Es entfällt keine Stufe. Fehlt eine der beiden Stufen in der Folge, bleibt sie unverändert.
 - Grenze: Die Reihenfolge der Paare wechselt zyklisch, das folgende Paar eines Paars ist deshalb fast immer dasselbe. Ende des
   einen und Beginn des anderen Paars lassen sich so nicht trennen; nur die Stelle im Ablauf wird davon unabhängig.
+
+## Ab 0.34.0: alle Ryzen 9000 für den Sockel AM5
+
+**Unterstützt:** Familie 1Ah (26), Modell 44h (Granite Ridge), 1 oder 2 CCDs mit je 6 oder 8 Kernen, SMT an oder aus.
+Das sind die Ryzen 9000 mit 6, 8, 12 und 16 Kernen, mit und ohne 3D-V-Cache. Erprobt ist davon nur ein Ryzen 9 9950X3D
+(mit Versionen bis 0.33.0). Auf allen anderen Modellen ist das Programm nie gelaufen; was dort gilt, ist aus Quelltexten
+abgeleitet und an einer nachgebildeten CPU getestet, nicht gemessen.
+
+**Abgelehnt, mit Grund (aus den Quelltexten von ZenStates-Core und ryzen-smu-cli im Paket):**
+
+- Ryzen 9000HX für Notebooks (Fire Range): meldet dasselbe Modell 44h; wird am Namen erkannt (vier Ziffern, dann "HX").
+  Notebooks sind nicht vorgesehen (Kühlung, Akku, herstellerabhängige Grenzen).
+- Ryzen AI 300 und verwandte (Strix Point, Krackan, Strix Halo): ZenStates-Core führt für sie keine Befehle für Curve
+  Shaper und Taktgrenze.
+- Threadripper 9000 (Shimada Peak): keine Befehle für Curve Shaper und zum Lesen der Taktgrenze in ZenStates-Core;
+  ryzen-smu-cli rechnet nur mit höchstens zwei CCDs zu je acht Kernplätzen.
+- EPYC (Turin): Server, nicht vorgesehen; mehr als zwei CCDs.
+- Alles andere: nicht Zen 5.
+
+**Erkennung** (`CpuTopology.ReadIdentity`, `ReadLayout`, `CpuLayout.FromLogical`, `CpuSupport.Check`): Hersteller, Familie,
+Modell und Name aus CPUID (Blatt 0, 1 und 80000002h bis 80000004h); je logischem Prozessor die APIC-ID und daraus Kern
+und gemeinsamer L3-Cache (Blatt 8000001Dh, Unterblatt 3). Ein L3-Cache = ein CCD. Gelesen wird wie beim Befehl
+`topology` mit kurz umgestellter Bindung des eigenen Prozesses; sonst ändert die Erkennung nichts. Verlangt wird ein
+gleichmäßiger Aufbau: gleich viele Kerne je CCD, gleich viele Threads je Kern, logische Prozessoren in der Reihenfolge
+der Kerne. Lässt sich der Aufbau nicht lesen oder ist er ungleichmäßig (zum Beispiel abgeschaltete Kerne), startet kein
+Lauf. Einzige Ausnahme: Granite Ridge mit 32 logischen Prozessoren, dessen Aufbau nicht lesbar ist, gilt als 2 CCDs mit
+je 8 Kernen und SMT, wie bis 0.33.0 fest eingebaut. Die Option `--aufbau 2x6x2` (CCDs x Kerne x Threads) ersetzt die
+Erkennung nur für die Anzeige eines Plans; mit `--start ja` wird sie abgelehnt.
+
+**Was dem Aufbau folgt:**
+
+- Kernzahl überall (`Program.Cpu`); `SearchPlan` trägt `CcdCount` und `CoresPerCcd` und steht so in `lauf.json`. Läufe
+  aus früheren Versionen nennen den Aufbau nicht und gelten als 2 x 8. Ein Lauf wird nur auf einem Prozessor mit
+  demselben Aufbau fortgesetzt oder übernommen. Der Konfigurations-Hash für 16 Kerne ist unverändert.
+- Startwert je CCD: Das Menü fragt so viele Werte ab, wie CCDs erkannt sind.
+- Lastprofil (`LoadChangeProfile`): Kernpaare bestehen aus je einem Kern der unteren und der oberen Hälfte der Kerne. Bei
+  zwei CCDs ist das je ein Kern aus jedem CCD (wie bisher), bei einem CCD liegen beide im selben CCD. Die Treppe endet
+  bei der Kernzahl (6 Kerne: 1, 2, 4, 6; 8: 1, 2, 4, 8; 12: 1, 2, 4, 8, 12; 16: 1, 2, 4, 8, 16). Teillast "halbe Kerne"
+  ist bei zwei CCDs ein CCD. Für 16 Kerne ist das Profil Stufe für Stufe dasselbe wie in 0.33.0 (verglichen).
+- Bindung der Last: mit SMT beide logischen Prozessoren des Kerns, ohne SMT der eine.
+- Speicher: 512 MiB je logischem Prozessor, dazu 2 GiB Reserve als Voraussetzung.
+- Taktgrenze: Der beim Start gelesene Wert ist der Anker (`IPlatformPort.Anchor`); geschrieben wird nur vom Anker bis
+  200 MHz darüber und nie über 5950 MHz. Vor 0.34.0 war der Bereich fest 5750 bis 5950 MHz. `zen-write-test` geht
+  ebenfalls vom gelesenen Wert aus (vorher nur von 5750 MHz) und schreibt gelesenen Wert + 25 MHz und zurück.
+- Übertragungsblatt: Zeile zur Lage der CCDs und Zahl der Spalten folgen dem Aufbau.
+
+**Unverändert für alle Modelle:** Vor der Suche Kernzuordnung durch Messung (CO auf einem Kern senken, Taktgewinn muss
+an diesem Kern erscheinen), Zurücklesen nach jedem Schreiben, Wertebereiche für CO und Curve Shaper, Ende auf den
+Ausgangswerten.
+
+**Offen, nur auf der jeweiligen Hardware zu klären:**
+
+- Ob APIC-IDs und L3-Angaben auf jedem Modell und Mainboard den erwarteten gleichmäßigen Aufbau ergeben. Wenn nicht,
+  startet kein Lauf.
+- Ob ryzen-smu-cli auf Modellen mit 6 Kernen je CCD die Kerne so zählt wie Windows. Dort sind von 8 Kernplätzen je CCD
+  zwei nicht belegt; das Werkzeug zählt laut Quelltext die belegten der Reihe nach. Stimmt die Zählung nicht, scheitert
+  die Kernzuordnung und die Suche beginnt nicht.
+- Ob die Schwelle der Kernzuordnung (Taktgewinn bei gesenktem CO) auf Modellen ohne 3D-V-Cache oder mit kleinerer
+  Taktgrenze erreicht wird. Sie stammt vom 9950X3D. Wird sie nicht erreicht, beginnt die Suche nicht.
+- Ob Taktgrenze und Curve Shaper auf den anderen Modellen im selben Format gelesen und geschrieben werden (dieselbe
+  Befehlstabelle in ZenStates-Core, aber nur am 9950X3D belegt).
+- Betrieb mit ausgeschaltetem SMT und alle Lastprofile für 6, 8 und 12 Kerne: nur an der nachgebildeten CPU gelaufen.
+  Die festen Zeiten und Schwellen des Verfahrens stammen vom 9950X3D.
+- Vorschaubilder im Paket zeigen weiter 16 Kerne.

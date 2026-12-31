@@ -19,6 +19,11 @@ public interface IPlatformPort
 {
     PlatformSettings Read();
     void Write(PlatformSettings settings);
+    /// <summary>
+    /// Nennt dem Schreibweg den Ausgangszustand des Laufs (beim Start gelesen und gespeichert). Die Taktgrenze lässt sich danach
+    /// nur zwischen diesem Wert und <see cref="PlatformConfig.HardMaxBoostRaiseMHz"/> MHz darüber schreiben.
+    /// </summary>
+    void Anchor(PlatformSettings start) { }
 }
 
 public interface IStateStore<T> where T : class
@@ -176,7 +181,26 @@ public sealed record PlatformConfig
 
     public const int HardCoFloor = -50;
     public const int HardShaperFloor = -50;
+    /// <summary>Anzahl der CCDs, für die Mittelung des Takts je CCD. Nicht Teil des Prüfwerts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int CcdCount { get; init; } = 2;
     public const int HardMaxBoostRaiseMHz = 200;
+    /// <summary>
+    /// Höchste Taktgrenze, die das Programm je schreibt, gleich auf welchem Prozessor (bis 0.33.0 die feste Obergrenze 5750 + 200).
+    /// </summary>
+    public const int HardBoostCeilingMHz = 5950;
+    /// <summary>Darunter gilt eine gelesene Taktgrenze nicht als plausibel für einen Ryzen 9000.</summary>
+    public const int HardBoostFloorMHz = 4500;
+    public const int BoostGridMHz = 25;
+
+    /// <summary>
+    /// Ob eine beim Start gelesene Taktgrenze als Ausgangswert taugt: im plausiblen Bereich und im 25-MHz-Raster. Der Wert ist
+    /// je Modell verschieden; das Programm kennt keine Tabelle dafür, sondern arbeitet mit dem, was die CPU meldet.
+    /// </summary>
+    public static bool IsBoostStartPlausible(int mhz) => mhz is >= HardBoostFloorMHz and <= HardBoostCeilingMHz && mhz % BoostGridMHz == 0;
+
+    /// <summary>Ob sich <paramref name="mhz"/> schreiben lässt, wenn der Lauf mit <paramref name="startMHz"/> begonnen hat.</summary>
+    public static bool IsBoostAllowed(int mhz, int startMHz) =>
+        IsBoostStartPlausible(startMHz) && mhz >= startMHz && mhz <= Math.Min(startMHz + HardMaxBoostRaiseMHz, HardBoostCeilingMHz) && mhz % BoostGridMHz == 0;
 
     public IReadOnlyList<string> Validate()
     {
@@ -300,6 +324,8 @@ public sealed class PlatformState
 {
     public int SchemaVersion { get; set; } = 1;
     public string ConfigHash { get; set; } = "";
+    /// <summary>Anzahl der CCDs laut Konfiguration; wird bei jedem Start gesetzt und nicht gespeichert.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int CcdCount { get; set; } = 2;
     public PlatformPhase Phase { get; set; } = PlatformPhase.Baseline;
     public string? HaltDetail { get; set; }
     /// <summary>Gesetzt, wenn der Lauf ohne Stabilitätsergebnis unterbrochen wurde (Temperaturgrenze, Abbruch durch den Benutzer). Fortsetzbar.</summary>
@@ -1108,7 +1134,7 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
         {
             // Messgröße ist der Takt unter leichter Last je CCD; es zählt das CCD mit dem größeren Gewinn, weil die CCDs
             // eigene Obergrenzen haben können (3D-V-Cache). Fehlt die Messung, zählt der Takt unter schwerer Last auf 2 Kernen.
-            var top = TopPerCcd(o);
+            var top = TopPerCcd(o, s.CcdCount);
             s.BoostBaseTopMHz ??= s.LastTopMHz;
             var perCcd = top is not null && s.LastTopMHz is { } old && old.Length == top.Length
                 ? Enumerable.Range(0, top.Length).Select(i => top[i] is not null && old[i] is not null ? (double?)(top[i]!.Value - old[i]!.Value) : null).ToArray()
@@ -1269,15 +1295,17 @@ public sealed class PlatformOptimizer(PlatformConfig cfg, IEventLog log)
     {
         s.LastFullMHz = o.PerformanceMHz;
         s.LastLightMHz = light;
-        s.LastTopMHz = TopPerCcd(o);
+        s.LastTopMHz = TopPerCcd(o, s.CcdCount);
     }
 
-    private static double?[]? TopPerCcd(Observation o)
+    /// <summary>Mittel des Takts unter leichter Last je CCD; die Kerne eines CCD liegen in der Zählung nebeneinander.</summary>
+    public static double?[]? TopPerCcd(Observation o, int ccdCount = 2)
     {
         if (o.CoreTopMHz is not { Length: > 1 } top) return null;
-        var half = top.Length / 2;
+        var ccds = ccdCount >= 1 && top.Length % ccdCount == 0 ? ccdCount : 1;
+        var size = top.Length / ccds;
         double? Mean(IEnumerable<double?> v) { var x = v.Where(a => a is not null).Select(a => a!.Value).ToArray(); return x.Length > 0 ? x.Average() : null; }
-        double?[] result = [Mean(top.Take(half)), Mean(top.Skip(half))];
+        double?[] result = [.. Enumerable.Range(0, ccds).Select(c => Mean(top.Skip(c * size).Take(size)))];
         return result.All(v => v is null) ? null : result;
     }
 
@@ -1311,11 +1339,13 @@ public sealed class PlatformRunner(PlatformConfig cfg, ISmuPort smu, IPlatformPo
         {
             if (resume) throw new TunerStartException("Resume angefordert, aber kein Checkpoint vorhanden.");
             state = Start(out restore);
+            state.CcdCount = cfg.CcdCount;
         }
         else
         {
             if (!resume) throw new TunerStartException("Checkpoint vorhanden. Fortsetzen nur mit ausdrücklichem Resume.");
             if (state.ConfigHash != cfg.Hash()) throw new TunerStartException("Konfiguration weicht vom Checkpoint ab; Resume abgelehnt.");
+            state.CcdCount = cfg.CcdCount;
             state.PausedDetail = null;
             // Erst lesen, was nach der Unterbrechung tatsächlich auf der CPU steht, dann bewerten, dann weiter.
             var foundCo = smu.ReadOffsets();

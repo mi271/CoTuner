@@ -8,8 +8,8 @@ namespace CoTuner.Cli;
 /// <summary>Menü, Ansichten und die Anzeige des Suchlaufs. Die Befehle selbst stehen in Program.cs.</summary>
 public static partial class Program
 {
-    /// <summary>Kerne je CCD für die Anzeige; dieselbe feste Annahme wie im Plan des Suchlaufs.</summary>
-    private const int CoresPerCcd = 8;
+    /// <summary>Kerne je CCD für die Anzeige, aus dem erkannten Aufbau des Prozessors.</summary>
+    private static int CoresPerCcd => Cpu.CoresPerCcd;
 
     /// <summary>Ordner und Zustand des zuletzt in diesem Prozess beendeten Suchlaufs, für die Ergebnisansicht.</summary>
     private static (string RunDir, bool? CoRestored, bool? PlatformRestored)? LastTune;
@@ -389,7 +389,8 @@ public static partial class Program
                     {
                         OpenView("Suchlauf starten", true,
                             "Sucht je Kern den tiefsten stabilen CO-Wert und prüft das Ergebnis 60 Minuten. Besteht die Prüfung nicht,",
-                            "wird mit dem Curve Shaper stabilisiert. Du gibst Umfang und CO-Startwert je CCD an. Danach erscheint der Plan.",
+                            Cpu.CcdCount == 1 ? "wird mit dem Curve Shaper stabilisiert. Du gibst Umfang und CO-Startwert an. Danach erscheint der Plan."
+                                : "wird mit dem Curve Shaper stabilisiert. Du gibst Umfang und CO-Startwert je CCD an. Danach erscheint der Plan.",
                             "Gestartet wird erst, wenn du ihn dort bestätigst. Mit Esc geht es jederzeit zurück zum Menü.");
                         Ui.Section("UMFANG");
                         Ui.Text("[1] alle Schritte: CO-Suche, Endprüfung, bei Bedarf Stabilisieren mit dem Curve Shaper");
@@ -397,15 +398,23 @@ public static partial class Program
                         var scope = AskValid("Umfang", "(Eingabetaste = 1, Esc = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
                         if (scope is null) { leftEarly = true; break; }
                         Ui.Blank();
-                        Ui.Section("CO-STARTWERT JE CCD");
+                        Ui.Section(Cpu.CcdCount == 1 ? "CO-STARTWERT" : "CO-STARTWERT JE CCD");
+                        Ui.Text("Erkannter Prozessor: " + CpuLine());
                         Ui.Text("Die Suche beginnt bei diesem Wert und geht von dort tiefer. Ein Wert nahe an der bekannten Grenze spart " +
                                 "Zeit; 0 ist immer möglich, dauert aber am längsten. Erlaubt: ganze Zahl von -50 bis 0.");
                         bool Start(string a) => int.TryParse(a, NumberStyles.AllowLeadingSign, inv, out var v) && v is >= SmuSingleCoreWriter.HardFloor and <= 0;
                         var error2 = $"Bitte eine ganze Zahl von {SmuSingleCoreWriter.HardFloor} bis 0 eingeben, zum Beispiel -15.";
-                        var ccd0 = AskValid($"Startwert CCD0, Kerne 0 bis {CoresPerCcd - 1}", "(Esc = zurück)", null, Start, error2);
-                        if (ccd0 is null) { leftEarly = true; break; }
-                        var ccd1 = AskValid($"Startwert CCD1, Kerne {CoresPerCcd} bis {2 * CoresPerCcd - 1}", $"(Eingabetaste = {ccd0}, Esc = zurück)", ccd0, Start, error2);
-                        if (ccd1 is null) { leftEarly = true; break; }
+                        var startArgs = new List<string>();
+                        string? firstStart = null;
+                        for (var ccd = 0; ccd < Cpu.CcdCount; ccd++)
+                        {
+                            var label = Cpu.CcdCount == 1 ? $"Startwert, Kerne 0 bis {Cpu.LastCoreOf(0)}" : $"Startwert CCD{ccd}, Kerne {Cpu.FirstCoreOf(ccd)} bis {Cpu.LastCoreOf(ccd)}";
+                            var given = AskValid(label, firstStart is null ? "(Esc = zurück)" : $"(Eingabetaste = {firstStart}, Esc = zurück)", firstStart, Start, error2);
+                            if (given is null) { startArgs.Clear(); break; }
+                            firstStart ??= given;
+                            startArgs.Add($"--start-ccd{ccd}"); startArgs.Add(given);
+                        }
+                        if (startArgs.Count == 0) { leftEarly = true; break; }
                         Ui.Blank();
                         var rule = AskGainRule(stopIsDefault: false);
                         if (rule is null) { leftEarly = true; break; }
@@ -417,7 +426,7 @@ public static partial class Program
                         Ui.Text("[2] überspringen");
                         var pre = AskValid("Vorprüfung", "(Eingabetaste = 1, Esc = zurück)", "1", a => a is "1" or "2", "Bitte 1 oder 2 eingeben.");
                         if (pre is null) { leftEarly = true; break; }
-                        string[] command = Root("tune", "--start-ccd0", ccd0, "--start-ccd1", ccd1, "--phasen", scope == "2" ? "co" : "alle", "--taktregel", rule, "--vorpruefung", pre == "1" ? "ja" : "nein");
+                        string[] command = Root(["tune", .. startArgs, "--phasen", scope == "2" ? "co" : "alle", "--taktregel", rule, "--vorpruefung", pre == "1" ? "ja" : "nein"]);
                         var plan = BuildTunePlan(ParseOptions(command[1..]));
                         while (true)
                         {
@@ -602,6 +611,8 @@ public static partial class Program
     /// </summary>
     private static int UiDemoCommand(Dictionary<string, string> opt)
     {
+        // Die Vorschau zeigt künstliche Werte eines Prozessors mit 2 CCDs zu je 8 Kernen, gleich auf welchem Rechner sie läuft.
+        UseCpu(CpuLayout.Default);
         var inv = CultureInfo.InvariantCulture;
         var which = opt.GetValueOrDefault("ansicht", "start");
         var plan = SearchPlan.ForDescent(-18, -18, SmuSingleCoreWriter.HardFloor) with

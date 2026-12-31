@@ -69,34 +69,39 @@ public static class LoadChangeProfile
     /// Mehrstufige Lastwechsel über alle Kerne, Entwurfsvorgabe: Übergänge zwischen
     /// Leerlauf, Teillaststufen und Volllast in beide Richtungen. Ein Zyklus besteht aus
     ///  0. (zuerst, damit sie auch in kurzen Runden vollständig laufen) Kurzlasten auf Zweiergruppen, siehe 5.;
-    ///  1. Treppe: 1, 2, 4, 8, 16 Kerne und wieder zurück, ohne Leerlauf dazwischen;
+    ///  1. Treppe: 1, 2, 4, 8 Kerne und so weiter bis alle Kerne, und wieder zurück, ohne Leerlauf dazwischen;
     ///  2. Sprung Leerlauf, Volllast, Leerlauf;
     ///  3. Teillast (4 Kerne), Volllast, Teillast, Leerlauf;
-    ///  4. Volllast, Teillast (ein CCD), Leerlauf;
-    ///  5. Kurzlasten auf Zweiergruppen (je ein Kern aus jedem CCD) mit kurzen Pausen, bis jeder Kern einmal dran war.
+    ///  4. Volllast, Teillast (eine Hälfte der Kerne: bei zwei CCDs ein CCD), Leerlauf;
+    ///  5. Kurzlasten auf Zweiergruppen mit kurzen Pausen, bis jeder Kern einmal dran war.
     /// Mit jedem Zyklus rücken die Kerne um eins weiter, damit jeder Kern einmal die erste, allein belastete Stufe ist.
+    /// Das Profil teilt die Kerne in zwei gleich große Hälften und bildet die Zweiergruppen aus je einem Kern jeder Hälfte.
+    /// Bei zwei CCDs ist eine Hälfte ein CCD (je ein Kern aus jedem CCD), bei einem CCD sind beide Kerne im selben CCD.
+    /// Die Treppe ergibt sich aus der Kernzahl: 16 Kerne 1-2-4-8-16, 12 Kerne 1-2-4-8-12, 8 Kerne 1-2-4-8, 6 Kerne 1-2-4-6.
+    /// <paramref name="coresPerCcd"/> geht nur in die Prüfung ein, dass der Aufbau aus gleich großen CCDs besteht.
     /// </summary>
     public static IReadOnlyList<LoadStage> StagesForAllCores(int totalSeconds, int coreCount = 16, int coresPerCcd = 8, int step = 10, int rotate = 0, int shift = 0)
     {
-        if (coreCount != 2 * coresPerCcd || coresPerCcd % 4 != 0) throw new ArgumentException("Das Stufenprofil ist für zwei gleich große CCDs mit durch 4 teilbarer Kernzahl ausgelegt.");
+        var half = HalfOf(coreCount, coresPerCcd);
         var stages = new List<LoadStage>();
         var used = 0;
         for (var cycle = 0; used < totalSeconds; cycle++)
         {
-            int A(int i) => (i + cycle) % coresPerCcd;                  // Kern in CCD0, je Zyklus verschoben
-            int B(int i) => coresPerCcd + (i + cycle) % coresPerCcd;     // Kern in CCD1
+            int A(int i) => (i + cycle) % half;            // Kern der ersten Hälfte (bei zwei CCDs: CCD0), je Zyklus verschoben
+            int B(int i) => half + (i + cycle) % half;     // Kern der zweiten Hälfte (bei zwei CCDs: CCD1)
             var t = Tests[cycle % Tests.Length];
-            // Gruppen der Treppe: 1, +1, +2, +4, +8 Kerne
+            // Gruppen der Treppe: 1, +1, +2, +4 Kerne, dann der Rest. Bei kleinen Kernzahlen entfallen die leeren Gruppen.
             var groups = new[]
             {
-                new[] { A(0) }, new[] { B(0) }, new[] { A(1), B(1) }, new[] { A(2), A(3), B(2), B(3) },
-                Enumerable.Range(4, coresPerCcd - 4).SelectMany(i => new[] { A(i), B(i) }).ToArray(),
-            };
+                new[] { A(0) }, new[] { B(0) }, new[] { A(1), B(1) },
+                Enumerable.Range(2, Math.Max(0, Math.Min(half, 4) - 2)).Select(A).Concat(Enumerable.Range(2, Math.Max(0, Math.Min(half, 4) - 2)).Select(B)).ToArray(),
+                Enumerable.Range(4, Math.Max(0, half - 4)).SelectMany(i => new[] { A(i), B(i) }).ToArray(),
+            }.Where(g => g.Length > 0).ToArray();
             var stair = groups.Select((g, j) => new LoadLayer(g, j * step, (2 * (groups.Length - j) - 1) * step, Tests[(cycle + j) % Tests.Length])).ToList();
             var all = Enumerable.Range(0, coreCount).ToArray();
             var four = new[] { A(0), A(1), B(0), B(1) };
-            var ccd0 = Enumerable.Range(0, coresPerCcd).ToArray();
-            var ccd1 = Enumerable.Range(coresPerCcd, coresPerCcd).ToArray();
+            var ccd0 = Enumerable.Range(0, half).ToArray();
+            var ccd1 = Enumerable.Range(half, half).ToArray();
             var cycleStages = new List<LoadStage>();
             // Messfolge: jeder Kern einmal je Zyklus in einer Zweiergruppe unter schwerer und einmal unter leichter Last.
             cycleStages.AddRange(MeasurementStages(coreCount, coresPerCcd, cycle, shift));
@@ -127,6 +132,7 @@ public static class LoadChangeProfile
     public static IReadOnlyList<LoadStage> StagesForCore(int core, int totalSeconds, int coreCount = 16, int coresPerCcd = 8, int step = 10)
     {
         if (core < 0 || core >= coreCount) throw new ArgumentOutOfRangeException(nameof(core));
+        HalfOf(coreCount, coresPerCcd);
         var ccdStart = core / coresPerCcd * coresPerCcd;
         var neighbour = ccdStart + (core - ccdStart + 1) % coresPerCcd;
         var restOfCcd = Enumerable.Range(ccdStart, coresPerCcd).Where(c => c != core && c != neighbour).ToArray();
@@ -142,7 +148,7 @@ public static class LoadChangeProfile
                 new("Kern unter Last, Umgebung nimmt zu und ab", groups.Select((g, j) => new LoadLayer(g, j * step, (2 * (groups.Length - j) - 1) * step, T(j))).ToList(), 4),
             };
             for (var k = 0; k < 3; k++) cycleStages.Add(new("Kurzlast auf dem Kern allein", [new LoadLayer([core], 0, 4, T(k))], 2));
-            if (others.Length > 0)
+            if (coreCount > 2)
                 cycleStages.Add(new("Volllast, dann Kern allein", [new LoadLayer([core], 0, 2 * step, T(1)), new LoadLayer(Enumerable.Range(0, coreCount).Where(c => c != core).ToArray(), 0, step, T(2))], 4));
             foreach (var st in cycleStages)
             {
@@ -166,21 +172,40 @@ public static class LoadChangeProfile
     public const int SettleSeconds = 3;
 
     /// <summary>
-    /// Messfolge für den Takt je Kern: Zweiergruppen (je ein Kern aus jedem CCD), erst alle unter schwerer Last (beide
-    /// Threads, Zen-5-Binary), dann alle unter leichter Last (ein Thread, skalarer Test; Entwurfsvorgabe).
-    /// Ein Rechenfehler in einer Gruppe ist auf zwei Kerne eingegrenzt.
+    /// Messfolge für den Takt je Kern: Zweiergruppen (je ein Kern aus jeder Hälfte der Kerne; bei zwei CCDs je ein Kern aus
+    /// jedem CCD), erst alle unter schwerer Last (alle Threads des Kerns, Zen-5-Binary), dann alle unter leichter Last (ein
+    /// Thread, skalarer Test; Entwurfsvorgabe). Ein Rechenfehler in einer Gruppe ist auf zwei Kerne eingegrenzt.
     /// </summary>
     public static IReadOnlyList<LoadStage> MeasurementStages(int coreCount = 16, int coresPerCcd = 8, int cycle = 0, int shift = 0)
     {
-        int A(int i) => (i + cycle) % coresPerCcd;
-        int B(int i) => coresPerCcd + (i + cycle) % coresPerCcd;
+        var half = HalfOf(coreCount, coresPerCcd);
+        int A(int i) => (i + cycle) % half;
+        int B(int i) => half + (i + cycle) % half;
         // Die Reihenfolge der Paare beginnt je Test an anderer Stelle (shift). Das Rechenverfahren bleibt am Paar: So lässt
         // sich nach mehreren Abstürzen unterscheiden, ob sie am Kernpaar hängen oder an der Stelle im Ablauf.
-        int K(int p) => (p + Math.Max(0, shift)) % coresPerCcd;
+        int K(int p) => (p + Math.Max(0, shift)) % half;
         var stages = new List<LoadStage>();
-        for (var p = 0; p < coresPerCcd; p++) { var k = K(p); stages.Add(new("Kurzlast auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / coresPerCcd) % coresPerCcd)], 0, MeasureSeconds, Tests[(cycle + k) % Tests.Length])], 1)); }
-        for (var p = 0; p < coresPerCcd; p++) { var k = K(p); stages.Add(new("Leichte Last auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / coresPerCcd) % coresPerCcd)], 0, LightSeconds, LightTest, Light: true)], 1)); }
+        for (var p = 0; p < half; p++) { var k = K(p); stages.Add(new("Kurzlast auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / half) % half)], 0, MeasureSeconds, Tests[(cycle + k) % Tests.Length])], 1)); }
+        for (var p = 0; p < half; p++) { var k = K(p); stages.Add(new("Leichte Last auf 2 Kernen", [new LoadLayer([A(k), B((k + cycle / half) % half)], 0, LightSeconds, LightTest, Light: true)], 1)); }
         return stages;
+    }
+
+    /// <summary>Stufen der Treppe aufwärts als Text, zum Beispiel "1-2-4-8-16" oder "1-2-4-6".</summary>
+    public static string StairText(int coreCount, int coresPerCcd, string separator = "-")
+    {
+        var levels = StagesForAllCores(3600, coreCount, coresPerCcd).First(s => s.Layers.Count > 2).Levels().Split('>');
+        return string.Join(separator, levels.Take(levels.Length / 2 + 1));
+    }
+
+    /// <summary>
+    /// Größe einer Hälfte der Kerne und zugleich Zahl der Zweiergruppen. Prüft, wofür die Profile ausgelegt sind: gleich große
+    /// CCDs und eine gerade Kernzahl ab 4.
+    /// </summary>
+    public static int HalfOf(int coreCount, int coresPerCcd)
+    {
+        if (coresPerCcd < 1 || coreCount % coresPerCcd != 0 || coreCount % 2 != 0 || coreCount < 4)
+            throw new ArgumentException("Das Stufenprofil ist für gleich große CCDs und eine gerade Kernzahl ab 4 ausgelegt.");
+        return coreCount / 2;
     }
 
     /// <summary>
@@ -189,7 +214,7 @@ public static class LoadChangeProfile
     /// nur das Paar des geprüften Kerns: Ein zu tiefer Wert kann sich auch zeigen, während der Kern selbst unbelastet ist.
     /// </summary>
     public static IReadOnlyList<LoadStage> PretestStages(int coreCount = 16, int coresPerCcd = 8, int? wakeCore = null, int shift = 0) =>
-        [.. MeasurementStages(coreCount, coresPerCcd, shift: shift).Take(coresPerCcd), .. wakeCore is { } core ? WakeStages(core) : []];
+        [.. MeasurementStages(coreCount, coresPerCcd, shift: shift).Take(coreCount / 2), .. wakeCore is { } core ? WakeStages(core) : []];
 
     /// <summary>Wie oft der Übergang eines erkannten Schwerpunkts zusätzlich am Anfang läuft.</summary>
     public const int FocusRepeats = 2;

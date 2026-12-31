@@ -250,11 +250,20 @@ public class PlatformSearchTests
         Assert.False(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(4, 7));
         Assert.Equal(PlatformConfig.HardTopLiftCeiling, CoTuner.Zen.ZenPlatformPort.MaxTopLift);
         Assert.False(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(3, 1));
-        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5750));
-        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5950));
-        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5975));
-        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5725));
-        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5760));
+        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5750, 5750));
+        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5950, 5750));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5975, 5750));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5725, 5750));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5760, 5750));
+        // Anderes Modell, anderer Ausgangswert: vom gelesenen Wert bis 200 MHz darüber, nie darunter, nie über 5950.
+        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5450, 5450));
+        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5650, 5450));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5675, 5450));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5425, 5450));
+        Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5950, 5850));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5975, 5850));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(4400, 4400));
+        Assert.False(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(5460, 5460));
         // Derselbe Wert für alle drei Temperaturstufen: -3 in Taktbereich 4.
         Assert.Equal(0xFDFDFD84u, CoTuner.Zen.ZenPlatformPort.ShaperArgument(4, -3));
         Assert.Equal(0x00000081u, CoTuner.Zen.ZenPlatformPort.ShaperArgument(1, 0));
@@ -595,9 +604,9 @@ public class PlatformSearchTests
         Assert.Contains("SendRsmuCommand(new Zen5Settings().Rsmu.SMU_MSG_SetBoostLimitFrequencyAllCores, ref args)", port);
         // Wortlaut der Schranke = fester Umfang.
         Assert.Contains("public static bool IsShaperAllowed(int tier, int low) => tier == ZenWriteTest.TestTier && low is 0 or -1;", port);
-        Assert.Contains("public static bool IsBoostAllowed(int mhz) => mhz is 5750 or 5775;", port);
+        Assert.Contains("PlatformConfig.IsBoostStartPlausible(startMHz) && (mhz == startMHz || mhz == startMHz + ZenWriteTest.BoostTestStepMHz) && PlatformConfig.IsBoostAllowed(mhz, startMHz);", port);
         Assert.Contains("if (!IsShaperAllowed(tier, low)) throw", port);
-        Assert.Contains("if (!IsBoostAllowed(mhz)) throw", port);
+        Assert.Contains("if (_boostStartMHz is not { } start || !IsBoostAllowed(mhz, start)) throw", port);
         Assert.Contains("private readonly RyzenSmu _smu = ZenStatesReader.Open();", port);
         foreach (var forbidden in never) Assert.DoesNotContain(forbidden, port);
 
@@ -609,8 +618,12 @@ public class PlatformSearchTests
         Assert.Contains("SendRsmuCommand(ids.SMU_MSG_SetBoostLimitFrequencyAllCores, ref args)", search);
         Assert.Contains("public static bool IsShaperAllowed(int tier, int value) => tier is >= 0 and <= 4 && value >= -50 && value <= (tier <= 1 ? 15 : tier == 4 ? MaxTopLift : 0);", search);
         Assert.Contains("public const int MaxTopLift = 6;", search);
-        Assert.Contains("public static bool IsBoostAllowed(int mhz) => mhz is >= 5750 and <= 5950 && mhz % 25 == 0;", search);
-        Assert.True(search.IndexOf("if (!IsBoostAllowed(settings.BoostLimitMHz)) throw", StringComparison.Ordinal) is var a and > 0 && a < search.IndexOf("ZenStatesReader.Open()", search.IndexOf("public void Write", StringComparison.Ordinal), StringComparison.Ordinal));
+        Assert.Contains("public static bool IsBoostAllowed(int mhz, int startMHz) => PlatformConfig.IsBoostAllowed(mhz, startMHz);", search);
+        Assert.Contains("if (_boostStartMHz is not { } boostStart) throw", search);
+        var core = File.ReadAllText(files.Single(f => Path.GetFileName(f) == "PlatformSearch.cs"));
+        Assert.Contains("public const int HardBoostCeilingMHz = 5950;", core);
+        Assert.Contains("IsBoostStartPlausible(startMHz) && mhz >= startMHz && mhz <= Math.Min(startMHz + HardMaxBoostRaiseMHz, HardBoostCeilingMHz) && mhz % BoostGridMHz == 0;", core);
+        Assert.True(search.IndexOf("if (!IsBoostAllowed(settings.BoostLimitMHz, boostStart)) throw", StringComparison.Ordinal) is var a and > 0 && a < search.IndexOf("ZenStatesReader.Open()", search.IndexOf("public void Write", StringComparison.Ordinal), StringComparison.Ordinal));
         Assert.Contains("if (!IsShaperAllowed(tier, settings.Shaper[tier]))", search);
         foreach (var forbidden in never) Assert.DoesNotContain(forbidden, search);
 

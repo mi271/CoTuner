@@ -19,8 +19,21 @@ public sealed class SearchRunTests : IDisposable
 
     private sealed class World : ICommandRunner, ISmuSingleCoreWriter, IYCruncherLauncher, ISensorSource, IEventLogQuery, IPlatformPort
     {
+        /// <summary>Aufbau der nachgebildeten CPU; ohne Angabe 2 CCDs mit je 8 Kernen und SMT.</summary>
+        public CpuLayout Layout { get; }
+        /// <summary>Taktgrenze nach dem Einschalten (je Modell verschieden).</summary>
+        public int BootBoost { get; }
+
+        public World(CpuLayout? layout = null, int bootBoost = 5750)
+        {
+            Layout = layout ?? CpuLayout.Default;
+            BootBoost = Boost = bootBoost;
+            Offsets = new int[Layout.CoreCount];
+            _physical = new int[Layout.CoreCount];
+        }
+
         // Taktgrenze und Curve Shaper der nachgebildeten CPU; nach dem Ausschalten wieder auf den Ausgangswerten.
-        public int Boost = 5750;
+        public int Boost;
         public int[] Shaper = new int[5];
         public List<PlatformSettings> PlatformWrites { get; } = [];
         public Func<World, bool> PlatformError = _ => false;
@@ -28,6 +41,10 @@ public sealed class SearchRunTests : IDisposable
         /// <summary>Einfrieren beim kurzen Aufwecken eines einzelnen Kerns in der Leerlaufphase.</summary>
         public Func<World, bool> IdleFreeze = _ => false;
         public List<string> Binaries { get; } = [];
+
+        /// <summary>Ausgangswert der Taktgrenze, den der Lauf dem Schreibweg vor dem ersten Schreiben nennen muss.</summary>
+        public int? Anchored { get; private set; }
+        void IPlatformPort.Anchor(PlatformSettings start) => Anchored = start.BoostLimitMHz;
 
         PlatformSettings IPlatformPort.Read()
         {
@@ -38,14 +55,14 @@ public sealed class SearchRunTests : IDisposable
         void IPlatformPort.Write(PlatformSettings settings)
         {
             Assert.False(Busy, "Schreibzugriff auf Taktgrenze und Curve Shaper während eines Lasttests");
-            Assert.True(CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(settings.BoostLimitMHz));
+            Assert.True(Anchored is { } start && CoTuner.Zen.ZenPlatformPort.IsBoostAllowed(settings.BoostLimitMHz, start), "Schreiben ohne festgelegten Ausgangswert oder außerhalb des Bereichs");
             for (var t = 0; t < 5; t++) Assert.True(CoTuner.Zen.ZenPlatformPort.IsShaperAllowed(t, settings.Shaper[t]));
             PlatformWrites.Add(settings);
             Boost = settings.BoostLimitMHz;
             Shaper = (int[])settings.Shaper.Clone();
         }
 
-        public int[] Offsets = new int[16];
+        public int[] Offsets;
         public List<(int Core, int Offset)> Writes { get; } = [];
         public List<string> Loads { get; } = [];
         /// <summary>Welchen Kern die SMU tatsächlich trifft, wenn "Kern k" geschrieben wird.</summary>
@@ -70,7 +87,7 @@ public sealed class SearchRunTests : IDisposable
         private readonly object _sync = new();
         private readonly List<int[]> _active = [];
         private int[] Loaded { get { lock (_sync) return _active.SelectMany(a => a).ToArray(); } }
-        private readonly int[] _physical = new int[16]; // tatsächlicher Zustand je physischem Kern
+        private readonly int[] _physical; // tatsächlicher Zustand je physischem Kern
 
         public CommandResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout)
         {
@@ -93,7 +110,7 @@ public sealed class SearchRunTests : IDisposable
         {
             Array.Clear(Offsets);
             Array.Clear(_physical);
-            Boost = 5750;
+            Boost = BootBoost;
             Array.Clear(Shaper);
             lock (_sync) _active.Clear();
             _running = 0;
@@ -105,7 +122,8 @@ public sealed class SearchRunTests : IDisposable
         {
             var cpus = Regex.Match(File.ReadAllText(inv.ConfigPath), @"LogicalCores : \[([0-9 ]+)\]").Groups[1].Value
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
-            var cores = cpus.Select(c => c / 2).Distinct().ToArray();
+            Assert.All(cpus, c => Assert.InRange(c, 0, Layout.LogicalProcessors - 1));
+            var cores = cpus.Select(c => c / Layout.ThreadsPerCore).Distinct().ToArray();
             var config = File.ReadAllText(inv.ConfigPath);
             var ms = MsPerSecond > 0 ? MsPerSecond * int.Parse(Regex.Match(config, @"SecondsTotal : (\d+)").Groups[1].Value) : LoadMs;
             lock (_sync)
@@ -129,7 +147,7 @@ public sealed class SearchRunTests : IDisposable
                     Thread.Sleep(5);
                 }
                 var failed = cores.Any(c => ErrorAt.TryGetValue(c, out var e) && _physical[c] <= e) || ErrorWhen(all, _physical) || PlatformError(this)
-                             || (cores.Length < 16 && cores.Any(c => PartialErrorAt.TryGetValue(c, out var e) && _physical[c] <= e));
+                             || (cores.Length < Layout.CoreCount && cores.Any(c => PartialErrorAt.TryGetValue(c, out var e) && _physical[c] <= e));
                 var sb = new StringBuilder("\r\nComponent Stress Tester\r\n\r\n  0   Start Stress-Testing!\r\n\r\n\r\nAllocating Memory...\r\n");
                 foreach (var c in cpus) sb.Append($"  Core {c,3}:   512 MiB  node 0 (100%)\r\n");
                 sb.Append("\r\nIteration: 0  Total Elapsed Time: 1.2 seconds  ( 0.020 minutes )\r\n");
@@ -154,16 +172,17 @@ public sealed class SearchRunTests : IDisposable
         public IReadOnlyList<SensorValue> Read()
         {
             var loaded = Loaded;
-            var raw = new List<SensorValue> { new("Temperature", "Core (Tctl/Tdie)", 70), new("Temperature", "CCD1 (Tdie)", 68), new("Temperature", "CCD2 (Tdie)", 60), new("Power", "Package", 120) };
-            for (var k = 0; k < 16; k++)
+            var raw = new List<SensorValue> { new("Temperature", "Core (Tctl/Tdie)", 70), new("Temperature", "CCD1 (Tdie)", 68), new("Power", "Package", 120) };
+            if (Layout.CcdCount > 1) raw.Add(new("Temperature", "CCD2 (Tdie)", 60));
+            for (var k = 0; k < Layout.CoreCount; k++)
             {
                 var on = loaded.Contains(k);
                 raw.Add(new("Clock", $"Core #{k + 1}", 5200));
                 raw.Add(new("Clock", $"Core #{k + 1} (Effective)", on ? Math.Min(Boost - 850, ClockBase - (ClockFollowsOffset ? 10 * _physical[k] : 0) - 20 * Shaper[3]) : 5));
                 raw.Add(new("Power", $"Core #{k + 1} (SMU)", on ? 12 : 0.1));
                 raw.Add(new("Voltage", $"Core #{k + 1} VID", on ? 0.45 : 0.33));
-                raw.Add(new("Load", $"CPU Core #{2 * k + 1}", on ? 100 : 1));
-                raw.Add(new("Load", $"CPU Core #{2 * k + 2}", on ? 100 : 0));
+                raw.Add(new("Load", $"CPU Core #{Layout.ThreadsPerCore * k + 1}", on ? 100 : 1));
+                if (Layout.ThreadsPerCore > 1) raw.Add(new("Load", $"CPU Core #{2 * k + 2}", on ? 100 : 0));
             }
             return raw;
         }
@@ -179,11 +198,11 @@ public sealed class SearchRunTests : IDisposable
         dir ??= Path.Combine(_dir, "lauf");
         var output = new StringWriter();
         var whea = new WheaMonitor(w);
-        var smu = new CliSmuPort(w, w, "cli");
+        var smu = new CliSmuPort(w, w, "cli", w.Layout.CoreCount);
         var n = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.cfg").Length : 0;
         var run = new SearchRun(dir, smu, () => new MonitoredLoad(
-            new YCruncherStressAdapter(w, "x", dir, "t" + n, sleep: _ => { }, lightBinaryPath: "leicht"), whea, w, 95, dir, output,
-            sensorInterval: TimeSpan.FromMilliseconds(15), liveEverySamples: 0, externalAbort: () => w.Cancel, pause: _ => Thread.Sleep(1), millisecondsPerProfileSecond: w.MsPerSecond > 0 ? w.MsPerSecond : 1), whea, w, output, "test", platform: w, view: view);
+            new YCruncherStressAdapter(w, "x", dir, "t" + n, sleep: _ => { }, lightBinaryPath: "leicht"), whea, w, 95, dir, output, w.Layout.CoreCount,
+            sensorInterval: TimeSpan.FromMilliseconds(15), liveEverySamples: 0, externalAbort: () => w.Cancel, coresPerCcd: w.Layout.CoresPerCcd, pause: _ => Thread.Sleep(1), millisecondsPerProfileSecond: w.MsPerSecond > 0 ? w.MsPerSecond : 1, threadsPerCore: w.Layout.ThreadsPerCore), whea, w, output, "test", platform: w, view: view);
         var ok = run.Execute(plan, stopAtNoGain: stopAtNoGain, precheck: precheck, request: request);
         return (ok, output.ToString());
     }
@@ -963,6 +982,107 @@ public sealed class SearchRunTests : IDisposable
         var tests = PlatformCheckpoint().TrialsRun;
         (ok, output) = Execute(w, null);
         Assert.Equal(tests, PlatformCheckpoint().TrialsRun);
+    }
+
+    /// <summary>
+    /// Derselbe Ablauf auf jedem unterstützten Aufbau: Vorprüfung, Kernzuordnung, Messstreuung, CO-Suche mit einem Fehler unter
+    /// Teillast, Endprüfung, Blatt, danach der Folgeschritt Taktgrenze. Die Taktgrenze der nachgebildeten CPU ist je Aufbau eine
+    /// andere; geschrieben wird nur zwischen dem gelesenen Wert und 200 MHz darüber. Die Nachbildung lehnt jeden logischen
+    /// Prozessor ab, den es bei diesem Aufbau nicht gibt.
+    /// </summary>
+    [Theory]
+    [InlineData("1x6x2", 5450)]
+    [InlineData("1x8x2", 5250)]
+    [InlineData("2x6x2", 5650)]
+    [InlineData("2x8x1", 5750)]
+    [InlineData("1x6x1", 5450)]
+    public void Ganzer_Suchlauf_laeuft_auf_jedem_unterstuetzten_Aufbau_mit_dessen_Kernen_und_dessen_Taktgrenze(string code, int bootBoost)
+    {
+        var layout = CpuLayout.Parse(code);
+        var last = layout.CoreCount - 1;
+        // Takt wie bei der Vorgabe: 950 MHz unter der Taktgrenze, damit der CO-Wert den Takt sichtbar ändert.
+        var w = new World(layout, bootBoost) { LoadMs = 150, MsPerSecond = 10, PartialErrorAt = { [last] = -8 }, ClockBase = bootBoost - 950 };
+        w.PlatformError = x => x.Boost >= bootBoost + 50;
+        var plan = SearchPlan.ForDescent([.. Enumerable.Repeat(-6, layout.CcdCount)], -9, layout) with
+        {
+            Cores = [0, 1, last - 1, last], Minutes = 2, FinalMinutes = 2, MappingProbeOffset = -5, MinGainMHz = 0, PlatformPhases = true,
+        };
+        Assert.Empty(plan.Validate());
+        var lauf = Path.Combine(_dir, "lauf-" + code);
+        var (ok, output) = Execute(w, plan, lauf, precheck: true);
+        Assert.True(ok, output);
+        Assert.Contains("Vorprüfung bei CO 0 bestanden.", output);
+        Assert.Contains("Kernzuordnung bestätigt.", output);
+        var expected = new int[layout.CoreCount];
+        expected[0] = expected[1] = expected[last - 1] = -9;
+        expected[last] = -7;
+        var co = new FileCheckpointStore(Path.Combine(lauf, "checkpoint.json")).Load()!;
+        Assert.Equal(expected, co.FinalOffsets);
+        var state = new FileStateStore<PlatformState>(Path.Combine(lauf, "checkpoint-phasen-2-3.json")).Load()!;
+        Assert.Equal(PlatformPhase.Done, state.Phase);
+        Assert.Equal(expected, state.Co);
+        Assert.Equal(bootBoost, state.BoostStartMHz);
+        Assert.Equal(OutcomeKind.Pass, Assert.Single(state.History).Outcome);
+        // Der Plan des Laufs trägt den Aufbau; die Konfiguration der Suche folgt ihm.
+        var stored = System.Text.Json.JsonSerializer.Deserialize<SearchRunFile>(File.ReadAllText(Path.Combine(lauf, "lauf.json")), Json.Options)!.Plan;
+        Assert.Equal((layout.CcdCount, layout.CoresPerCcd), (stored.CcdCount, stored.CoresPerCcd));
+        Assert.Equal(layout.CoreCount, stored.ToConfig().CoreCount);
+        // Jeder Kern stand in einer Zweiergruppe unter Last, und die Volllast lief auf allen Kernen dieses Aufbaus.
+        var loads = w.Loads.Select(l => l[1..l.IndexOf(']')].Split(' ').Select(int.Parse).ToArray()).ToList();
+        Assert.Equal(Enumerable.Range(0, layout.CoreCount), loads.Where(l => l.Length == 2).SelectMany(l => l).Distinct().Order());
+        Assert.Contains(loads, l => l.Length == layout.CoreCount);
+        Assert.All(loads, l => Assert.All(l, c => Assert.InRange(c, 0, last)));
+        // Zweiergruppen: bei zwei CCDs je ein Kern aus jedem CCD, bei einem CCD je ein Kern aus jeder Hälfte.
+        Assert.All(loads.Where(l => l.Length == 2), l => Assert.True(l.Min() < layout.CoreCount / 2 && l.Max() >= layout.CoreCount / 2, string.Join(" ", l)));
+        // Geschrieben wurden nur die vier Kerne des Laufs im Wertebereich; am Ende steht alles auf den Ausgangswerten.
+        Assert.All(w.Writes, x => Assert.Contains(x.Core, new[] { 0, 1, last - 1, last }));
+        Assert.All(w.Writes, x => Assert.InRange(x.Offset, -9, 0));
+        Assert.All(w.Offsets, v => Assert.Equal(0, v));
+        Assert.Equal(bootBoost, w.Boost);
+        Assert.Equal(bootBoost, w.Anchored);
+        var sheet = File.ReadAllText(Path.Combine(lauf, "uebertragung-uefi.txt"));
+        Assert.Contains("Status:   Endprüfung bestanden.", sheet);
+        Assert.Contains(layout.CcdCount == 1 ? $"Kern 0 bis {last} liegen in einem CCD" : $"Kern 0 bis {layout.CoresPerCcd - 1} = CCD0, Kern {layout.CoresPerCcd} bis {last} = CCD1", sheet);
+        Assert.Contains($"Kern {last,2}       -7       -5   [ ]", sheet);
+        Assert.DoesNotContain($"Kern {last + 1,2} ", sheet);
+
+        // Folgeschritt Taktgrenze: 25 MHz über dem Ausgangswert bestehen, 50 MHz nicht.
+        w.ClockBase = bootBoost - 850;
+        (ok, output) = Execute(w, null, lauf, request: PlatformRequest.Boost);
+        Assert.True(ok, output);
+        state = new FileStateStore<PlatformState>(Path.Combine(lauf, "checkpoint-phasen-2-3.json")).Load()!;
+        Assert.Equal(PlatformPhase.Done, state.Phase);
+        Assert.Equal(bootBoost + 25, state.BoostLimitMHz);
+        Assert.Contains($"(Startwert {bootBoost} MHz, Ergebnis {bootBoost + 25} MHz)", File.ReadAllText(Path.Combine(lauf, "uebertragung-uefi.txt")));
+        Assert.All(w.PlatformWrites, s => Assert.InRange(s.BoostLimitMHz, bootBoost, bootBoost + 200));
+        Assert.Contains(w.PlatformWrites, s => s.BoostLimitMHz == bootBoost + 50);
+        Assert.Equal(bootBoost, w.Boost);
+        Assert.All(w.Offsets, v => Assert.Equal(0, v));
+    }
+
+    [Fact]
+    public void Lauf_beginnt_nicht_mit_unplausibler_Taktgrenze_und_der_Plan_lehnt_fremde_Aufbauten_ab()
+    {
+        var layout = new CpuLayout(1, 6, 2);
+        var plan = SearchPlan.ForDescent([-6], -9, layout) with { Minutes = 2, FinalMinutes = 2, MappingProbeOffset = -5, MinGainMHz = 0, PlatformPhases = true };
+        foreach (var boost in new[] { 5460, 4400, 6000 })
+        {
+            var w = new World(layout, boost);
+            var (ok, output) = Execute(w, plan, Path.Combine(_dir, "takt-" + boost));
+            Assert.False(ok);
+            Assert.Contains($"Abbruch ohne Schreibzugriff: Die Taktgrenze steht auf {boost} MHz.", output);
+            Assert.Empty(w.Writes);
+            Assert.Empty(w.PlatformWrites);
+        }
+        // Startwerte je CCD müssen zum Aufbau passen; Kerne außerhalb des Aufbaus gibt es nicht.
+        Assert.NotEmpty((plan with { StartPerCcd = [-6, -6] }).Validate());
+        Assert.NotEmpty((plan with { Cores = [0, 6] }).Validate());
+        Assert.NotEmpty((plan with { CcdCount = 4 }).Validate());
+        Assert.NotEmpty((plan with { CoresPerCcd = 4 }).Validate());
+        // Ein Lauf, der vor 0.34.0 begonnen wurde, nennt keinen Aufbau: Es gilt der damals feste.
+        var old = System.Text.Json.JsonSerializer.Deserialize<SearchPlan>("{\"Descent\":true,\"Cores\":[0,1,8,9],\"StartPerCcd\":[-6,-6],\"Floor\":-9,\"Step\":2,\"Minutes\":2,\"MappingProbeOffset\":-5}", Json.Options)!;
+        Assert.Equal((2, 8, 16), (old.CcdCount, old.CoresPerCcd, old.CoreCount));
+        Assert.Equal(DescentPlan.ToConfig().Hash(), (DescentPlan with { CcdCount = 2, CoresPerCcd = 8 }).ToConfig().Hash());
     }
 
     [Fact]

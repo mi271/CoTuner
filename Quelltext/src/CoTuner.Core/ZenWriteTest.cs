@@ -24,7 +24,7 @@ public sealed record ZenWriteStepResult(ZenWriteStep Step, bool Attempted, bool 
 /// <summary>
 /// Schreibtest ohne Last, im festen Umfang:
 ///   Schritt 1: ein Curve-Shaper-Wert (Taktbereich Mittel, niedrige Temperatur) 0 -> -1 -> 0.
-///   Schritt 2: Taktgrenze 5750 -> 5775 -> 5750 MHz.
+///   Schritt 2: Taktgrenze vom gelesenen Wert 25 MHz hinauf und wieder zurück (Ryzen 9 9950X3D: 5750 -> 5775 -> 5750 MHz).
 /// Jeder Schritt liest vorher, schreibt nur bei erwartetem Ausgangszustand, liest zurück und stellt immer zurück.
 /// Schritt 2 setzt voraus, dass der Curve Shaper nachweislich auf 0 steht.
 /// </summary>
@@ -32,8 +32,7 @@ public sealed class ZenWriteTest(IZenTestPort port, Action<string> emit)
 {
     public const int TestTier = 2;
     public const int TestShaperValue = -1;
-    public const int BoostBaseMHz = 5750;
-    public const int BoostTestMHz = 5775;
+    public const int BoostTestStepMHz = 25;
 
     public ZenWriteStepResult RunShaper()
     {
@@ -60,10 +59,15 @@ public sealed class ZenWriteTest(IZenTestPort port, Action<string> emit)
 
     public ZenWriteStepResult RunBoost()
     {
-        emit($"Schritt Taktgrenze: {BoostBaseMHz} -> {BoostTestMHz} -> {BoostBaseMHz} MHz");
+        emit($"Schritt Taktgrenze: gelesenen Wert um {BoostTestStepMHz} MHz anheben und zurückstellen");
         var before = Show("Vorher", port.Read());
         if (!CleanStart(before, out var why))
             return Skip(ZenWriteStep.Boost, why);
+        var BoostBaseMHz = (int)before.BoostLimitMHz!.Value;
+        var BoostTestMHz = BoostBaseMHz + BoostTestStepMHz;
+        if (!PlatformConfig.IsBoostAllowed(BoostTestMHz, BoostBaseMHz))
+            return Skip(ZenWriteStep.Boost, $"Von {BoostBaseMHz} MHz aus liegt {BoostTestMHz} MHz über der Obergrenze des Programms ({PlatformConfig.HardBoostCeilingMHz} MHz).");
+        emit($"  Taktgrenze: {BoostBaseMHz} -> {BoostTestMHz} -> {BoostBaseMHz} MHz");
 
         emit($"Schreibe: Taktgrenze = {BoostTestMHz} MHz");
         var status = port.WriteBoostLimit(BoostTestMHz);
@@ -78,10 +82,10 @@ public sealed class ZenWriteTest(IZenTestPort port, Action<string> emit)
         return Finish(ZenWriteStep.Boost, status == 0, applied, restored);
     }
 
-    /// <summary>Geschrieben wird nur aus genau dem Zustand, der dem UEFI-Standard eines Ryzen 9 9950X3D entspricht (5750 MHz, Curve Shaper 0).</summary>
+    /// <summary>Geschrieben wird nur aus einem Zustand, der dem UEFI-Standard entsprechen kann: plausible Taktgrenze im 25-MHz-Raster, Curve Shaper 0.</summary>
     private static bool CleanStart(ZenReadout r, out string why)
     {
-        why = r.BoostLimitMHz != BoostBaseMHz ? $"Die Taktgrenze steht nicht auf {BoostBaseMHz} MHz."
+        why = r.BoostLimitMHz is not { } limit || !PlatformConfig.IsBoostStartPlausible((int)limit) ? $"Die Taktgrenze ist nicht lesbar oder liegt nicht zwischen {PlatformConfig.HardBoostFloorMHz} und {PlatformConfig.HardBoostCeilingMHz} MHz im 25-MHz-Raster."
             : !r.ShaperFormatRecognised ? "Die Antwort des Curve Shapers hat nicht das erwartete Format."
             : !r.CurveShaperAllZero ? "Der Curve Shaper steht nicht überall auf 0."
             : "";
