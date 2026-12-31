@@ -95,7 +95,7 @@ public static partial class Program
     {
         Console.WriteLine(LicenseNotice);
         Console.WriteLine("""
-            cotuner 0.30.0 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
+            cotuner 0.30.1 (Arbeitstitel) - Dry-Run eines Curve-Optimizer-Auto-Tuners
             CO-Werte schreiben nur zwei Befehle, beide nur mit "--start ja": "write-test" (ein Kern auf -1
             und zurück auf 0) und "tune" (Abstiegssuche über alle Kerne, Werte von -50 bis 0).
             Positive Werte und Werte unter -50 (Wertebereich des Curve Optimizer) schreibt das Programm nicht. Curve Shaper und
@@ -1023,7 +1023,7 @@ public static partial class Program
         return ok ? 0 : 3;
     }
 
-    public const string Version = "0.30.0";
+    public const string Version = "0.30.1";
 
     /// <summary>Kurzer Lizenzhinweis für Menü und Hilfe; der volle Text steht in der Datei LICENSE im Hauptordner.</summary>
     public const string LicenseNotice =
@@ -1160,15 +1160,18 @@ public static partial class Program
             .Where(d => File.Exists(Path.Combine(d, "lauf.json"))).OrderBy(d => d, StringComparer.Ordinal).LastOrDefault();
     }
 
-    /// <summary>Zeilen, die zeigen, womit ein übernommener Lauf beginnt.</summary>
+    /// <summary>Zeilen für die Befehlszeile, die zeigen, womit ein übernommener Lauf beginnt: je CCD eine Zeile, damit nichts umbricht.</summary>
     internal static IEnumerable<string> TakeoverLines(TakeoverPlan plan)
     {
         string Row(int[] v, int ccd) => string.Join(" ", v.Skip(ccd * CoresPerCcd).Take(CoresPerCcd).Select(x => x.ToString(CultureInfo.InvariantCulture).PadLeft(4)));
-        yield return $"  Ende der CO-Suche    CCD0 {Row(plan.SearchEnd, 0)}   CCD1 {Row(plan.SearchEnd, 1)}";
-        yield return $"  Beginn Endprüfung    CCD0 {Row(plan.Start, 0)}   CCD1 {Row(plan.Start, 1)}";
-        yield return $"  Curve Shaper         Maximum {plan.TopLift:+0;-0;0}, Minimum und Niedrig {plan.IdleLift:+0;-0;0} gegenüber den Ausgangswerten";
+        for (var ccd = 0; ccd * CoresPerCcd < plan.Start.Length; ccd++)
+        {
+            yield return $"  CCD{ccd}  Ende der CO-Suche  {Row(plan.SearchEnd, ccd)}";
+            yield return $"        Startwert          {Row(plan.Start, ccd)}";
+        }
+        yield return $"  Curve Shaper beim Start: Maximum {plan.TopLift:+0;-0;0}, Minimum und Niedrig {plan.IdleLift:+0;-0;0}, Mittel und Hoch 0 (gegenüber den Ausgangswerten)";
         foreach (var reason in plan.Reasons) yield return "  - " + reason;
-        yield return "  Der neue Lauf beginnt direkt mit der Endprüfung (60 min) und stabilisiert bei Bedarf. Die Kernzuordnung wird nicht wiederholt.";
+        yield return "  Neuer Laufordner. Es beginnt sofort die Endprüfung (60 min); Kernzuordnung und CO-Suche laufen nicht noch einmal.";
     }
 
     internal static string? OpenRunNote(string root)

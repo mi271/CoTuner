@@ -389,16 +389,13 @@ public static partial class Program
                         if (situation == SearchRun.RunSituation.NeedsTakeover)
                         {
                             OpenView("Suchlauf fortsetzen: Lauf übernehmen", true,
-                                "Der jüngste Suchlauf wurde mit dem früheren Verfahren begonnen. Sein CO-Ergebnis wird in einen neuen",
-                                "Lauf übernommen, der direkt mit der Endprüfung beginnt. Der alte Laufordner bleibt unverändert.");
+                                "Der jüngste Lauf stammt aus dem früheren Verfahren. Ein neuer Lauf übernimmt sein CO-Ergebnis.");
                             if (SearchRun.PlanTakeover(latestRun!, out var refusal) is not { } taken)
                             {
                                 Ui.Text("Übernahme nicht möglich: " + refusal + " Es wurde nichts gestartet.");
                                 break;
                             }
-                            Ui.Pair("Quelle", latestRun!);
-                            foreach (var line in TakeoverLines(taken)) Ui.Text(line.TrimStart());
-                            Ui.Blank();
+                            foreach (var line in Ui.TakeoverLines(taken, latestRun!, CoresPerCcd)) Ui.Line(line);
                             if (ConfirmStart("übernehmen und Endprüfung starten", preset: true)) Main(Root("tune", "--uebernehmen", "letzter", "--start", "ja", "--anzeige", "tafel"));
                             else leftEarly = true;
                             break;
@@ -537,6 +534,23 @@ public static partial class Program
             case "start": DrawHome(Layout(opt)); ColorConsole.Write("  Auswahl (Ziffer und Eingabetaste): ", Tone.Strong); break;
             case "erklaerung": DrawExplanation(int.Parse(opt.GetValueOrDefault("seite", "1"), inv) - 1); break;
             case "plan": DrawPlan(plan, Layout(opt).Root); break;
+            case "uebernahme":
+            {
+                int[] end = [-24, -24, -22, -24, -24, -21, -24, -24, -23, -23, -23, -29, -20, -23, -23, -23];
+                int[] start = [.. end.Select((v, c) => c == 11 ? -25 : v)];
+                var taken = new TakeoverPlan("tune-20000109-200000", end, start, 2, 2, 0,
+                [
+                    "Maximum +2: Die Endprüfung der CO-Suche ist dort 2 mal abgestürzt (Test 61 und 62), ohne Anhebung.",
+                    "Kern 11: in Test 70 und 84 im Leerlauf eingefroren, als nur er geweckt war (CO -26). Startwert deshalb -25 statt -29.",
+                ]);
+                Ui.Title("Suchlauf fortsetzen: Lauf übernehmen (Vorschau mit künstlichen Werten)");
+                Ui.Text("Der jüngste Lauf stammt aus dem früheren Verfahren. Ein neuer Lauf übernimmt sein CO-Ergebnis.");
+                Ui.Blank();
+                foreach (var line in Ui.TakeoverLines(taken, Path.Combine("C:", "Tools", "CoTuner-" + Version, "runs", taken.Source).Replace('/', '\\'), CoresPerCcd)) Ui.Line(line);
+                Ui.Keys(("Eingabetaste", "übernehmen und Endprüfung starten"), ("Esc", "zurück zum Menü, nichts starten"));
+                ColorConsole.Write("  Eingabe [ja]: ", Tone.Strong);
+                break;
+            }
             case "test":
             case "fehler":
             {

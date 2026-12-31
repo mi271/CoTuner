@@ -209,6 +209,42 @@ public static class Ui
         }
     }
 
+    /// <summary>
+    /// Ansicht "Lauf übernehmen": je CCD eine Tabelle mit dem Ende der CO-Suche und dem Startwert des neuen Laufs (abweichende
+    /// Werte hervorgehoben), der Curve Shaper als eigener Block, darunter je Änderung ein kurzer Grund.
+    /// </summary>
+    public static IEnumerable<Span[]> TakeoverLines(TakeoverPlan plan, string source, int coresPerCcd)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        yield return [new(" QUELLE", Tone.Heading), new("   (wird nur gelesen und bleibt unverändert)", Tone.Dim)];
+        foreach (var part in Wrap(source, Width - 5)) yield return [new("   " + part)];
+        yield return [];
+        yield return [new(" CO JE KERN", Tone.Heading), new("   (gelb: Startwert weicht vom Ende der CO-Suche ab)", Tone.Dim)];
+        foreach (var line in CoreTable(plan.Start.Length, coresPerCcd,
+                     ("Ende Suche", c => new Span(plan.SearchEnd[c].ToString(inv), Tone.Dim)),
+                     ("Startwert", c => new Span(plan.Start[c].ToString(inv), plan.Start[c] == plan.SearchEnd[c] ? Tone.Strong : Tone.Warn))))
+            yield return line;
+        yield return [];
+        yield return [new(" CURVE SHAPER BEIM START", Tone.Heading), new("   (gegenüber den Ausgangswerten)", Tone.Dim)];
+        yield return
+        [
+            new("   Maximum ", Tone.Dim), new(plan.TopLift.ToString("+0;-0;0", inv).PadRight(6), plan.TopLift > 0 ? Tone.Warn : Tone.Strong),
+            new("Minimum und Niedrig ", Tone.Dim), new(plan.IdleLift.ToString("+0;-0;0", inv).PadRight(6), plan.IdleLift > 0 ? Tone.Warn : Tone.Strong),
+            new("Mittel und Hoch ", Tone.Dim), new("0", Tone.Strong),
+        ];
+        yield return [];
+        yield return [new(" WARUM", Tone.Heading)];
+        foreach (var reason in plan.Reasons)
+        {
+            var first = true;
+            foreach (var part in Wrap(reason, Width - 7)) { yield return [new(first ? "   - " : "     "), new(part)]; first = false; }
+        }
+        yield return [];
+        yield return [new(" ABLAUF", Tone.Heading)];
+        yield return [new("   Neuer Laufordner. Es beginnt sofort die Endprüfung (60 min); scheitert sie, wird stabilisiert.")];
+        yield return [new("   Kernzuordnung und CO-Suche laufen nicht noch einmal.")];
+    }
+
     /// <summary>Ergebnisansicht nach Stabilitätstest oder Probelauf: Ausgang und die letzten Zeilen des Protokolls, gefärbt nach ihrem Befund.</summary>
     public static IEnumerable<Span[]> TextResultLines(bool ok, string good, string bad, IReadOnlyList<string> lastLogLines, string logPath)
     {

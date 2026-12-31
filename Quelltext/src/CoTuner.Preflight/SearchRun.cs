@@ -464,6 +464,9 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    private static string JoinAnd(IReadOnlyList<int> values) =>
+        values.Count <= 1 ? string.Join("", values) : string.Join(", ", values.Take(values.Count - 1)) + " und " + values[^1];
+
     /// <summary>
     /// Leitet aus einem vorhandenen Lauf ab, womit ein neuer Lauf seine Endprüfung beginnt. Der Stand am Ende der CO-Suche ist
     /// je Kern der tiefste Wert, der einen vollen Test bestanden hat und über seiner Fehlergrenze liegt. Aus den Abstürzen des
@@ -501,7 +504,7 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
             var finalCrashes = co.Failures.Where(f => f.Test == "Endprüfung" && f.Outcome == OutcomeKind.SystemCrash && !f.NoResult && WriteConfirmed(events, f.Trial) != false).Select(f => f.Trial).ToArray();
             var topLift = finalCrashes.Length > 0 ? new PlatformConfig().TopLiftStep : 0;
             if (finalCrashes.Length > 0)
-                reasons.Add($"Die Endprüfung der CO-Suche ist dort {finalCrashes.Length} mal mit gesetzten Werten abgestürzt (Test {string.Join(", ", finalCrashes)}), ohne Anhebung des Curve Shapers. Der neue Lauf beginnt deshalb mit Taktbereich Maximum {topLift:+0;-0;0}.");
+                reasons.Add($"Maximum {topLift:+0;-0;0}: Die Endprüfung der CO-Suche ist dort {finalCrashes.Length} mal abgestürzt (Test {JoinAnd(finalCrashes)}), ohne Anhebung.");
 
             var idleUnattributed = 0;
             var platformPath = Path.Combine(source, "checkpoint-phasen-2-3.json");
@@ -511,19 +514,27 @@ public sealed class SearchRun(string directory, ISmuPort smu, Func<MonitoredLoad
                 var idleCrashes = platform.History.Where(h => h.Outcome == OutcomeKind.SystemCrash && h.Detail?.Contains("Testteil " + HardwareStressPort.PartIdle, StringComparison.Ordinal) == true)
                     .Select(h => (h.Trial, h.Co)).ToList();
                 if (platform.InFlight is { } open && HardwareStressPort.ReadMarker(Path.Combine(source, "testteil.txt"), open.Id) == HardwareStressPort.PartIdle) idleCrashes.Add((open.Id, open.Co));
+                // Je Kern ein Eintrag: alle Tests, in denen der Rechner beim Aufwecken dieses Kerns einfror, und der höchste Wert dabei.
+                var perCore = new SortedDictionary<int, (List<int> Trials, int Highest)>();
                 foreach (var (trial, coThen) in idleCrashes)
                 {
                     var woken = WokenCoreAtEnd(Path.Combine(source, string.Create(inv, $"sensoren_test-{trial:D4}-leerlauf.csv")));
                     if (woken is not { } core || core >= start.Length || core >= coThen.Length || coThen[core] >= 0) { idleUnattributed++; continue; }
-                    reasons.Add($"Test {trial} ist dort im Leerlauf eingefroren, während laut Messdatei nur Kern {core} geweckt war (CO {coThen[core]}). Kern {core} beginnt deshalb mit {Math.Max(start[core], coThen[core] + 1)}" +
-                                (searchEnd[core] < coThen[core] + 1 ? $" statt mit {searchEnd[core]}, dem Ergebnis seiner CO-Suche unter Last." : "."));
-                    start[core] = Math.Max(start[core], coThen[core] + 1);
+                    if (!perCore.TryGetValue(core, out var entry)) entry = ([], int.MinValue);
+                    entry.Trials.Add(trial);
+                    perCore[core] = (entry.Trials, Math.Max(entry.Highest, coThen[core]));
+                }
+                foreach (var (core, (trials, highest)) in perCore)
+                {
+                    start[core] = Math.Max(start[core], highest + 1);
+                    reasons.Add($"Kern {core}: in Test {JoinAnd(trials)} im Leerlauf eingefroren, als nur er geweckt war (CO {highest}). Startwert deshalb {start[core]}" +
+                                (searchEnd[core] < start[core] ? $" statt {searchEnd[core]}." : "."));
                 }
             }
             var idleLift = idleUnattributed > 0 ? new PlatformConfig().IdleShaperStep : 0;
             if (idleUnattributed > 0)
-                reasons.Add($"{idleUnattributed} mal ist der Rechner dort im Leerlauf eingefroren, ohne dass ein geweckter Kern erkennbar ist. Der neue Lauf beginnt deshalb mit Minimum und Niedrig {idleLift:+0;-0;0}.");
-            if (reasons.Count == 0) reasons.Add("Im alten Lauf ist kein Absturz belegt, der eine Anhebung begründet: Die Endprüfung beginnt mit dem Curve Shaper wie beim Start gelesen.");
+                reasons.Add($"Minimum und Niedrig {idleLift:+0;-0;0}: {idleUnattributed} mal im Leerlauf eingefroren, ohne dass ein geweckter Kern erkennbar ist.");
+            if (reasons.Count == 0) reasons.Add("Kein Absturz im alten Lauf begründet eine Änderung: Start mit dem Ergebnis der CO-Suche, Curve Shaper wie beim Start gelesen.");
             return new TakeoverPlan(Path.GetFileName(Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), searchEnd, start, finalCrashes.Length, topLift, idleLift, [.. reasons]);
         }
         catch (Exception ex) when (ex is IOException or JsonException or TunerStartException or InvalidDataException or UnauthorizedAccessException)

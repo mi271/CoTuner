@@ -44,6 +44,35 @@ public class UiTests
     }
 
     [Fact]
+    public void Uebernahme_zeigt_je_CCD_eine_Tabelle_hebt_abweichende_Startwerte_hervor_und_bricht_nirgends_um()
+    {
+        int[] end = [-31, -31, -31, -30, -32, -32, -32, -28, -31, -27, -30, -38, -25, -27, -25, -32];
+        int[] start = [.. end.Select((v, c) => c == 11 ? -32 : v)];
+        var plan = new TakeoverPlan("tune-20000109-200000", end, start, 4, 2, 0,
+        [
+            "Maximum +2: Die Endprüfung der CO-Suche ist dort 4 mal abgestürzt (Test 78, 79, 80 und 81), ohne Anhebung.",
+            "Kern 11: in Test 88 und 103 im Leerlauf eingefroren, als nur er geweckt war (CO -33). Startwert deshalb -32 statt -38.",
+        ]);
+        var lines = Ui.TakeoverLines(plan, @"C:\Tools\CoTuner-0.30.1\runs\tune-20000109-200000", 8).ToList();
+        FitsWindow(lines, Ui.Rows - 7); // Titel (2), Einleitung und Leerzeile (2), Tastenzeile (2), Eingabe (1)
+        // Je CCD ein Kopf mit acht Kernnummern und darunter genau zwei Wertezeilen; nie 16 Werte in einer Zeile.
+        var heads = lines.Where(l => l.Length > 0 && l[0].Text.StartsWith(" CCD", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, heads.Count);
+        Assert.All(heads, h => Assert.Equal(8, h.Length - 2));
+        var startRows = lines.Where(l => l.Length > 1 && l[1].Text.StartsWith("Startwert", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, startRows.Count);
+        // Nur Kern 11 weicht ab und ist als einziger Startwert hervorgehoben.
+        var warn = startRows.SelectMany(r => r.Skip(2)).Where(s => s.Tone == Tone.Warn).ToList();
+        Assert.Equal("-32", Assert.Single(warn).Text.Trim());
+        var text = Text(lines);
+        Assert.Contains("CURVE SHAPER BEIM START", text);
+        Assert.Contains("Maximum +2", text);
+        // Jeder Grund steht einmal; zwischen den Blöcken stehen Leerzeilen.
+        Assert.Single(lines, l => l.Any(s => s.Text.Contains("Kern 11:")));
+        Assert.True(lines.Count(l => l.Length == 0) >= 5);
+    }
+
+    [Fact]
     public void Erklaerungsseiten_passen_ins_Fenster_und_faerben_nur_nach_Gliederung()
     {
         foreach (var page in Program.ExplanationPages)

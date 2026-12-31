@@ -1008,8 +1008,8 @@ public sealed class SearchRunTests : IDisposable
         Assert.Equal(1, plan.FinalCrashes);
         Assert.Equal(2, plan.TopLift);
         Assert.Equal(0, plan.IdleLift);
-        Assert.Contains(plan.Reasons, r => r.Contains("Test 902") && r.Contains("nur Kern 9 geweckt") && r.Contains("-7 statt mit -9"));
-        Assert.Contains(plan.Reasons, r => r.Contains("Test 901") && r.Contains("Maximum +2"));
+        Assert.Contains(plan.Reasons, r => r.StartsWith("Kern 9: in Test 902 im Leerlauf eingefroren") && r.Contains("Startwert deshalb -7 statt -9."));
+        Assert.Contains(plan.Reasons, r => r.StartsWith("Maximum +2:") && r.Contains("(Test 901)"));
 
         var neu = Path.Combine(_dir, "neu");
         SearchRun.TakeOver(old, neu, "test");
