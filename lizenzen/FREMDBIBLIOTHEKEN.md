@@ -27,5 +27,9 @@ Der Treiber PawnIO gehört nicht zum Paket. Er muss wie bisher separat installie
   System.Threading.AccessControl (Microsoft, MIT) nach.
 - Verwendung: nur `PawnIo.RyzenSmu` und `SendRsmuCommand` (Lesen und Setzen von Curve Shaper und Taktgrenze). Die
   Klasse `Cpu` wird nicht benutzt.
+- Eingebettet in `ZenStates-Core.dll` sind vier signierte PawnIO-Module (`AMDFamily17.bin`, `RyzenSMU.bin`,
+  `LpcIO.bin`, `SmbusPIIX4.bin`) aus https://github.com/namazso/PawnIO.Modules, Release 0.2.11, Lizenz LGPL-2.1.
+  Lizenztext und Quellenangabe: `Quelltext\third_party\ZenStates-Core\Resources\PawnIo` (`COPYING`, `README`). Der
+  Quelltext der Module liegt nicht bei, er steht unter der genannten Adresse. CoTuner lädt davon nur `RyzenSMU.bin`.
 - Folge der Lizenz: CoTuner steht deshalb als Ganzes unter der GPL-3.0 (siehe `LICENSE` im Hauptordner); der
   Quelltext liegt im Ordner `Quelltext` bei.

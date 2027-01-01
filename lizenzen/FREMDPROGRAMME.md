@@ -1,6 +1,6 @@
 # Lizenzen im Paket
 
-Stand 29.12.2026. Diese Übersicht beruht auf den Lizenztexten, die im Paket oder im jeweiligen Repository liegen.
+Stand 01.01.2027 (CoTuner 0.34.1). Diese Übersicht beruht auf den Lizenztexten, die im Paket oder im jeweiligen Repository liegen.
 Sie ist keine Rechtsberatung. Unklare Punkte stehen am Ende.
 
 ## CoTuner selbst
@@ -19,7 +19,6 @@ Prozesse und bindet sie nicht ein. Für sie gelten ausschließlich ihre eigenen 
 |---|---|---|---|---|
 | `y-cruncher\` | y-cruncher 0.8.7 Build 9547 | Alexander J. Yee | eigene Lizenz, kein Open Source | `y-cruncher\Read Me.txt`, Abschnitt "License" |
 | `ryzen-smu-cli\` | ryzen-smu-cli 0.1.5.0-sp00n | rawhide-kobayashi, angepasst von sp00n | GPL-3.0 | Datei `LICENSE` im Repository, Stand des gebauten Commits |
-| `ryzen-smu-cli\` | WinIo (`WinIo32.dll`, `WinIo32.sys`) | Yariv Kaplan | eigene Lizenz, Weitergabe eingeschränkt | `ryzen-smu-cli\WinIo32.LICENSE.txt` |
 | `ryzen-smu-cli\` | InpOut (`inpoutx64.dll`) | Phil Gibbons, logix4u.net | MIT-artig | `ryzen-smu-cli\InpOut.LICENSE.txt` |
 
 ### y-cruncher
@@ -35,7 +34,8 @@ für y-cruncher aber eine eigene Erlaubnis des Entwicklers. Der Ordner ist volls
 
 ### ryzen-smu-cli
 
-- Quelle der Dateien: https://github.com/sp00n/CoreCycler, Tag v0.11.0.3, Ordner `tools/ryzen-smu-cli`, unverändert.
+- Quelle der Dateien: https://github.com/sp00n/CoreCycler, Tag v0.11.0.3, Ordner `tools/ryzen-smu-cli`. Die
+  vorhandenen Dateien sind unverändert; drei Dateien des Originals fehlen seit 0.34.1, siehe "Weggelassen: WinIo".
 - Quelltext: https://github.com/sp00n/ryzen-smu-cli, Commit 4eef23b4093fa8f27a2f6c12dee24fb3bddf30e5 (steht so in
   der Versionsangabe der Datei). Ursprung: https://github.com/rawhide-kobayashi/ryzen-smu-cli. Beide Repositories
   enthalten als `LICENSE` die GPL-3.0 (am 29.12.2026 abgerufen). Derselbe Text liegt hier als `LICENSE` im Hauptordner.
@@ -43,6 +43,21 @@ für y-cruncher aber eine eigene Erlaubnis des Entwicklers. Der Ordner ist volls
   ist, liegt der Quelltext dieses Commits unverändert bei: `lizenzen\ryzen-smu-cli-quelltext-4eef23b.zip`
   (Archiv von GitHub). Er verweist als Git-Untermodul auf ZenStates-Core (GPL-3.0); dieses Untermodul ist in dem
   Archiv nicht enthalten, siehe "Unklare Punkte".
+
+### Weggelassen: WinIo (seit 0.34.1)
+
+Das Original enthält zusätzlich `WinIo32.dll`, `WinIo32.sys` und `WinIo32.LICENSE.txt` (WinIo, Yariv Kaplan). Diese
+drei Dateien liegen seit CoTuner 0.34.1 nicht mehr bei. `tools-manifest.json` nennt sie unter `Removed`.
+
+- Grund: Die WinIo-Lizenz erlaubt die Weitergabe nur als Teil einer eigenen Anwendung und verlangt unter 1.a (iii)
+  "you will not permit further redistribution of the Redistributable Code" sowie unter (iv) eine Freistellung des
+  Autors. Das verträgt sich nicht mit einem Paket, das jeder weitergeben darf.
+- Folge für die Funktion: keine. Beide Dateien sind 32-Bit-Dateien (PE32, i386). `ryzen-smu-cli.exe` ist ein
+  64-Bit-Programm (PE32+, x64) und kann sie nicht laden; ein 64-Bit-Windows lädt auch keinen 32-Bit-Treiber. Der
+  Quelltext von ZenStates-Core wählt `WinIo32.dll` nur, wenn kein 64-Bit-System vorliegt, sonst `inpoutx64.dll`
+  (`IOModule.cs`, in neueren Ständen `Drivers/IODriver.cs`).
+- Belegt durch Dateityp und Quelltext. Ein Lauf ohne die Dateien unter Windows ist für 0.34.1 noch nicht bestätigt.
+- Wer den Ordner wieder vollständig haben will, findet die Dateien in der oben genannten Quelle.
 
 ## Nicht mehr im Paket: CoreCycler
 
@@ -63,21 +78,20 @@ Der Treiber PawnIO gehört nicht zum Paket und wird nicht mitgeliefert.
 
 ## Unklare Punkte
 
-1. **ZenStates-Core in ryzen-smu-cli.** Welchen Stand von ZenStates-Core die mitgelieferte `ryzen-smu-cli.exe`
-   enthält, ist nicht geprüft. Der Quelltext dieses Stands liegt nicht bei; im Paket liegt nur der Stand, den CoTuner
-   selbst verwendet. Für eine öffentliche Weitergabe wäre das nachzuziehen.
-2. **WinIo schränkt die Weitergabe ein.** `WinIo32.LICENSE.txt` erlaubt die Weitergabe nur als Teil einer eigenen
-   Anwendung und verlangt unter 1.a (iii): "you will not permit further redistribution of the Redistributable Code".
-   Das verträgt sich nicht ohne Weiteres mit einem Paket, das jeder weitergeben darf. Die GPL von CoTuner erstreckt
-   sich nicht auf diese Dateien; wer das Paket weitergibt, muss die WinIo-Bedingungen selbst beachten. Ob
-   ryzen-smu-cli die Dateien auf Systemen mit PawnIO überhaupt lädt, ist nicht geprüft. Ohne sie wäre der Ordner
-   nicht mehr unverändert. InpOut steht laut `InpOut.LICENSE.txt` unter einer MIT-artigen Lizenz (Weitergabe frei).
+1. **ZenStates-Core in ryzen-smu-cli.** Der beigelegte Quelltext von ryzen-smu-cli (Commit 4eef23b) verweist als
+   Git-Untermodul auf ZenStates-Core, Commit 878e742980b7e0c92b16612fc3702694ce7d3b38 (10.01.2025). Dieser Stand
+   kennt PawnIO noch nicht, die mitgelieferte `ryzen-smu-cli.dll` enthält aber PawnIO-Aufrufe. Sie wurde also mit
+   einem neueren, nicht dokumentierten Stand von ZenStates-Core gebaut. Der genaue Quelltext zu dieser Datei liegt
+   deshalb nicht bei; im Paket liegt nur der Stand, den CoTuner selbst verwendet. Quelle aller Stände:
+   https://github.com/irusanov/ZenStates-Core (GPL-3.0). Der Punkt ist offen.
+2. **WinIo.** Erledigt seit 0.34.1: Die Dateien liegen nicht mehr bei, siehe "Weggelassen: WinIo". InpOut
+   (`inpoutx64.dll`) steht laut `InpOut.LICENSE.txt` unter einer MIT-artigen Lizenz (Weitergabe frei).
 3. **Begleitpakete von ryzen-smu-cli** (`System.*.dll`, Microsoft): Im Ordner liegt dafür kein Lizenztext; die Pakete
    stehen laut nuget.org unter MIT. Nicht einzeln geprüft.
 4. **Nachgebildetes Format.** Der Aufbau der y-cruncher-Konfigurationsdatei ist dem CoreCycler-Skript nachgebildet.
    Annahme: Ein Dateiformat eines Drittprogramms ist kein geschütztes Werk des Skripts, die Lizenz CC BY-NC-SA von
    CoreCycler greift dafür nicht. Rechtlich nicht geprüft.
-5. **y-cruncher-Lizenz kann sich ändern.** Massgeblich ist laut Text die Fassung auf der Webseite des Entwicklers;
-   diese wurde nicht abgerufen.
+5. **y-cruncher-Lizenz kann sich ändern.** Maßgeblich ist laut Text die Fassung auf der Webseite des Entwicklers.
+   Am 01.01.2027 abgerufen (dort Stand 6. Mai 2019): gleicher Wortlaut wie in `Read Me.txt`.
 6. **Testdaten.** Die Dateien unter `Quelltext\tests\CoTuner.Tests\fixtures` sind nachgebildet: Sie haben Aufbau
    und Wortlaut von y-cruncher-Protokollen und von Ausgaben der Sensorbibliothek, die Werte sind frei gesetzt.

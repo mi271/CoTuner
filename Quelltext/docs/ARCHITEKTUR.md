@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.34.0. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.34.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -40,7 +40,8 @@ hinzukommen.
 | `CoTuner.Simulation` | Nachgebildete CPU für `dry-run`, `compare`, `phase-sim` und die Tests. |
 | `CoTuner.Cli` | Befehle, Menü, Farbausgabe, Mitschrift, Fenster. |
 
-Hilfsprogramme (eigene Prozesse, unverändert im Paket, per SHA-256 im `tools-manifest.json` geprüft):
+Hilfsprogramme (eigene Prozesse, Dateien unverändert, per SHA-256 im `tools-manifest.json` geprüft; bei ryzen-smu-cli
+fehlen seit 0.34.1 drei WinIo-Dateien, siehe Abschnitt "Ab 0.34.1"):
 
 - **ryzen-smu-cli 0.1.5.0-sp00n** liest und setzt CO. Verwendet werden nur `--version`, `--get-offsets-terse`
   und `--offset {Kern}:{Wert}`.
@@ -497,3 +498,14 @@ Ausgangswerten.
 - Betrieb mit ausgeschaltetem SMT und alle Lastprofile für 6, 8 und 12 Kerne: nur an der nachgebildeten CPU gelaufen.
   Die festen Zeiten und Schwellen des Verfahrens stammen vom 9950X3D.
 - Vorschaubilder im Paket zeigen weiter 16 Kerne.
+
+## Ab 0.34.1: Paket ohne WinIo
+
+- Aus dem Ordner `ryzen-smu-cli` sind `WinIo32.dll`, `WinIo32.sys` und `WinIo32.LICENSE.txt` entfernt, weil die
+  WinIo-Lizenz keine freie Weitergabe gestattet. `tools-manifest.json` führt sie nicht mehr unter `Files`, sondern
+  mit Begründung unter `Removed`. Die Prüfung der Hilfsprogramme (Menüpunkt 9, vor jedem Lauf) verlangt sie nicht
+  mehr und meldet sie als unerwartet, falls sie wieder im Ordner liegen.
+- Die Dateien sind 32-Bit-Dateien, die das 64-Bit-Programm `ryzen-smu-cli.exe` nicht laden kann. Belegt durch
+  Dateityp und Quelltext von ZenStates-Core, unter Windows für dieses Paket noch nicht bestätigt.
+- Programmcode, Suchverfahren, Konfiguration und Laufdateien sind gegenüber 0.34.0 unverändert; Läufe lassen sich
+  fortsetzen. Geändert sind nur Versionsnummer, Manifest, README und die Lizenzübersichten.
