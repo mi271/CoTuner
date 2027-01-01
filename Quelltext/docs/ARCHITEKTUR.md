@@ -1,6 +1,6 @@
 # CoTuner: Architektur
 
-Stand: Version 0.34.1. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
+Stand: Version 0.34.2. Dieses Dokument beschreibt Aufbau, Suchverfahren, Schutzregeln und offene Punkte.
 Es enthält bewusst keine Messprotokolle einzelner Rechner.
 
 ## 1. Zweck und Grenzen
@@ -509,3 +509,8 @@ Ausgangswerten.
   Dateityp und Quelltext von ZenStates-Core, unter Windows für dieses Paket noch nicht bestätigt.
 - Programmcode, Suchverfahren, Konfiguration und Laufdateien sind gegenüber 0.34.0 unverändert; Läufe lassen sich
   fortsetzen. Geändert sind nur Versionsnummer, Manifest, README und die Lizenzübersichten.
+
+## Ab 0.34.2: Urhebervermerk
+
+- Der Urhebervermerk lautet jetzt "Copyright (C) 2026 mi271" (Programm, Dateieigenschaften, README, Readme.txt,
+  Lizenzübersicht). Sonst ist gegenüber 0.34.1 nur die Versionsnummer geändert; Läufe lassen sich fortsetzen.
